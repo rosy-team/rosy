@@ -1,0 +1,27 @@
+BEGIN ;
+
+VARIABLE A 1 2 ;
+PROCEDURE USEA ;
+   A(1) := 7 ;
+ENDPROCEDURE ;
+
+PROCEDURE WRAP A ;
+   USEA ;
+ENDPROCEDURE ;
+
+A(1) := .1 ;
+WRITE 6 'before ' A(1) ;
+WRAP .1 ;
+WRITE 6 'after1 ' A(1) ;
+WRAP .1 ;
+WRITE 6 'after2 ' A(1) ;
+
+END ;
+
+======= expect
+before 
+ 0.1000000000000000     
+after1 
+  7.000000000000000     
+after2 
+  7.000000000000000
