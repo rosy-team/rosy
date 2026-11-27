@@ -323,6 +323,7 @@ impl Transpile for FunctionStatement {
             data
         };
 
+        let decl_id = format!("{}/F:{}", context.decl_path, self.name);
         let existed = context
             .functions
             .insert(
@@ -334,6 +335,7 @@ impl Transpile for FunctionStatement {
                     requested_types: Default::default(),
                     loc_shadows: BTreeMap::new(),
                     inner_shadows: BTreeSet::new(),
+                    decl_id: decl_id.clone(),
                 },
             )
             .is_some();
@@ -347,6 +349,7 @@ impl Transpile for FunctionStatement {
         // Define and raise the level of any existing variables
         let mut inner_context: TranspilationInputContext = context.clone();
         inner_context.in_loop = false;
+        inner_context.decl_path = decl_id.clone();
         let mut requested_variables = BTreeSet::new();
         let mut serialized_statements = Vec::new();
         let mut errors = Vec::new();
@@ -381,6 +384,12 @@ impl Transpile for FunctionStatement {
                 }
             }
         }
+
+        // Alias variants start from the same state as the body. Variants
+        // asked for while this body is transpiled (recursion) are emitted
+        // on the next pass.
+        let patterns = context.aliases.borrow().requested_for(&decl_id);
+        let variant_base = (!patterns.is_empty()).then(|| inner_context.clone());
 
         // Transpile each inner statement
         for stmt in &self.body {
@@ -491,15 +500,18 @@ impl Transpile for FunctionStatement {
                     ty.as_rust_type()
                 ));
             }
-            for arg_data in &resolved_arg_data {
-                serialized_args.push(format!(
+            serialized_args
+        };
+        let formal_params: Vec<String> = resolved_arg_data
+            .iter()
+            .map(|arg_data| {
+                format!(
                     "{}: &mut {}",
                     inner_context.rust_ident(&arg_data.name),
                     arg_data.r#type.as_rust_type()
-                ));
-            }
-            serialized_args
-        };
+                )
+            })
+            .collect();
 
         // Serialize return type
         let serialized_return_type = resolved_return_type.as_rust_type();
@@ -510,14 +522,75 @@ impl Transpile for FunctionStatement {
         // This allows recursive calls like `FIB(N-1)` to resolve to the
         // function `__fn_FIB` rather than trying to index the local `FIB: f64`.
         let rust_fn_name = format!("__fn_{}", self.name);
-        let serialization = format!(
-            "fn {} ( {} ) -> Result<{}> {{\n{}\n\tOk({})\n}}",
-            rust_fn_name,
-            serialized_args.join(", "),
-            serialized_return_type,
-            indent(serialized_statements.join("\n")),
-            self.name
+        let emit = |name: &str, formals: Vec<&String>, statements: &[String]| {
+            let params: Vec<&str> = serialized_args
+                .iter()
+                .chain(formals)
+                .map(|p| p.as_str())
+                .collect();
+            format!(
+                "fn {} ( {} ) -> Result<{}> {{\n{}\n\tOk({})\n}}",
+                name,
+                params.join(", "),
+                serialized_return_type,
+                indent(statements.join("\n")),
+                self.name
+            )
+        };
+        let mut serialization = emit(
+            &rust_fn_name,
+            formal_params.iter().collect(),
+            &serialized_statements,
         );
+
+        // Alias variants: see the matching block in procedure.rs.
+        if let Some(variant_base) = variant_base.filter(|_| errors.is_empty()) {
+            let capture_types = context
+                .functions
+                .get(&self.name)
+                .map(|c| c.requested_types.clone())
+                .unwrap_or_default();
+            for pattern in patterns {
+                let Some(mut vctx) = alias_variant_context(
+                    &variant_base,
+                    &resolved_arg_data,
+                    &capture_types,
+                    &pattern,
+                ) else {
+                    continue;
+                };
+                let mut statements = Vec::new();
+                let mut ok = true;
+                for stmt in &self.body {
+                    match stmt.transpile(&mut vctx) {
+                        Ok(output) => statements.push(output.serialization),
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let formals = formal_params
+                    .iter()
+                    .zip(&pattern)
+                    .filter(|(_, t)| **t == AliasTarget::Own)
+                    .map(|(p, _)| p)
+                    .collect();
+                serialization.push('\n');
+                serialization.push_str(&emit(
+                    &format!("{rust_fn_name}{}", alias_suffix(&pattern)),
+                    formals,
+                    &statements,
+                ));
+                context
+                    .aliases
+                    .borrow_mut()
+                    .mark_emitted(&decl_id, &pattern);
+            }
+        }
         if errors.is_empty() {
             Ok(TranspilationOutput {
                 serialization,
