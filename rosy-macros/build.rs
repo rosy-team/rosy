@@ -4,9 +4,15 @@
 //!
 //! A case is #[ignore]d, with the reason, when it has no expect section,
 //! doesn't transpile, or needs a real MPI build or EXTERN kernels (rosy!
-//! refuses those). `ROSY_DYNAMIC_TESTS=1` also generates a `dynamic` variant
-//! of every runnable case (every variable typed ANY); it is opt-in because
-//! cases that don't compile on the dynamic path yet would break the build.
+//! refuses those).
+//!
+//! Every runnable case also gets a `__dynamic` variant (every variable typed
+//! ANY, the dynamic path), so typed vs dynamic is an ordinary assertion.
+//! Cases listed in dynamic_known_failures.txt get an empty #[ignore]d
+//! variant with the reason instead: a case that doesn't compile dynamically
+//! would break the whole test crate. `ROSY_DYNAMIC_TESTS=0` turns the
+//! variants off; `ROSY_DYNAMIC_TESTS=all` generates them for the listed
+//! cases too (to see which of them pass now).
 
 use rosy_compiler::api::{TranspileOptions, expect_section, source_section, transpile_source};
 use std::fmt::Write as _;
@@ -44,7 +50,18 @@ fn main() {
     let root = manifest.join("../rosy-compiler/tests/constructs");
     println!("cargo:rerun-if-changed={}", root.display());
     println!("cargo:rerun-if-env-changed=ROSY_DYNAMIC_TESTS");
-    let dynamic = std::env::var("ROSY_DYNAMIC_TESTS").is_ok_and(|v| !v.is_empty() && v != "0");
+    let known_path = manifest.join("dynamic_known_failures.txt");
+    println!("cargo:rerun-if-changed={}", known_path.display());
+    let mode = std::env::var("ROSY_DYNAMIC_TESTS").unwrap_or_default();
+    let dynamic = mode != "0";
+    let all_dynamic = mode == "all";
+    let known: std::collections::HashMap<String, String> = std::fs::read_to_string(&known_path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(p, r)| (p.trim().to_string(), r.trim().to_string()))
+        .collect();
 
     let mut files = Vec::new();
     cases(&root, &root, &mut files);
@@ -83,12 +100,20 @@ fn main() {
                     "#[test]\nfn {name}() {{\n    check({rel:?}, rosy_macros::include_rosy!({include:?}), {expect:?});\n}}\n"
                 )
                 .unwrap();
-                if dynamic {
-                    writeln!(
-                        code,
-                        "#[test]\nfn {name}__dynamic() {{\n    check({rel:?}, rosy_macros::include_rosy!(dynamic, {include:?}), {expect:?});\n}}\n"
-                    )
-                    .unwrap();
+                match known.get(&rel) {
+                    Some(reason) if dynamic && !all_dynamic => {
+                        let reason = format!("dynamic path: {reason}");
+                        writeln!(code, "#[test]\n#[ignore = {reason:?}]\nfn {name}__dynamic() {{}}\n")
+                            .unwrap();
+                    }
+                    _ if dynamic => {
+                        writeln!(
+                            code,
+                            "#[test]\nfn {name}__dynamic() {{\n    check({rel:?}, rosy_macros::include_rosy!(dynamic, {include:?}), {expect:?});\n}}\n"
+                        )
+                        .unwrap();
+                    }
+                    _ => {}
                 }
             }
         }
