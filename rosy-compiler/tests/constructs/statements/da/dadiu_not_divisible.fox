@@ -12,9 +12,12 @@
   divisible (B, C, E), the constant-only DA (G), the zero DA (F), a term of
   the top order 3 that DADMU keeps at order 3 (C), and the input reached
   through an array element (F2).
+  X3: DADIU by x3 with two variables is not an error in COSY; no term
+  contains x3, so the result is 0. HM: a destination that only DADMU
+  writes, so its type comes from DADMU alone (x1x2 / x1 * x2 = x2^2).
 }
 BEGIN;
-VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE Z 200; VARIABLE F2 200 2;
+VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE Z 200; VARIABLE F2 200 2; VARIABLE HM 200;
 DAINI 3 2 0 NM;
 Z := 0*DA(1);
 F := DA(1) + DA(2);
@@ -31,6 +34,9 @@ DADIU 1 F G; WRITE 6 'G' G;
 F2(2) := 3*DA(2) + DA(1)*DA(2);
 DADIU 2 F2(2) G; WRITE 6 'F2' G;
 DADMU 1 2 F2(2) G; WRITE 6 'F2M' G;
+F := DA(1)*DA(2);
+DADIU 3 F G; WRITE 6 'X3' G;
+DADMU 1 2 F HM; WRITE 6 'HM' HM;
 END;
 
 ======= expect
@@ -65,3 +71,9 @@ F2
      -----------------------------------
 F2M
  0.000000000000000
+X3
+ 0.000000000000000
+HM
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       2   0 2
+     -----------------------------------

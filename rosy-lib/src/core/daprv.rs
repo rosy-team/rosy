@@ -564,15 +564,40 @@ fn divide_by_variable(
             _ => bail!("{name}: {what} {} out of range [1, {}]", v, config.num_vars),
         }
     };
-    let i0 = check(var_i, "variable index")?;
-    let j0 = var_j
-        .map(|j| check(j, "second variable index"))
-        .transpose()?;
     // DANOTW stores one power of x_v as exponent w_v.
-    let (ui, uj) = {
+    let unit_of = |v0: usize| -> Result<u8> {
         let rt = crate::taylor::get_runtime()?;
-        let unit = |v: usize| rt.monomial_list[rt.variable_indices[v] as usize].exponents[v];
-        (unit(i0), j0.map(unit))
+        Ok(rt.monomial_list[rt.variable_indices[v0] as usize].exponents[v0])
+    };
+    let (i0, ui, j) = match var_j {
+        // COSY 10.2: DADIU by a variable number above the DAINI count is
+        // not an error; no term contains it, so the result is 0.
+        None if var_i > config.num_vars => {
+            return Ok(da_in
+                .iter()
+                .map(|da| if da.is_zero() { Some(DA::zero()) } else { None })
+                .collect());
+        }
+        None => {
+            let i0 = check(var_i, "variable index")?;
+            (i0, unit_of(i0)?, None)
+        }
+        Some(var_j) => {
+            let i0 = check(var_i, "variable index")?;
+            // COSY 10.2 stops when the two variables carry different DANOTW
+            // weights, and treats a variable past the DAINI count as one.
+            let weights_differ = || {
+                anyhow::anyhow!(
+                    "$$$ ERROR IN {name}, THE DA WEIGHTS OF DIVIDING AND MULTIPLYING VARIABLES HAVE TO AGREE"
+                )
+            };
+            let j0 = check(var_j, "second variable index").map_err(|_| weights_differ())?;
+            let (ui, uj) = (unit_of(i0)?, unit_of(j0)?);
+            if ui != uj {
+                return Err(weights_differ());
+            }
+            (i0, ui, Some(j0))
+        }
     };
 
     let mut out = Vec::with_capacity(da_in.len());
@@ -586,8 +611,8 @@ fn divide_by_variable(
         for (monomial, coeff) in terms {
             let mut e = monomial.exponents;
             e[i0] -= ui;
-            if let (Some(j0), Some(uj)) = (j0, uj) {
-                e[j0] = e[j0].saturating_add(uj);
+            if let Some(j0) = j {
+                e[j0] = e[j0].saturating_add(ui);
             }
             *accum.entry(Monomial::new(e)).or_insert(0.0) += coeff;
         }
@@ -855,5 +880,56 @@ mod tests {
         let garbage = "hello world";
         assert!(!is_cosy_daprv_row(garbage, 5, 6));
         assert!(!is_legacy_daprv_row(garbage, 6));
+    }
+
+    // COSY 10.2 (probe fx_da_errdadmu13.fox): DADMU 1 3 F G with two
+    // variables stops with this message (x3 carries no weight).
+    #[test]
+    #[serial]
+    fn dadmu_to_a_variable_past_daini_is_an_error() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let f = vec![(&DA::variable(1).unwrap() * &DA::variable(2).unwrap()).unwrap()];
+        let mut g: Vec<DA> = Vec::new();
+        let err = rosy_dadmu(1.0, 3.0, &f, &mut g).unwrap_err().to_string();
+        let ok = rosy_dadmu(1.0, 2.0, &f, &mut g);
+        cleanup_taylor();
+        assert_eq!(
+            err,
+            "$$$ ERROR IN DADMU, THE DA WEIGHTS OF DIVIDING AND MULTIPLYING VARIABLES HAVE TO AGREE"
+        );
+        assert!(ok.is_ok());
+    }
+
+    // COSY 10.2 stops the same way when x_i and x_j have different DANOTW
+    // weights (its message names that case).
+    #[test]
+    #[serial]
+    fn dadmu_between_different_weights_is_an_error() {
+        cleanup_taylor();
+        crate::taylor::set_weight_vector(vec![1, 2]).unwrap();
+        init_taylor(4, 2).unwrap();
+        let f = vec![(&DA::variable(1).unwrap() * &DA::variable(2).unwrap()).unwrap()];
+        let mut g: Vec<DA> = Vec::new();
+        let err = rosy_dadmu(1.0, 2.0, &f, &mut g).map_err(|e| e.to_string());
+        let same = rosy_dadmu(1.0, 1.0, &f, &mut g);
+        cleanup_taylor();
+        assert!(err.unwrap_err().contains("HAVE TO AGREE"));
+        assert!(same.is_ok());
+    }
+
+    // DADIU by variable 0 has no meaning; COSY's DAINT says "VARIABLE
+    // NUMBER IS 0" for the same mistake. Rosy reports it instead of
+    // reading exponent -1.
+    #[test]
+    #[serial]
+    fn dadiu_by_variable_zero_is_an_error() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let f = vec![DA::variable(1).unwrap()];
+        let mut g: Vec<DA> = Vec::new();
+        let r = rosy_dadiu(0.0, &f, &mut g);
+        cleanup_taylor();
+        assert!(r.unwrap_err().to_string().contains("out of range"));
     }
 }
