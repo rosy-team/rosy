@@ -913,10 +913,11 @@ impl Transpile for AssignStatement {
                 VariableScope::Local => format!("&mut {rust_name}"),
                 VariableScope::Arg | VariableScope::Higher => rust_name,
             };
+            let get_mut = mut_index_fn(context, &self.identifier.name);
             let mut result = mut_ref;
             for idx_expr in &idx_exprs {
                 result = format!(
-                    "rosy_get_mut({result}, {expr}, \"{name}\")",
+                    "{get_mut}({result}, {expr}, \"{name}\")",
                     result = result,
                     expr = idx_expr,
                     name = self.identifier.name,
@@ -1066,12 +1067,29 @@ fn assignment_append_dest(
             Some(VariableScope::Local) | None => format!("&mut {rust_name}"),
             Some(VariableScope::Arg | VariableScope::Higher) => rust_name,
         };
+        let get_mut = mut_index_fn(context, &ident.name);
         for idx in &idx_serials {
-            cell = format!("rosy_get_mut({cell}, {idx}, \"{name}\")", name = ident.name);
+            cell = format!("{get_mut}({cell}, {idx}, \"{name}\")", name = ident.name);
         }
         cell
     };
     Ok((dest, idx_serials, requested_variables))
+}
+
+/// The runtime call for a write to `name(I...)`. Past the end of an array
+/// declared with a size, COSY stops (`ARRAY INDEX ... OUT OF BOUND`), and
+/// `rosy_get_mut` does too. An array declared without a size (`VARIABLE X;`,
+/// no dimensions) grows, and so does a procedure argument or loop variable,
+/// whose declaration isn't known here: `rosy_get_mut_grow`.
+fn mut_index_fn(context: &TranspilationInputContext, name: &str) -> &'static str {
+    match context
+        .variables
+        .get(name)
+        .and_then(|v| v.data.declared_dims)
+    {
+        Some(dims) if dims > 0 => "rosy_get_mut",
+        _ => "rosy_get_mut_grow",
+    }
 }
 
 #[cfg(test)]

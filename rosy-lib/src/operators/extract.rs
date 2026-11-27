@@ -87,14 +87,17 @@ impl RosyExtract<&VE> for &ST {
     }
 }
 
-// RE | RE -> RE (COSY sometimes indexes a 0-d cell as a 1-vector)
+// RE | RE -> RE. A real is a vector of length 1: `R|1` is R, any other
+// (rounded) index is COSY's `$$$ ERROR IN VELGET, INDEX IS OUT OF BOUND /
+// INDEX, BOUND = 2, 1` (rosy-team/rosy#123 finding 4; it used to give 0).
 impl RosyExtract<&RE> for &RE {
     type Output = RE;
     fn rosy_extract(self, index: &RE) -> Result<Self::Output> {
-        if index.round() == 1.0 {
+        let idx = crate::rosy_round_index(*index);
+        if idx == 1 {
             Ok(*self)
         } else {
-            Ok(0.0)
+            bail!("VELGET: index is out of bound: index {idx}, bound 1")
         }
     }
 }

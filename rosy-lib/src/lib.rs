@@ -549,11 +549,18 @@ impl AsCdDst for Vec<f64> {
     fn store_cd_vec(&mut self, _v: Vec<CD>) {}
 }
 
+/// `VELGET V I X`: the I-th component of V. Like COSY, I is rounded to the
+/// nearest whole number, and an index outside 1..=length stops the program
+/// (`$$$ ERROR IN VELGET, INDEX IS OUT OF BOUND / INDEX, BOUND = 4, 3`).
+/// A real is a vector of length 1.
 pub fn rosy_velget(v: &impl PolvalReSrc, idx: impl IntoF64) -> anyhow::Result<f64> {
     let src = v.to_re_vec();
-    let i = rosy_as_usize(&idx.into_f64());
+    let i = rosy_round_index(idx.into_f64());
     if i < 1 || i > src.len() {
-        return Ok(0.0);
+        anyhow::bail!(
+            "VELGET: index is out of bound: index {i}, bound {}",
+            src.len()
+        );
     }
     Ok(src[i - 1])
 }
@@ -706,38 +713,41 @@ impl AsCdDst for RosyValue {
     }
 }
 
+/// Stop on an array or vector index outside 1..=len, like COSY
+/// (`$$$ ARRAY INDEX 1 OUT OF BOUND / INDEX, BOUND = 4, 3`). Rosy used to
+/// read such an element as 0 (or a default) and to grow the array on a write
+/// (rosy-team/rosy#123 findings 4 and 12).
+#[cold]
+#[inline(never)]
+#[track_caller]
+pub fn rosy_index_out_of_bound(name: &str, idx: usize, len: usize) -> ! {
+    panic!("ARRAY INDEX OUT OF BOUND: index {idx} of '{name}', bound {len}");
+}
+
+/// Read an element: `A(I)` for an array, `V(I)` for a vector. An index
+/// outside 1..=len stops the program ([`rosy_index_out_of_bound`]).
 pub trait RosyIndexable {
     type Out: Clone;
     fn rosy_index(&self, idx: usize, name: &str) -> Self::Out;
 }
 
-impl<T: Clone + Default> RosyIndexable for Vec<T> {
+impl<T: Clone> RosyIndexable for Vec<T> {
     type Out = T;
     fn rosy_index(&self, idx: usize, name: &str) -> T {
-        self.get(idx.wrapping_sub(1)).cloned().unwrap_or_else(|| {
-            crate::strict::lossy(|| {
-                format!(
-                    "index {idx} of '{name}' (length {}) read as a default value",
-                    self.len()
-                )
-            });
-            T::default()
-        })
+        match self.get(idx.wrapping_sub(1)) {
+            Some(found) => found.clone(),
+            None => rosy_index_out_of_bound(name, idx, self.len()),
+        }
     }
 }
 
-impl<T: Clone + Default> RosyIndexable for [T] {
+impl<T: Clone> RosyIndexable for [T] {
     type Out = T;
     fn rosy_index(&self, idx: usize, name: &str) -> T {
-        self.get(idx.wrapping_sub(1)).cloned().unwrap_or_else(|| {
-            crate::strict::lossy(|| {
-                format!(
-                    "index {idx} of '{name}' (length {}) read as a default value",
-                    self.len()
-                )
-            });
-            T::default()
-        })
+        match self.get(idx.wrapping_sub(1)) {
+            Some(found) => found.clone(),
+            None => rosy_index_out_of_bound(name, idx, self.len()),
+        }
     }
 }
 
@@ -747,8 +757,7 @@ impl RosyIndexable for f64 {
         if idx == 1 {
             *self
         } else {
-            crate::strict::lossy(|| format!("index {idx} of scalar '{name}' read as 0"));
-            0.0
+            rosy_index_out_of_bound(name, idx, 1)
         }
     }
 }
@@ -774,12 +783,7 @@ impl RosyIndexable for RosyValue {
             RosyValue::Arr(v) => v.rosy_index(idx, name),
             RosyValue::VE(v) => RosyValue::RE(v.rosy_index(idx, name)),
             other if idx == 1 => other.clone(),
-            other => {
-                crate::strict::lossy(|| {
-                    format!("index {idx} of '{name}' ({}) read as 0", other.kind_name())
-                });
-                RosyValue::RE(0.0)
-            }
+            _ => rosy_index_out_of_bound(name, idx, 1),
         }
     }
 }
@@ -795,41 +799,18 @@ pub fn rosy_get<C: RosyIndexable + ?Sized>(
 
 /// A shared element of a nested array, for `A(I,J,K)` reads. The levels above
 /// the last one are only walked, so they must not be cloned.
-/// A missing element reads as the default, like [`RosyIndexable`].
+/// An index outside 1..=len stops the program, like [`RosyIndexable`].
 pub trait RosyView {
     type Out: ?Sized;
     fn rosy_view(&self, idx: usize, name: &str) -> &Self::Out;
 }
 
-/// The value an out-of-range intermediate index reads as.
-pub trait RosyViewDefault: 'static {
-    fn view_default() -> &'static Self;
-}
-impl<U: 'static> RosyViewDefault for Vec<U> {
-    fn view_default() -> &'static Self {
-        const { &Vec::new() }
-    }
-}
-impl RosyViewDefault for RosyValue {
-    fn view_default() -> &'static Self {
-        const { &RosyValue::RE(0.0) }
-    }
-}
-
-impl<T: RosyViewDefault> RosyView for Vec<T> {
+impl<T> RosyView for Vec<T> {
     type Out = T;
     fn rosy_view(&self, idx: usize, name: &str) -> &T {
         match self.get(idx.wrapping_sub(1)) {
             Some(found) => found,
-            None => {
-                crate::strict::lossy(|| {
-                    format!(
-                        "index {idx} of '{name}' (length {}) read as a default value",
-                        self.len()
-                    )
-                });
-                T::view_default()
-            }
+            None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
 }
@@ -861,37 +842,21 @@ pub trait RosyIndexRef {
     type Out: Clone;
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, Self::Out>;
 }
-impl<T: Clone + Default> RosyIndexRef for Vec<T> {
+impl<T: Clone> RosyIndexRef for Vec<T> {
     type Out = T;
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, T> {
         match self.get(idx.wrapping_sub(1)) {
             Some(found) => std::borrow::Cow::Borrowed(found),
-            None => {
-                crate::strict::lossy(|| {
-                    format!(
-                        "index {idx} of '{name}' (length {}) read as a default value",
-                        self.len()
-                    )
-                });
-                std::borrow::Cow::Owned(T::default())
-            }
+            None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
 }
-impl<T: Clone + Default> RosyIndexRef for [T] {
+impl<T: Clone> RosyIndexRef for [T] {
     type Out = T;
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, T> {
         match self.get(idx.wrapping_sub(1)) {
             Some(found) => std::borrow::Cow::Borrowed(found),
-            None => {
-                crate::strict::lossy(|| {
-                    format!(
-                        "index {idx} of '{name}' (length {}) read as a default value",
-                        self.len()
-                    )
-                });
-                std::borrow::Cow::Owned(T::default())
-            }
+            None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
 }
@@ -935,26 +900,30 @@ pub fn rosy_get_ref<'a, C: RosyIndexRef + ?Sized>(
     container.rosy_index_ref(rosy_round_index(one_based.into_f64()), var_name)
 }
 
+/// Write access to an element: `A(I) := ...`, `VELSET V I ...`.
+///
+/// Past the end of a sized array or vector, COSY stops (`$$$ ARRAY INDEX 1
+/// OUT OF BOUND`, `$$$ ERROR IN VELSET, INDEX IS OUT OF BOUND`); so does
+/// Rosy ([`rosy_index_out_of_bound`]). Rosy used to grow the array
+/// (rosy-team/rosy#123 finding 12). Two exceptions grow instead:
+/// - `grow`: the compiler passes it for an array declared without a size
+///   (Rosy's `VARIABLE X;` then `X(1) := ...; X(2) := ...`) and for a
+///   procedure argument, whose declaration it can't see ([`rosy_get_mut_grow`]);
+/// - an empty container (length 0) grows on any write.
 pub trait RosyMutIndexable {
     type Out: Default;
-    fn rosy_index_mut(&mut self, idx: usize, name: &str) -> &mut Self::Out;
+    fn rosy_index_mut(&mut self, idx: usize, name: &str, grow: bool) -> &mut Self::Out;
 }
 
 impl<T: Default> RosyMutIndexable for Vec<T> {
     type Out = T;
-    fn rosy_index_mut(&mut self, idx: usize, name: &str) -> &mut T {
+    fn rosy_index_mut(&mut self, idx: usize, name: &str, grow: bool) -> &mut T {
         if idx == 0 {
             panic!("Index 0 into '{name}' is out of bounds — Rosy uses 1-based indexing");
         }
         if idx > self.len() {
-            // An unsized array (`VARIABLE X;`) can only grow.
-            if !self.is_empty() {
-                crate::strict::lossy(|| {
-                    format!(
-                        "write to index {idx} of '{name}' (length {}) grew the array",
-                        self.len()
-                    )
-                });
+            if !grow && !self.is_empty() {
+                rosy_index_out_of_bound(name, idx, self.len());
             }
             self.resize_with(idx, T::default);
         }
@@ -963,20 +932,20 @@ impl<T: Default> RosyMutIndexable for Vec<T> {
 }
 impl<T: Default> RosyMutIndexable for &mut Vec<T> {
     type Out = T;
-    fn rosy_index_mut(&mut self, idx: usize, name: &str) -> &mut T {
-        (**self).rosy_index_mut(idx, name)
+    fn rosy_index_mut(&mut self, idx: usize, name: &str, grow: bool) -> &mut T {
+        (**self).rosy_index_mut(idx, name, grow)
     }
 }
 impl RosyMutIndexable for &mut RosyValue {
     type Out = RosyValue;
-    fn rosy_index_mut(&mut self, idx: usize, name: &str) -> &mut RosyValue {
-        (**self).rosy_index_mut(idx, name)
+    fn rosy_index_mut(&mut self, idx: usize, name: &str, grow: bool) -> &mut RosyValue {
+        (**self).rosy_index_mut(idx, name, grow)
     }
 }
 
 impl RosyMutIndexable for f64 {
     type Out = f64;
-    fn rosy_index_mut(&mut self, idx: usize, name: &str) -> &mut f64 {
+    fn rosy_index_mut(&mut self, idx: usize, name: &str, _grow: bool) -> &mut f64 {
         if idx != 1 {
             panic!("Index {idx} into scalar '{name}'");
         }
@@ -986,29 +955,31 @@ impl RosyMutIndexable for f64 {
 
 impl RosyMutIndexable for RosyValue {
     type Out = RosyValue;
-    fn rosy_index_mut(&mut self, idx: usize, name: &str) -> &mut RosyValue {
+    fn rosy_index_mut(&mut self, idx: usize, name: &str, grow: bool) -> &mut RosyValue {
         if idx == 0 {
             panic!("Index 0 into '{name}' is out of bounds — Rosy uses 1-based indexing");
         }
         if let RosyValue::VE(v) = self {
+            if idx > v.len() && !grow && !v.is_empty() {
+                rosy_index_out_of_bound(name, idx, v.len());
+            }
             let arr = std::mem::take(v).into_iter().map(RosyValue::RE).collect();
             *self = RosyValue::Arr(arr);
         }
         if !matches!(self, RosyValue::Arr(_)) && idx != 1 {
+            // A single cell indexed past 1: an unsized ANY variable grows
+            // into an array; anything else is out of bound (length 1).
+            if !grow {
+                rosy_index_out_of_bound(name, idx, 1);
+            }
             let old = std::mem::replace(self, RosyValue::RE(0.0));
             *self = RosyValue::Arr(vec![old]);
         }
         match self {
             RosyValue::Arr(v) => {
                 if idx > v.len() {
-                    // An unsized array (`VARIABLE X;`) can only grow.
-                    if !v.is_empty() {
-                        crate::strict::lossy(|| {
-                            format!(
-                                "write to index {idx} of '{name}' (length {}) grew the array",
-                                v.len()
-                            )
-                        });
+                    if !grow && !v.is_empty() {
+                        rosy_index_out_of_bound(name, idx, v.len());
                     }
                     v.resize(idx, RosyValue::RE(0.0));
                 }
@@ -1025,13 +996,25 @@ impl RosyMutIndexable for RosyValue {
     }
 }
 
+/// `A(I) := ...` on a sized array, and `VELSET`: past the end stops.
 #[inline(always)]
 pub fn rosy_get_mut<'a, C: RosyMutIndexable + ?Sized>(
     container: &'a mut C,
     one_based: impl IntoF64,
     var_name: &str,
 ) -> &'a mut C::Out {
-    container.rosy_index_mut(rosy_round_index(one_based.into_f64()), var_name)
+    container.rosy_index_mut(rosy_round_index(one_based.into_f64()), var_name, false)
+}
+
+/// `A(I) := ...` on an array declared without a size, or a procedure
+/// argument: past the end grows the array (see [`RosyMutIndexable`]).
+#[inline(always)]
+pub fn rosy_get_mut_grow<'a, C: RosyMutIndexable + ?Sized>(
+    container: &'a mut C,
+    one_based: impl IntoF64,
+    var_name: &str,
+) -> &'a mut C::Out {
+    container.rosy_index_mut(rosy_round_index(one_based.into_f64()), var_name, true)
 }
 
 pub type RE = f64;
@@ -1248,14 +1231,7 @@ mod view_tests {
     #[test]
     fn views_and_refs_match_rosy_get() {
         let grid: Vec<Vec<Vec<f64>>> = vec![vec![vec![1.0, 2.0], vec![3.0]], vec![vec![4.0]]];
-        for (i, j, k) in [
-            (1, 1, 2),
-            (1, 2, 1),
-            (2, 1, 1),
-            (3, 1, 1),
-            (1, 3, 1),
-            (1, 1, 9),
-        ] {
+        for (i, j, k) in [(1, 1, 1), (1, 1, 2), (1, 2, 1), (2, 1, 1)] {
             let cloned = rosy_get(
                 &rosy_get(&rosy_get(&grid, i as f64, "g"), j as f64, "g"),
                 k as f64,
@@ -1275,10 +1251,111 @@ mod view_tests {
             assert_eq!(cloned, borrowed, "({i},{j},{k})");
         }
         let cells = vec![RosyValue::RE(1.0), RosyValue::VE(vec![5.0, 6.0])];
-        for (i, j) in [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)] {
+        for (i, j) in [(1, 1), (2, 1), (2, 2)] {
             let want = rosy_get(&rosy_get(&cells, i as f64, "c"), j as f64, "c");
             let got = rosy_get_ref(rosy_view(&cells, i as f64, "c"), j as f64, "c").into_owned();
             assert_eq!(want, got, "({i},{j})");
         }
+    }
+
+    fn stops(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
+        let err = std::panic::catch_unwind(f).expect_err("expected an out-of-bound stop");
+        err.downcast_ref::<String>().cloned().unwrap_or_default()
+    }
+
+    /// Every read path stops past the end or at index 0, at each level, like
+    /// COSY's `ARRAY INDEX ... OUT OF BOUND` (rosy-team/rosy#123 finding 12);
+    /// it used to read a default. Indices are rounded first.
+    #[test]
+    fn out_of_bound_reads_stop() {
+        let grid: Vec<Vec<Vec<f64>>> = vec![vec![vec![1.0, 2.0], vec![3.0]], vec![vec![4.0]]];
+        for (i, j, k, bound) in [
+            (3.0, 1.0, 1.0, 2),
+            (1.0, 3.0, 1.0, 2),
+            (1.0, 1.0, 3.0, 2),
+            (0.4, 1.0, 1.0, 2),
+            (2.5, 1.0, 1.0, 2),
+        ] {
+            let g = grid.clone();
+            let m = stops(move || {
+                rosy_get(&rosy_get(&rosy_get(&g, i, "g"), j, "g"), k, "g");
+            });
+            assert!(
+                m.contains("OUT OF BOUND") && m.contains(&format!("bound {bound}")),
+                "{m}"
+            );
+            let g = grid.clone();
+            let m = stops(move || {
+                rosy_get(rosy_view(rosy_view(&g, i, "g"), j, "g"), k, "g");
+            });
+            assert!(m.contains("OUT OF BOUND"), "{m}");
+            let g = grid.clone();
+            let m = stops(move || {
+                let _ = rosy_get_ref(rosy_view(rosy_view(&g, i, "g"), j, "g"), k, "g");
+            });
+            assert!(m.contains("OUT OF BOUND"), "{m}");
+        }
+        let m = stops(|| {
+            rosy_get(&5.0_f64, 2.0, "r");
+        });
+        assert!(m.contains("index 2 of 'r', bound 1"), "{m}");
+        let m = stops(|| {
+            rosy_get(&RosyValue::RE(1.0), 2.0, "c");
+        });
+        assert!(m.contains("index 2 of 'c', bound 1"), "{m}");
+        let m = stops(|| {
+            rosy_get(&RosyValue::VE(vec![5.0, 6.0]), 3.0, "c");
+        });
+        assert!(m.contains("index 3 of 'c', bound 2"), "{m}");
+    }
+
+    /// Writes: past the end of a sized array stops; an empty (unsized) array
+    /// grows; index 0 stops.
+    #[test]
+    fn out_of_bound_writes() {
+        let m = stops(|| {
+            let mut a = vec![1.0, 2.0, 3.0];
+            *rosy_get_mut(&mut a, 4.0, "a") = 7.0;
+        });
+        assert!(m.contains("index 4 of 'a', bound 3"), "{m}");
+        let m = stops(|| {
+            let mut a = RosyValue::Arr(vec![RosyValue::RE(1.0); 3]);
+            *rosy_get_mut(&mut a, 3.5, "a") = RosyValue::RE(7.0);
+        });
+        assert!(m.contains("index 4 of 'a', bound 3"), "{m}");
+        let m = stops(|| {
+            let mut v = RosyValue::VE(vec![1.0, 2.0, 3.0]);
+            *rosy_get_mut(&mut v, 4.0, "v") = RosyValue::RE(7.0);
+        });
+        assert!(m.contains("index 4 of 'v', bound 3"), "{m}");
+        let m = stops(|| {
+            let mut a = vec![1.0];
+            *rosy_get_mut(&mut a, 0.0, "a") = 7.0;
+        });
+        assert!(m.contains("Index 0"), "{m}");
+        let mut a = vec![1.0, 2.0, 3.0];
+        *rosy_get_mut(&mut a, 3.49, "a") = 9.0;
+        assert_eq!(a, [1.0, 2.0, 9.0]);
+        let mut empty: Vec<f64> = Vec::new();
+        *rosy_get_mut(&mut empty, 3.0, "x") = 3.0;
+        assert_eq!(empty, [0.0, 0.0, 3.0]);
+        let mut cells = RosyValue::Arr(Vec::new());
+        *rosy_get_mut(&mut cells, 2.0, "x") = RosyValue::RE(2.0);
+        assert!(matches!(&cells, RosyValue::Arr(v) if v.len() == 2));
+        // A sized ANY cell indexed past 1 stops.
+        let m = stops(|| {
+            let mut r = RosyValue::RE(5.0);
+            *rosy_get_mut(&mut r, 2.0, "r") = RosyValue::RE(7.0);
+        });
+        assert!(m.contains("index 2 of 'r', bound 1"), "{m}");
+        // An unsized array keeps growing, one element at a time or not.
+        let mut grown: Vec<f64> = Vec::new();
+        *rosy_get_mut_grow(&mut grown, 1.0, "x") = 1.0;
+        *rosy_get_mut_grow(&mut grown, 2.0, "x") = 2.0;
+        *rosy_get_mut_grow(&mut grown, 4.0, "x") = 4.0;
+        assert_eq!(grown, [1.0, 2.0, 0.0, 4.0]);
+        let mut cell = RosyValue::RE(1.0);
+        *rosy_get_mut_grow(&mut cell, 3.0, "x") = RosyValue::RE(3.0);
+        assert!(matches!(&cell, RosyValue::Arr(v) if v.len() == 3));
     }
 }
