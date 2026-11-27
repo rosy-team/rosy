@@ -7,7 +7,19 @@ COMMENT = _{ "{" ~ (COMMENT | (!("{" | "}") ~ ANY))* ~ "}" }
 // Rosy entry: optional leading INCLUDEs, then one BEGIN…END.
 program = { SOI ~ include_stmt* ~ begin ~ statement* ~ end ~ EOI }
 // INCLUDE targets and `.fox` mains (BEGIN/END may live in different files).
-fragment = { SOI ~ include_stmt* ~ begin? ~ statement* ~ end? ~ EOI }
+// Parse it through `plain_fragment` or `fox_fragment`, which skip leading
+// blanks and comments.
+fragment = { include_stmt* ~ begin? ~ statement* ~ end? ~ EOI }
+plain_fragment = _{ SOI ~ fragment }
+// COSY-syntax entry points (ast.rs picks them for `.fox`). They push an
+// empty string on the pest stack and yield the same `fragment` / `expr`
+// pair; `in_cosy_syntax` (a DROP inside a lookahead: it fails on an empty
+// stack and leaves the stack as it was; PEEK would panic there) then holds
+// only while parsing COSY syntax. COSY has no AND/OR operators, so there
+// AND and OR are ordinary names (rosy-team/rosy#123 finding 50).
+fox_fragment = _{ SOI ~ PUSH("") ~ fragment }
+fox_expr = _{ PUSH("") ~ expr }
+in_cosy_syntax = _{ &DROP }
 statement   = _{ 
   // A call comes before the keyword statements, so a procedure named
   // WRITE_PART is not read as WRITE with argument _PART. Keywords are not
@@ -446,8 +458,10 @@ gte         = { ">=" }
 // match the char *after* the trailing space instead of the immediate next
 // char, which previously caused `TRUE AND TRUE` to fail to parse because
 // the lookahead saw the leading T of the right-hand TRUE and rejected it.
-and_op      = @{ ^"AND" ~ !(ASCII_ALPHANUMERIC | "_") }
-or_op       = @{ ^"OR"  ~ !(ASCII_ALPHANUMERIC | "_") }
+// Rosy syntax only: in COSY syntax AND/OR are names (`WRITE 6 P OR Q` is
+// three arguments in COSY).
+and_op      = @{ !in_cosy_syntax ~ ^"AND" ~ !(ASCII_ALPHANUMERIC | "_") }
+or_op       = @{ !in_cosy_syntax ~ ^"OR"  ~ !(ASCII_ALPHANUMERIC | "_") }
 
 variable_identifier = { variable_name ~ paren_group* ~ bracket_index* }
 paren_group = { "(" ~ WHITESPACE* ~ expr ~ (WHITESPACE* ~ "," ~ WHITESPACE* ~ expr)* ~ WHITESPACE* ~ ")" }

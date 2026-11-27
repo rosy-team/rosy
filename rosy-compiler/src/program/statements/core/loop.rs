@@ -30,7 +30,6 @@ use crate::{
     resolve::*,
     transpile::*,
 };
-use pest::Parser;
 use rosy_lib::RosyType;
 
 /// AST node for the counted `LOOP i start end [step]; ... ENDLOOP;` statement.
@@ -141,7 +140,7 @@ impl FromRule for LoopStatement {
 
 fn parse_loop_expr_fragment(src: &str) -> Result<Expr> {
     let trimmed = src.trim();
-    let mut pairs = CosyParser::parse(Rule::expr, trimmed)
+    let mut pairs = crate::ast::parse_expr(trimmed)
         .with_context(|| format!("Failed to parse LOOP expression fragment `{trimmed}`"))?;
     let pair = pairs
         .next()

@@ -43,9 +43,11 @@ use rosy_lib::{RosyBaseType, RosyType};
 pub struct CosyParser;
 
 /// Rosy sources must be `BEGIN…END`. COSY mains and INCLUDE bodies are fragments.
+/// COSY syntax parses through `fox_fragment`, which yields the same
+/// `fragment` pair but turns off the Rosy-only AND/OR operators.
 pub fn parse_source(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error<Rule>> {
     let rule = if syntax_config::is_cosy_syntax() {
-        Rule::fragment
+        Rule::fox_fragment
     } else {
         Rule::program
     };
@@ -53,7 +55,22 @@ pub fn parse_source(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error<
 }
 
 pub fn parse_include(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error<Rule>> {
-    CosyParser::parse(Rule::fragment, source)
+    let rule = if syntax_config::is_cosy_syntax() {
+        Rule::fox_fragment
+    } else {
+        Rule::plain_fragment
+    };
+    CosyParser::parse(rule, source)
+}
+
+/// Parse a lone expression in the current file's syntax (yields an `expr`).
+pub fn parse_expr(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error<Rule>> {
+    let rule = if syntax_config::is_cosy_syntax() {
+        Rule::fox_expr
+    } else {
+        Rule::expr
+    };
+    CosyParser::parse(rule, source)
 }
 
 /// Operator table. Unary minus is `neg_op` (see `neg_expr` in rosy.pest).
