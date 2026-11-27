@@ -583,14 +583,15 @@ fn divide_by_variable(
             (i0, unit_of(i0)?, None)
         }
         Some(var_j) => {
-            let i0 = check(var_i, "variable index")?;
             // COSY 10.2 stops when the two variables carry different DANOTW
-            // weights, and treats a variable past the DAINI count as one.
+            // weights, and treats a variable past the DAINI count (either
+            // one: DADMU 1 3 and DADMU 3 1 with two variables) as one.
             let weights_differ = || {
                 anyhow::anyhow!(
                     "$$$ ERROR IN {name}, THE DA WEIGHTS OF DIVIDING AND MULTIPLYING VARIABLES HAVE TO AGREE"
                 )
             };
+            let i0 = check(var_i, "variable index").map_err(|_| weights_differ())?;
             let j0 = check(var_j, "second variable index").map_err(|_| weights_differ())?;
             let (ui, uj) = (unit_of(i0)?, unit_of(j0)?);
             if ui != uj {
@@ -741,8 +742,11 @@ fn dacqlc_vec(
     // Constant term
     *constant = da_ref.get_coeff(&Monomial::constant());
 
-    // Linear terms
-    linear.resize(n, 0.0);
+    // Linear terms: the first n entries; the rest of a longer array is
+    // left alone (COSY 10.2: L(3) keeps its value for size 2).
+    if linear.len() < n {
+        linear.resize(n, 0.0);
+    }
     for i in 0..n {
         if i < config.num_vars {
             linear[i] = da_ref.get_coeff(&Monomial::variable(i));
@@ -787,6 +791,7 @@ mod tests {
     use super::*;
     use serial_test::serial;
 
+    use crate::RosyValue;
     use crate::taylor::{cleanup_taylor, init_taylor};
 
     #[test]
@@ -903,6 +908,52 @@ mod tests {
             "$$$ ERROR IN DADMU, THE DA WEIGHTS OF DIVIDING AND MULTIPLYING VARIABLES HAVE TO AGREE"
         );
         assert!(ok.is_ok());
+    }
+
+    // COSY 10.2 (probe fx_da_errdadmu31fg.fox) gives the same message for
+    // DADMU 3 1. At the largest number of variables Rosy supports, the
+    // last variable works and one past it is the same error (not an
+    // index past the runtime's tables).
+    #[test]
+    #[serial]
+    fn dadmu_variable_numbers_at_and_past_the_last() {
+        cleanup_taylor();
+        init_taylor(1, crate::taylor::MAX_VARS).unwrap();
+        let n = crate::taylor::MAX_VARS as f64;
+        let f = vec![DA::variable(1).unwrap()];
+        let mut g: Vec<DA> = Vec::new();
+        let last = rosy_dadmu(1.0, n, &f, &mut g);
+        let past_j = rosy_dadmu(1.0, n + 1.0, &f, &mut g).map_err(|e| e.to_string());
+        let past_i = rosy_dadmu(n + 1.0, 1.0, &f, &mut g).map_err(|e| e.to_string());
+        cleanup_taylor();
+        assert!(last.is_ok());
+        assert!(past_j.unwrap_err().contains("HAVE TO AGREE"));
+        assert!(past_i.unwrap_err().contains("HAVE TO AGREE"));
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let f = vec![(&DA::variable(1).unwrap() * &DA::variable(2).unwrap()).unwrap()];
+        let three_one = rosy_dadmu(3.0, 1.0, &f, &mut g).map_err(|e| e.to_string());
+        cleanup_taylor();
+        assert!(three_one.unwrap_err().contains("HAVE TO AGREE"));
+    }
+
+    // DADIU by the last variable divides; by one past it gives 0 (COSY
+    // 10.2: DADIU 2 F G of x1x2 is x1, DADIU 3 F G is 0).
+    #[test]
+    #[serial]
+    fn dadiu_at_and_past_the_last_variable() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let x1 = DA::variable(1).unwrap();
+        let f = vec![(&x1 * &DA::variable(2).unwrap()).unwrap()];
+        let mut g: Vec<RosyValue> = Vec::new();
+        rosy_dadiu(2.0, &f, &mut g).unwrap();
+        let at = matches!(&g[0], RosyValue::DA(d) if *d == x1);
+        rosy_dadiu(3.0, &f, &mut g).unwrap();
+        let past = matches!(g[0], RosyValue::RE(v) if v == 0.0);
+        cleanup_taylor();
+        assert!(at, "DADIU 2 of x1x2 is x1");
+        assert!(past, "DADIU 3 with two variables is the real 0");
     }
 
     // COSY 10.2 stops the same way when x_i and x_j have different DANOTW
