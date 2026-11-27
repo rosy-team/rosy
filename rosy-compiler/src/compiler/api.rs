@@ -83,7 +83,7 @@ fn transpile_inner(source: &str, path: Option<&Path>) -> Result<Transpiled> {
         })?;
 
     let needs_mpi_ctx = serialization.contains("rosy_mpi_context");
-    let uses_mpi = serialization.contains("get_group_num")
+    let uses_mpi = serialization.contains("ploop_enter(")
         || serialization.contains(".coordinate(")
         || serialization.contains(".ps_call(")
         || serialization.contains("rosy_lib::extern_call(")

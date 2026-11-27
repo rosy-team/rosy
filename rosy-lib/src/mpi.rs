@@ -1,6 +1,13 @@
 use anyhow::{Context, Result, bail, ensure};
 use bincode::{Decode, Encode, config::Configuration};
-use mpi::{environment::Universe, topology::SimpleCommunicator, traits::*};
+use mpi::{
+    datatype::{Partition, PartitionMut},
+    environment::Universe,
+    topology::{Color, SimpleCommunicator},
+    traits::*,
+};
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::{CD, DA, RE, RosyValue};
 use bincode::de::Decoder;
@@ -8,22 +15,349 @@ use bincode::enc::Encoder;
 use bincode::error::{DecodeError, EncodeError};
 use num_complex::Complex64;
 
+/// The communicators of one PLOOP level, built as COSY builds them
+/// (`mpi_foxy.f`, PLOOP): the enclosing group (the world at the outermost
+/// level) is cut into `num_groups` contiguous groups of equal size.
+struct PloopComms {
+    /// This rank's group (COSY's MCOMM).
+    group: SimpleCommunicator,
+    /// The first rank of every group, in group order (COSY's KCOMM). `None`
+    /// on every other rank.
+    roots: Option<SimpleCommunicator>,
+}
+
+/// One PLOOP this rank is inside.
+struct PloopLevel {
+    num_groups: i32,
+    /// 0-based group index; the PLOOP variable is this plus one.
+    group_index: i32,
+    /// Ranks per group.
+    tasks: i32,
+    comms: Rc<PloopComms>,
+}
+
 pub struct RosyMPIContext {
     pub universe: Universe,
     pub world: SimpleCommunicator,
     pub size: i32,
     pub rank: i32,
     pub bincode_config: Configuration,
-    /// Tag for the next `coordinate` call. Every rank increments in lockstep.
-    /// Untagged receives were taking the next row's message.
-    coord_tag: i32,
-    /// Group count of each PLOOP this rank is inside, outermost first.
-    ploop_groups: Vec<i32>,
+    /// PLOOPs this rank is inside, outermost first.
+    levels: Vec<PloopLevel>,
+    /// Communicators per nesting path (the group counts from the outermost
+    /// PLOOP in), so a PLOOP run every step splits only once, as in COSY.
+    comm_cache: HashMap<Vec<i32>, Rc<PloopComms>>,
     /// Per-PLOOP timing, on when `ROSY_MPI_STATS` is set. See [`stats`].
     stats: Option<Box<stats::Stats>>,
     /// This rank's share of the distributed particles (`PS*` intrinsics).
     pub pstore: crate::pstore::ParticleStore,
 }
+
+/// Bytes moved and time spent by one ENDPLOOP exchange.
+#[derive(Default)]
+struct Traffic {
+    encode: f64,
+    wire: f64,
+    decode: f64,
+    bytes_out: u64,
+    bytes_in: u64,
+}
+
+/// An ENDPLOOP output seen as one slot per group: slot `g` is everything
+/// group `g` computes (the last, rank-axis index equal to `g`).
+trait Slots {
+    fn encode_slot(&self, g: usize, cfg: Configuration) -> Result<Vec<u8>>;
+    fn decode_slot(&mut self, g: usize, bytes: &[u8], cfg: Configuration) -> Result<()>;
+    fn encode_all(&self, cfg: Configuration) -> Result<Vec<u8>>;
+    fn decode_all(&mut self, bytes: &[u8], cfg: Configuration) -> Result<()>;
+}
+
+/// A 1-D output: slot `g` is element `g`.
+impl<T> Slots for Vec<T>
+where
+    T: Encode + Decode<()> + Clone,
+{
+    fn encode_slot(&self, g: usize, cfg: Configuration) -> Result<Vec<u8>> {
+        bincode::encode_to_vec(&self[g], cfg).context("Failed to serialize a PLOOP value")
+    }
+    fn decode_slot(&mut self, g: usize, bytes: &[u8], cfg: Configuration) -> Result<()> {
+        let (v, _): (T, _) =
+            bincode::decode_from_slice(bytes, cfg).context("Failed to deserialize a PLOOP value")?;
+        self[g] = v;
+        Ok(())
+    }
+    fn encode_all(&self, cfg: Configuration) -> Result<Vec<u8>> {
+        bincode::encode_to_vec(self, cfg).context("Failed to serialize a PLOOP array")
+    }
+    fn decode_all(&mut self, bytes: &[u8], cfg: Configuration) -> Result<()> {
+        let (v, _): (Vec<T>, _) =
+            bincode::decode_from_slice(bytes, cfg).context("Failed to deserialize a PLOOP array")?;
+        *self = v;
+        Ok(())
+    }
+}
+
+/// Rows of a 2-D output (a chunk of them): slot `g` is column `g` of every row.
+struct Columns<'a, T>(&'a mut [Vec<T>]);
+
+impl<T> Slots for Columns<'_, T>
+where
+    T: Encode + Decode<()> + Clone,
+{
+    fn encode_slot(&self, g: usize, cfg: Configuration) -> Result<Vec<u8>> {
+        let col: Vec<&T> = self.0.iter().map(|row| &row[g]).collect();
+        bincode::encode_to_vec(&col, cfg).context("Failed to serialize a PLOOP column")
+    }
+    fn decode_slot(&mut self, g: usize, bytes: &[u8], cfg: Configuration) -> Result<()> {
+        let (col, _): (Vec<T>, _) =
+            bincode::decode_from_slice(bytes, cfg).context("Failed to deserialize a PLOOP column")?;
+        ensure!(
+            col.len() == self.0.len(),
+            "PLOOP gather row count {} != {}",
+            col.len(),
+            self.0.len()
+        );
+        for (row, v) in self.0.iter_mut().zip(col) {
+            row[g] = v;
+        }
+        Ok(())
+    }
+    fn encode_all(&self, cfg: Configuration) -> Result<Vec<u8>> {
+        bincode::encode_to_vec(&*self.0, cfg).context("Failed to serialize PLOOP rows")
+    }
+    fn decode_all(&mut self, bytes: &[u8], cfg: Configuration) -> Result<()> {
+        let (rows, _): (Vec<Vec<T>>, _) =
+            bincode::decode_from_slice(bytes, cfg).context("Failed to deserialize PLOOP rows")?;
+        ensure!(
+            rows.len() == self.0.len(),
+            "PLOOP broadcast row count {} != {}",
+            rows.len(),
+            self.0.len()
+        );
+        for (dst, src) in self.0.iter_mut().zip(rows) {
+            *dst = src;
+        }
+        Ok(())
+    }
+}
+
+fn count_of(n: usize) -> Result<mpi::Count> {
+    mpi::Count::try_from(n).context("PLOOP message is over 2GB; it must be split")
+}
+
+/// Exclusive prefix sums of `counts`.
+fn displacements(counts: &[mpi::Count]) -> Result<Vec<mpi::Count>> {
+    let mut displs = Vec::with_capacity(counts.len());
+    let mut total: i64 = 0;
+    for &c in counts {
+        displs.push(count_of(total as usize)?);
+        total += c as i64;
+    }
+    count_of(total as usize)?;
+    Ok(displs)
+}
+
+/// Every rank's `payload`, concatenated in rank order, with per-rank byte
+/// counts and offsets: one count allgather plus one `MPI_Allgatherv`.
+fn allgather_bytes(
+    comm: &SimpleCommunicator,
+    payload: &[u8],
+) -> Result<(Vec<u8>, Vec<mpi::Count>, Vec<mpi::Count>)> {
+    let size = comm.size() as usize;
+    let mine = count_of(payload.len())?;
+    let mut counts = vec![0 as mpi::Count; size];
+    comm.all_gather_into(&mine, &mut counts[..]);
+    let displs = displacements(&counts)?;
+    let total: usize = counts.iter().map(|&c| c as usize).sum();
+    let mut recv = vec![0u8; total];
+    {
+        let mut partition = PartitionMut::new(&mut recv[..], &counts[..], &displs[..]);
+        comm.all_gather_varcount_into(payload, &mut partition);
+    }
+    Ok((recv, counts, displs))
+}
+
+/// Broadcast `bytes` from rank 0 of `comm`; returns them on every rank.
+fn broadcast_bytes(comm: &SimpleCommunicator, bytes: Vec<u8>) -> Result<Vec<u8>> {
+    let root = comm.process_at_rank(0);
+    let mut len = bytes.len() as u64;
+    root.broadcast_into(&mut len);
+    let mut buf = if comm.rank() == 0 { bytes } else { vec![0u8; len as usize] };
+    root.broadcast_into(&mut buf[..]);
+    Ok(buf)
+}
+
+fn slice_of(counts: &[mpi::Count], displs: &[mpi::Count], r: usize) -> std::ops::Range<usize> {
+    let start = displs[r] as usize;
+    start..start + counts[r] as usize
+}
+
+/// One ENDPLOOP exchange of `slots`, by COSY's communication option
+/// (`mpi_foxy.f`, ENDPLOOP; group roots exchange over `roots`, then the
+/// odd options broadcast inside each group over `group`):
+///
+/// - 1/2: every root gets every group's slot (allgather); 1 then
+///   broadcasts the whole array from each root to its group.
+/// - 3/4: the first group's root gets every slot (gather); 3 then
+///   broadcasts the whole array inside the first group.
+/// - 5/6: the first group's root sends slot `g` to the root of group `g`
+///   (scatter); 5 then broadcasts that slot inside each group.
+/// - 7/8: the first group's slot goes to every root, which also copies it
+///   into its own slot; 7 then broadcasts that slot inside each group.
+///
+/// With one group the roots exchange nothing; with one rank per group there
+/// is no broadcast.
+fn exchange<S: Slots>(
+    slots: &mut S,
+    option: u8,
+    level: &PloopLevel,
+    cfg: Configuration,
+) -> Result<Traffic> {
+    let mut t = Traffic::default();
+    let g = level.group_index as usize;
+    let n = level.num_groups as usize;
+    let comms = &level.comms;
+    let across = n > 1;
+    let within = level.tasks > 1;
+
+    let timed = |t: &mut Traffic, f: &mut dyn FnMut() -> Result<()>| -> Result<()> {
+        let at = std::time::Instant::now();
+        f()?;
+        t.wire += at.elapsed().as_secs_f64();
+        Ok(())
+    };
+
+    match option {
+        1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 => {}
+        _ => bail!(
+            "invalid PLOOP communication option {option}; COSY's ENDPLOOP options are 1 to 8"
+        ),
+    }
+
+    if let (true, Some(roots)) = (across, comms.roots.as_ref()) {
+        let at = std::time::Instant::now();
+        match option {
+            1 | 2 => {
+                let mine = slots.encode_slot(g, cfg)?;
+                t.bytes_out += mine.len() as u64;
+                t.encode += at.elapsed().as_secs_f64();
+                let mut got = None;
+                timed(&mut t, &mut || {
+                    got = Some(allgather_bytes(roots, &mine)?);
+                    Ok(())
+                })?;
+                let (recv, counts, displs) = got.unwrap();
+                t.bytes_in += recv.len() as u64;
+                let at = std::time::Instant::now();
+                for r in (0..n).filter(|&r| r != g) {
+                    slots.decode_slot(r, &recv[slice_of(&counts, &displs, r)], cfg)?;
+                }
+                t.decode += at.elapsed().as_secs_f64();
+            }
+            3 | 4 => {
+                let mine = slots.encode_slot(g, cfg)?;
+                t.bytes_out += mine.len() as u64;
+                let root = roots.process_at_rank(0);
+                let count = count_of(mine.len())?;
+                if roots.rank() == 0 {
+                    let mut counts = vec![0 as mpi::Count; n];
+                    root.gather_into_root(&count, &mut counts[..]);
+                    let displs = displacements(&counts)?;
+                    let mut recv = vec![0u8; counts.iter().map(|&c| c as usize).sum()];
+                    {
+                        let mut part = PartitionMut::new(&mut recv[..], &counts[..], &displs[..]);
+                        root.gather_varcount_into_root(&mine[..], &mut part);
+                    }
+                    t.bytes_in += recv.len() as u64;
+                    for r in 1..n {
+                        slots.decode_slot(r, &recv[slice_of(&counts, &displs, r)], cfg)?;
+                    }
+                } else {
+                    root.gather_into(&count);
+                    root.gather_varcount_into(&mine[..]);
+                }
+                t.wire += at.elapsed().as_secs_f64();
+            }
+            5 | 6 => {
+                let root = roots.process_at_rank(0);
+                if roots.rank() == 0 {
+                    let parts: Vec<Vec<u8>> =
+                        (0..n).map(|r| slots.encode_slot(r, cfg)).collect::<Result<_>>()?;
+                    let counts: Vec<mpi::Count> =
+                        parts.iter().map(|p| count_of(p.len())).collect::<Result<_>>()?;
+                    let displs = displacements(&counts)?;
+                    let flat: Vec<u8> = parts.concat();
+                    t.bytes_out += flat.len() as u64;
+                    let mut mine_count: mpi::Count = 0;
+                    root.scatter_into_root(&counts[..], &mut mine_count);
+                    let mut mine = vec![0u8; mine_count as usize];
+                    let part = Partition::new(&flat[..], &counts[..], &displs[..]);
+                    root.scatter_varcount_into_root(&part, &mut mine[..]);
+                } else {
+                    let mut mine_count: mpi::Count = 0;
+                    root.scatter_into(&mut mine_count);
+                    let mut mine = vec![0u8; mine_count as usize];
+                    root.scatter_varcount_into(&mut mine[..]);
+                    t.bytes_in += mine.len() as u64;
+                    slots.decode_slot(g, &mine, cfg)?;
+                }
+                t.wire += at.elapsed().as_secs_f64();
+            }
+            _ => {
+                // 7/8: the first group's slot to every root, into slot 0
+                // and the root's own slot.
+                let first = if roots.rank() == 0 {
+                    slots.encode_slot(0, cfg)?
+                } else {
+                    Vec::new()
+                };
+                let got = broadcast_bytes(roots, first)?;
+                t.bytes_in += got.len() as u64;
+                if roots.rank() != 0 {
+                    slots.decode_slot(0, &got, cfg)?;
+                }
+                if g != 0 {
+                    slots.decode_slot(g, &got, cfg)?;
+                }
+                t.wire += at.elapsed().as_secs_f64();
+            }
+        }
+    }
+
+    // Inside each group, from its root (COSY's MCOMM broadcasts).
+    if within {
+        let at = std::time::Instant::now();
+        let group = &comms.group;
+        let is_root = group.rank() == 0;
+        match option {
+            1 => {
+                let all = if is_root { slots.encode_all(cfg)? } else { Vec::new() };
+                let got = broadcast_bytes(group, all)?;
+                if !is_root {
+                    slots.decode_all(&got, cfg)?;
+                }
+            }
+            3 if g == 0 => {
+                let all = if is_root { slots.encode_all(cfg)? } else { Vec::new() };
+                let got = broadcast_bytes(group, all)?;
+                if !is_root {
+                    slots.decode_all(&got, cfg)?;
+                }
+            }
+            5 | 7 => {
+                let own = if is_root { slots.encode_slot(g, cfg)? } else { Vec::new() };
+                let got = broadcast_bytes(group, own)?;
+                if !is_root {
+                    slots.decode_slot(g, &got, cfg)?;
+                }
+            }
+            _ => {}
+        }
+        t.wire += at.elapsed().as_secs_f64();
+    }
+    Ok(t)
+}
+
 impl RosyMPIContext {
     pub fn new() -> Result<Self> {
         let universe = mpi::initialize().context("Failed to initialize MPI")?;
@@ -34,225 +368,213 @@ impl RosyMPIContext {
             rank: world.rank(),
             world,
             bincode_config: bincode::config::standard(),
-            coord_tag: 1,
-            ploop_groups: Vec::new(),
+            levels: Vec::new(),
+            comm_cache: HashMap::new(),
             stats: stats::Stats::from_env(),
             pstore: Default::default(),
         })
     }
 
-    /// Enter a PLOOP that splits the current group into `num_groups`.
-    /// `line` is the source line of the PLOOP; it only labels the stats.
-    pub fn ploop_enter(&mut self, num_groups: RE, line: u32) {
+    /// The communicator the current PLOOP was cut from: the enclosing
+    /// group, or the world outside any PLOOP.
+    fn enclosing(&self) -> &SimpleCommunicator {
+        match self.levels.last() {
+            Some(level) => &level.comms.group,
+            None => &self.world,
+        }
+    }
+
+    /// `PLOOP I start end`: split the enclosing group into `end` groups and
+    /// return this rank's loop index (its group number, from 1). Checks what
+    /// COSY checks: the index starts at 1, `end` is an integer, and the
+    /// enclosing group's processes split evenly into `end` groups (so a
+    /// single process can run only `PLOOP I 1 1`). `line` labels the stats.
+    pub fn ploop_enter(&mut self, start: RE, end: RE, line: u32) -> Result<RE> {
         // Another rank may read what this one wrote before the PLOOP.
         let _ = crate::core::file_io::rosy_flush_all_files();
-        self.ploop_groups.push(num_groups as i32);
+        ensure!(
+            start == 1.0,
+            "PLOOP index must start from 1 (got {start}), as in COSY"
+        );
+        ensure!(
+            end.fract() == 0.0 && end.is_finite(),
+            "PLOOP end must be an integer (got {end}), as in COSY"
+        );
+        let parent_size = self.enclosing().size();
+        let parent_rank = self.enclosing().rank();
+        let n = end as i64;
+        ensure!(
+            n >= 1 && n <= parent_size as i64 && parent_size as i64 % n == 0,
+            "PLOOP end {end} is out of the allowed range: the {parent_size} process(es) of the \
+             enclosing group must split evenly into {end} group(s)"
+        );
+        let n = n as i32;
+        let tasks = parent_size / n;
+        let group_index = parent_rank / tasks;
+
+        let mut key: Vec<i32> = self.levels.iter().map(|l| l.num_groups).collect();
+        key.push(n);
+        let comms = match self.comm_cache.get(&key) {
+            Some(c) => c.clone(),
+            None => {
+                let parent = match self.levels.last() {
+                    Some(level) => &level.comms.group,
+                    None => &self.world,
+                };
+                let group = parent
+                    .split_by_color(Color::with_value(group_index))
+                    .context("PLOOP: splitting the enclosing group failed")?;
+                let roots_color = if parent_rank % tasks == 0 {
+                    Color::with_value(0)
+                } else {
+                    Color::undefined()
+                };
+                let roots = parent.split_by_color(roots_color);
+                let c = Rc::new(PloopComms { group, roots });
+                self.comm_cache.insert(key, c.clone());
+                c
+            }
+        };
+        self.levels.push(PloopLevel {
+            num_groups: n,
+            group_index,
+            tasks,
+            comms,
+        });
         if let Some(stats) = self.stats.as_mut() {
             stats.enter(line);
         }
+        Ok((group_index + 1) as RE)
     }
 
     pub fn ploop_exit(&mut self) {
         let _ = crate::core::file_io::rosy_flush_all_files();
-        self.ploop_groups.pop();
+        self.levels.pop();
         if let Some(stats) = self.stats.as_mut() {
             stats.exit();
         }
     }
 
     /// The PLOOP body is done and its gather is about to start. With stats
-    /// on, a barrier first separates "waiting for the slowest rank" from
-    /// the cost of the exchange itself.
+    /// on, a barrier over the PLOOP's processes first separates "waiting for
+    /// the slowest rank" from the cost of the exchange itself.
     fn stats_gather_begin(&mut self) {
         if self.stats.as_ref().is_some_and(|s| s.needs_body_end()) {
             let t = std::time::Instant::now();
-            self.world.barrier();
+            let parent = match self.levels.len() {
+                0 | 1 => &self.world,
+                k => &self.levels[k - 2].comms.group,
+            };
+            parent.barrier();
             if let Some(stats) = self.stats.as_mut() {
                 stats.body_end(t);
             }
         }
     }
 
-    fn stats_add(&mut self, f: impl FnOnce(&mut stats::Frame)) {
+    fn stats_add(&mut self, t: Traffic) {
         if let Some(frame) = self.stats.as_mut().and_then(|s| s.top()) {
-            f(frame);
+            frame.encode += t.encode;
+            frame.wire += t.wire;
+            frame.decode += t.decode;
+            frame.bytes_out += t.bytes_out;
+            frame.bytes_in += t.bytes_in;
         }
     }
 
-    /// COSY `PROOT`: 1 on the root of the current group, 0 elsewhere.
-    /// Outside any PLOOP the group is the whole world. Inside `PLOOP I 1 NP`
-    /// every group is one rank, so every rank is a root.
+    /// COSY `PROOT`: 1 on the first process of the current group, 0
+    /// elsewhere. Outside any PLOOP the group is the whole world.
     pub fn proot(&self) -> RE {
-        let mut tasks = self.size;
-        let mut local = self.rank;
-        for &groups in &self.ploop_groups {
-            tasks /= groups.max(1);
-            if tasks > 0 {
-                local %= tasks;
-            }
-        }
-        if local == 0 { 1.0 } else { 0.0 }
+        let rank = match self.levels.last() {
+            Some(level) => level.comms.group.rank(),
+            None => self.rank,
+        };
+        if rank == 0 { 1.0 } else { 0.0 }
     }
 
-    /// MPI tag for this gather. Wraps inside the required minimum of 32767.
-    fn next_tag(&mut self) -> mpi::Tag {
-        let tag = self.coord_tag;
-        self.coord_tag = if tag >= 32767 { 1 } else { tag + 1 };
-        tag
+    /// The innermost PLOOP, which an ENDPLOOP gathers for.
+    fn current_level(&self) -> Result<&PloopLevel> {
+        self.levels
+            .last()
+            .context("ENDPLOOP outside a PLOOP")
     }
-    // Coordinates a value array between all different processes
-    //  according to the specified communication standard.
-    pub fn coordinate<T: Encode + Decode<()> + std::fmt::Debug + Default>(
+
+    /// The communicator of the processes running the innermost PLOOP.
+    fn ploop_parent(&self) -> &SimpleCommunicator {
+        match self.levels.len() {
+            0 | 1 => &self.world,
+            k => &self.levels[k - 2].comms.group,
+        }
+    }
+
+    /// ENDPLOOP of a 1-D array (or VE): element `g` is group `g`'s. See
+    /// [`exchange`] for what each communication option does.
+    pub fn coordinate<T: Encode + Decode<()> + std::fmt::Debug + Default + Clone>(
         &mut self,
         value: &mut Vec<T>,
         communication_standard: u8,
-        num_groups: &mut RE,
+        _num_groups: &mut RE,
     ) -> Result<()> {
-        match communication_standard {
-            1 => {
-                // In this standard, each process sends to all other processes
-                //  in its group.
-                //
-                // For example, for 6 processes and 3 groups,
-                // - Process 0 sends/recieves from processes 2 and 4
-                // - Process 1 sends/recieves from processes 3 and 5
-                // - Process 2 sends/recieves from processes 0 and 4
-                // - Process 3 sends/recieves from processes 1 and 5
-                // - Process 4 sends/recieves from processes 0 and 2
-                // - Process 5 sends/recieves from processes 1 and 3
-                self.stats_gather_begin();
-                let group_num = self
-                    .get_group_num(num_groups)
-                    .context("Failed to get group number")?;
-                let num_groups = *num_groups as i32;
-                let processes_per_group = self.size / num_groups;
-                let group_id = self.rank % processes_per_group;
-
-                // The output array must have at least `num_groups` slots —
-                // one per group's contribution. The user's array may have
-                // been sized from a variable (e.g. `(RE NP) X`) before
-                // `PNPRO NP` ran, in which case it's still empty here.
-                if value.len() < num_groups as usize {
-                    value.resize_with(num_groups as usize, T::default);
-                }
-
-                let other_nodes: Vec<i32> = (0..self.size)
-                    .filter(|r| (r % processes_per_group) == group_id && *r != self.rank)
-                    .collect();
-
-                // Get the value we're going to be sending,
-                //  which is the group_num'th element of the array
-                let t_encode = std::time::Instant::now();
-                let binary_value: Vec<u8> =
-                    bincode::encode_to_vec(&value[group_num as usize], self.bincode_config)
-                        .context("Failed to serialize value for communication")?;
-                let encode = t_encode.elapsed().as_secs_f64();
-                let sent = binary_value.len() as u64;
-                self.stats_add(|f| {
-                    f.encode += encode;
-                    f.bytes_out += sent;
-                });
-
-                // `PLOOP I 1 NP` with a 1-D output (PHAD's BARRIER, status and
-                // timer arrays): every rank is its own group, so one allgather
-                // replaces P-1 sends and P-1 wildcard receives per rank.
-                if processes_per_group == 1 {
-                    let t_wire = std::time::Instant::now();
-                    let (recv, counts, displs) = self.allgather_bytes(&binary_value)?;
-                    let wire = t_wire.elapsed().as_secs_f64();
-                    let t_decode = std::time::Instant::now();
-                    for r in 0..self.size as usize {
-                        if r == self.rank as usize {
-                            continue;
-                        }
-                        let start = displs[r] as usize;
-                        let end = start + counts[r] as usize;
-                        let (decoded, _): (T, _) =
-                            bincode::decode_from_slice(&recv[start..end], self.bincode_config)
-                                .context("Failed to deserialize received value")?;
-                        value[r] = decoded;
-                    }
-                    let decode = t_decode.elapsed().as_secs_f64();
-                    let received = recv.len() as u64;
-                    self.stats_add(|f| {
-                        f.wire += wire;
-                        f.decode += decode;
-                        f.bytes_in += received;
-                    });
-                    return Ok(());
-                }
-
-                // One tag per call. The next row must not satisfy this receive.
-                // Standard send: a synchronous send here deadlocks, because
-                // every rank sends before anyone posts the matching receive.
-                let tag = self.next_tag();
-                for to_send in other_nodes.iter() {
-                    self.world
-                        .process_at_rank(*to_send)
-                        .send_with_tag(&binary_value, tag);
-                }
-
-                for _ in other_nodes.iter() {
-                    let (msg, status) = self.world.any_process().receive_vec_with_tag::<u8>(tag);
-                    let recieved_from = status.source_rank() as usize;
-                    let (decoded_value, _): (T, _) =
-                        bincode::decode_from_slice(&msg, self.bincode_config)
-                            .context("Failed to deserialize received value")?;
-
-                    // Store the received value in the appropriate position
-                    let recieved_from_group = (recieved_from as i32) / processes_per_group;
-                    value[recieved_from_group as usize] = decoded_value;
-                }
-
-                Ok(())
-            }
-            _ => bail!(
-                "Unsupported communication standard: {}",
-                communication_standard
-            ),
+        self.stats_gather_begin();
+        let n = self.current_level()?.num_groups as usize;
+        // COSY: "THE LAST DIMENSION OF A PLOOP VARIABLE MUST BE GREATER
+        // THAN OR EQUAL TO THE LENGTH OF PLOOP". An array sized from a
+        // variable that was still 0 when it was declared (`(RE NP) X` before
+        // PNPRO NP) is empty, and grows here.
+        ensure!(
+            value.is_empty() || value.len() >= n,
+            "ENDPLOOP: the last dimension of a PLOOP variable ({}) must be at least the \
+             length of the PLOOP ({n}), as in COSY",
+            value.len()
+        );
+        if value.len() < n {
+            value.resize_with(n, T::default);
         }
+        let cfg = self.bincode_config;
+        let t = exchange(value, communication_standard, self.current_level()?, cfg)?;
+        self.stats_add(t);
+        Ok(())
     }
 
-    /// One exchange for every rank-axis row of a 2D PLOOP output.
-    ///
-    /// The per-cell `coordinate` loop was one all-to-all per scalar. PHAD's
-    /// long-range gather is about 60 by 1000 of those, and each one probes
-    /// every other rank. A step was spending the hour inside that loop.
+    /// ENDPLOOP of a 2-D array: column `g` of every row is group `g`'s.
+    /// Rows go in chunks so one message stays far below MPI's 2GB limit.
     pub fn coordinate_rows<T>(
         &mut self,
         rows: &mut Vec<Vec<T>>,
         communication_standard: u8,
-        num_groups: &mut RE,
+        _num_groups: &mut RE,
     ) -> Result<()>
     where
         T: Encode + Decode<()> + std::fmt::Debug + Default + Clone,
     {
-        ensure!(
-            communication_standard == 1,
-            "Unsupported communication standard: {}",
-            communication_standard
-        );
         self.stats_gather_begin();
-        let n = self.sync_extent(rows.len())?;
-        rows.resize_with(n, Vec::new);
+        let n = self.current_level()?.num_groups as usize;
+        let count = self.sync_extent(rows.len())?;
+        rows.resize_with(count, Vec::new);
         let local_max = rows.iter().map(|r| r.len()).max().unwrap_or(0);
         let width = self.sync_extent(local_max)?;
-        let need = width.max(*num_groups as usize);
+        ensure!(
+            width == 0 || width >= n,
+            "ENDPLOOP: the last dimension of a PLOOP variable ({width}) must be at least the \
+             length of the PLOOP ({n}), as in COSY"
+        );
+        let need = width.max(n);
         for row in rows.iter_mut() {
             if row.len() < need {
                 row.resize_with(need, T::default);
             }
         }
-        let (group_num, num_groups, partners) = self.group_partners(num_groups)?;
-        // A few megabytes per message. One DA column stays under the 2GB MPI cap.
         const CHUNK: usize = 4096;
+        let cfg = self.bincode_config;
         for chunk in rows.chunks_mut(CHUNK) {
-            self.exchange_chunk(chunk, group_num, num_groups, &partners)?;
+            let mut cols = Columns(chunk);
+            let t = exchange(&mut cols, communication_standard, self.current_level()?, cfg)?;
+            self.stats_add(t);
         }
         Ok(())
     }
 
-    /// One exchange per plane of a 3D PLOOP output (`q` by leaves by rank).
+    /// ENDPLOOP of a 3-D array: one 2-D exchange per plane.
     pub fn coordinate_grid<T>(
         &mut self,
         grid: &mut Vec<Vec<Vec<T>>>,
@@ -262,7 +584,6 @@ impl RosyMPIContext {
     where
         T: Encode + Decode<()> + std::fmt::Debug + Default + Clone,
     {
-        self.stats_gather_begin();
         let n0 = self.sync_extent(grid.len())?;
         grid.resize_with(n0, Vec::new);
         let n1_local = grid.iter().map(|plane| plane.len()).max().unwrap_or(0);
@@ -276,199 +597,34 @@ impl RosyMPIContext {
         Ok(())
     }
 
-    fn group_partners(&self, num_groups: &mut RE) -> Result<(i32, i32, Vec<i32>)> {
-        let group_num = self.get_group_num(num_groups)? as i32;
-        let num_groups = *num_groups as i32;
-        let processes_per_group = self.size / num_groups;
-        let group_id = self.rank % processes_per_group;
-        let partners: Vec<i32> = (0..self.size)
-            .filter(|r| (r % processes_per_group) == group_id && *r != self.rank)
-            .collect();
-        Ok((group_num, num_groups, partners))
-    }
-
-    /// Every rank's `payload`, concatenated in rank order, with per-rank
-    /// byte counts and offsets. One count allgather plus one `MPI_Allgatherv`.
-    fn allgather_bytes(
-        &mut self,
-        payload: &[u8],
-    ) -> Result<(Vec<u8>, Vec<mpi::Count>, Vec<mpi::Count>)> {
-        use mpi::datatype::PartitionMut;
-        let size = self.size as usize;
-        let mine = mpi::Count::try_from(payload.len())
-            .context("PLOOP gather slab is over 2GB; it must be split")?;
-        let mut counts = vec![0 as mpi::Count; size];
-        self.world.all_gather_into(&mine, &mut counts[..]);
-        let mut displs = vec![0 as mpi::Count; size];
-        let mut total: i64 = 0;
-        for r in 0..size {
-            displs[r] = mpi::Count::try_from(total)
-                .context("PLOOP gather is over 2GB in total; it must be split")?;
-            total += counts[r] as i64;
-        }
-        let mut recv = vec![0u8; total as usize];
-        {
-            let mut partition = PartitionMut::new(&mut recv[..], &counts[..], &displs[..]);
-            self.world.all_gather_varcount_into(payload, &mut partition);
-        }
-        Ok((recv, counts, displs))
-    }
-
-    /// One `MPI_Allgatherv` of each rank's encoded slab. Rank `r` owns column `r`.
-    fn allgather_chunk<T>(&mut self, rows: &mut [Vec<T>], payload: &[u8]) -> Result<()>
-    where
-        T: Encode + Decode<()> + std::fmt::Debug + Clone,
-    {
-        let size = self.size as usize;
-        let t_wire = std::time::Instant::now();
-        let (recv, counts, displs) = self.allgather_bytes(payload)?;
-        let wire = t_wire.elapsed().as_secs_f64();
-        let t_decode = std::time::Instant::now();
-        for r in 0..size {
-            if r == self.rank as usize {
-                continue;
-            }
-            let start = displs[r] as usize;
-            let end = start + counts[r] as usize;
-            let (decoded, _): (Vec<T>, _) =
-                bincode::decode_from_slice(&recv[start..end], self.bincode_config)
-                    .context("Failed to deserialize gather")?;
-            ensure!(
-                decoded.len() == rows.len(),
-                "gather row count {} != {}",
-                decoded.len(),
-                rows.len()
-            );
-            for (row, value) in rows.iter_mut().zip(decoded) {
-                row[r] = value;
-            }
-        }
-        let decode = t_decode.elapsed().as_secs_f64();
-        let received = recv.len() as u64;
-        self.stats_add(|f| {
-            f.wire += wire;
-            f.decode += decode;
-            f.bytes_in += received;
-        });
-        Ok(())
-    }
-
-    fn exchange_chunk<T>(
-        &mut self,
-        rows: &mut [Vec<T>],
-        group_num: i32,
-        num_groups: i32,
-        partners: &[i32],
-    ) -> Result<()>
-    where
-        T: Encode + Decode<()> + std::fmt::Debug + Clone,
-    {
-        let tag = self.next_tag();
-        let t_encode = std::time::Instant::now();
-        let owned: Vec<T> = rows
-            .iter()
-            .map(|row| row[group_num as usize].clone())
-            .collect();
-        let payload = bincode::encode_to_vec(&owned, self.bincode_config)
-            .context("Failed to serialize gather")?;
-        let encode = t_encode.elapsed().as_secs_f64();
-        let sent = payload.len() as u64;
-        self.stats_add(|f| {
-            f.encode += encode;
-            f.bytes_out += sent;
-        });
-        let processes_per_group = self.size / num_groups;
-        // `PLOOP I 1 NP`: every rank is its own group, so this is one
-        // allgather over the world, as in COSY. The pairwise loop below was
-        // a chain of P*(P-1)/2 rendezvous per chunk.
-        if processes_per_group == 1 {
-            return self.allgather_chunk(rows, &payload);
-        }
-        // Partners are in ascending rank order. One pair at a time, and the
-        // lower rank sends first. Sending to every peer before any receive
-        // deadlocks once a slab is bigger than the MPI eager buffer.
-        for &partner in partners {
-            let msg = if self.rank < partner {
-                self.world
-                    .process_at_rank(partner)
-                    .send_with_tag(&payload, tag);
-                self.world
-                    .process_at_rank(partner)
-                    .receive_vec_with_tag::<u8>(tag)
-                    .0
-            } else {
-                let msg = self
-                    .world
-                    .process_at_rank(partner)
-                    .receive_vec_with_tag::<u8>(tag)
-                    .0;
-                self.world
-                    .process_at_rank(partner)
-                    .send_with_tag(&payload, tag);
-                msg
-            };
-            let from_group = partner / processes_per_group;
-            let (decoded, _): (Vec<T>, _) = bincode::decode_from_slice(&msg, self.bincode_config)
-                .context("Failed to deserialize gather")?;
-            ensure!(
-                decoded.len() == rows.len(),
-                "gather row count {} != {}",
-                decoded.len(),
-                rows.len()
-            );
-            for (row, value) in rows.iter_mut().zip(decoded) {
-                row[from_group as usize] = value;
-            }
-        }
-        Ok(())
-    }
-    /// Every rank must agree on how many `coordinate` calls a PLOOP runs.
-    /// COSY arrays are a fixed rectangle. A Rosy `Vec` only grows to the
-    /// highest index that rank wrote, so a `for i in 0..value.len()` gather
-    /// deadlocks when the lengths differ. Returns the max length.
+    /// Every process running the current PLOOP must agree on how many
+    /// exchanges an ENDPLOOP runs. COSY arrays are a fixed rectangle; a Rosy
+    /// `Vec` only grows to the highest index that rank wrote. Returns the
+    /// maximum length over those processes.
     pub fn sync_extent(&self, len: usize) -> Result<usize> {
-        use mpi::collective::{CommunicatorCollectives, SystemOperation};
+        use mpi::collective::SystemOperation;
         let local = len as i32;
         let mut global = 0i32;
-        self.world
+        self.ploop_parent()
             .all_reduce_into(&local, &mut global, SystemOperation::max());
         Ok(global.max(0) as usize)
-    }
-
-    pub fn get_group_num(&self, num_groups: &mut RE) -> Result<RE> {
-        let num_groups = *num_groups as i32;
-        let processes_per_group = self.size / num_groups;
-
-        ensure!(
-            self.size % num_groups == 0,
-            "Total number of processes ({}) must be divisible by the number of processes per group ({})!",
-            self.size,
-            num_groups
-        );
-        let group_num = self.rank / processes_per_group;
-
-        Ok(group_num as RE)
-    }
-    fn _get_root_rank(&self, num_groups: &mut RE) -> Result<RE> {
-        let num_groups = *num_groups as i32;
-
-        ensure!(
-            self.size % num_groups == 0,
-            "Total number of processes ({}) must be divisible by the number of processes per group ({})!",
-            self.size,
-            num_groups
-        );
-        let processes_per_group = self.size / num_groups;
-        let root_rank = self.rank - (self.rank % processes_per_group);
-
-        Ok(root_rank as RE)
     }
 }
 
 impl Drop for RosyMPIContext {
-    /// Print the `ROSY_MPI_STATS` report. This runs before the fields drop,
-    /// so MPI is still up for the one gather the report needs.
+    /// Print the `ROSY_MPI_STATS` report, then free the PLOOP
+    /// communicators. This runs before the fields drop, so MPI is still up;
+    /// `universe` is the first field and finalizes MPI when it drops, after
+    /// which freeing a communicator aborts the job.
     fn drop(&mut self) {
+        self.report_stats();
+        self.levels.clear();
+        self.comm_cache.clear();
+    }
+}
+
+impl RosyMPIContext {
+    fn report_stats(&mut self) {
         let Some(stats) = self.stats.take() else {
             return;
         };
@@ -498,7 +654,7 @@ impl Drop for RosyMPIContext {
         }
         let payload = stats.encode();
         let bytes: Vec<u8> = payload.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let Ok((recv, counts, displs)) = self.allgather_bytes(&bytes) else {
+        let Ok((recv, counts, displs)) = allgather_bytes(&self.world, &bytes) else {
             return;
         };
         if self.rank != 0 {

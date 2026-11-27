@@ -32,8 +32,6 @@ fn main_wrapper() -> Result<()> {
 	let mut rosy_mpi_context_inner = RosyMPIContext::new()
 		.context("Failed to initialize Rosy MPI context")?;
 	let rosy_mpi_context: &mut RosyMPIContext = &mut rosy_mpi_context_inner;
-	let group_num = rosy_mpi_context.get_group_num(&mut  &mut 1.0f64)
-		.context("Failed to get group number")? + 1.0f64;
 	// <MPI_END>
 
 	// Initialize Taylor series system (lightweight default — DAINI/OV overrides this)

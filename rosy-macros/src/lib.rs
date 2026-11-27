@@ -123,9 +123,7 @@ fn expand(
     let mpi = if t.needs_mpi_ctx {
         "let mut rosy_mpi_context_inner = RosyMPIContext::new()
             .context(\"Failed to initialize Rosy MPI context\")?;
-        let rosy_mpi_context: &mut RosyMPIContext = &mut rosy_mpi_context_inner;
-        let group_num = rosy_mpi_context.get_group_num(&mut &mut 1.0f64)
-            .context(\"Failed to get group number\")? + 1.0f64;"
+        let rosy_mpi_context: &mut RosyMPIContext = &mut rosy_mpi_context_inner;"
     } else {
         ""
     };

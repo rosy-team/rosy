@@ -355,7 +355,7 @@ impl Transpile for PLoopStatement {
         }
 
         // Serialize the start and end expressions
-        let _start_output = match self.start.transpile(context) {
+        let start_output = match self.start.transpile(context) {
             Ok(output) => output,
             Err(vec_err) => {
                 for e in vec_err {
@@ -367,7 +367,7 @@ impl Transpile for PLoopStatement {
                 return Err(errors);
             }
         };
-        requested_variables.extend(_start_output.requested_variables.iter().cloned());
+        requested_variables.extend(start_output.requested_variables.iter().cloned());
         let end_output = match self.end.transpile(context) {
             Ok(output) => output,
             Err(vec_err) => {
@@ -388,7 +388,7 @@ impl Transpile for PLoopStatement {
             // leaves it there. A fresh `let` would shadow that binding, so
             // the body would see the index while the real variable stayed 0.
             let bind = context.rust_ident(&self.iterator);
-            let value = "rosy_mpi_context.get_group_num(&mut __ploop_end)? + 1.0f64";
+            let value = "__ploop_index";
             let set = if let Some(existing) = context.variables.get(&self.iterator) {
                 let rhs = if existing.data.r#type.is_any() {
                     format!("RosyValue::from({value})")
@@ -404,12 +404,15 @@ impl Transpile for PLoopStatement {
             } else {
                 format!("let mut {bind} = {value};")
             };
-            // `ploop_enter` records the nesting that PROOT reads.
+            // `ploop_enter` checks the bounds as COSY does, splits the
+            // enclosing group, records the nesting PROOT and ENDPLOOP read,
+            // and returns this rank's index.
             format!(
-                "let mut __ploop_end: f64 = {};\n\t{}\n\trosy_mpi_context.ploop_enter(__ploop_end, {}u32);",
+                "let __ploop_start: f64 = {};\n\tlet mut __ploop_end: f64 = {};\n\tlet __ploop_index: f64 = rosy_mpi_context.ploop_enter(__ploop_start, __ploop_end, {}u32)?;\n\t{}",
+                start_output.as_re(&start_type),
                 end_output.as_re(&end_type),
-                set,
                 self.line,
+                set,
             )
         };
         // Each listed name is gathered on its own. An empty list is a bare

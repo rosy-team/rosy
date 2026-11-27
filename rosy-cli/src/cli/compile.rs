@@ -164,7 +164,7 @@ pub(crate) fn compile_source(
     // the size=1 stub in rosy-lib.
     let needs_mpi_ctx = serialization.contains("rosy_mpi_context");
     let uses_mpi =
-        serialization.contains("get_group_num")
+        serialization.contains("ploop_enter(")
             || serialization.contains(".coordinate(")
             || serialization.contains(".ps_call(")
             || serialization.contains("rosy_lib::extern_call(")
