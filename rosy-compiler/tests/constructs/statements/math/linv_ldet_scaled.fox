@@ -24,6 +24,10 @@
   COSY's own LINV also says 132 for s*M at s = 1e-25 (an absolute
   threshold of its own); Rosy inverts that correctly, which is not tested
   here.
+  P15, P24: diag(1, 1e-15) and diag(1, 1e-24) have small pivots that no
+  cancellation produced; COSY inverts both: 1/1e-15 = 999999999999999.9,
+  det 1e-15; for 1e-24 the inverse and det are printed times 1e-24 and
+  1e24, rounded (1, 1).
 }
 BEGIN;
 VARIABLE M 1 3 3; VARIABLE MI 1 3 3; VARIABLE E 1; VARIABLE D 1; VARIABLE I 1; VARIABLE J 1;
@@ -56,6 +60,10 @@ LINV M MI 3 3 E; WRITE 6 'ESINGS' E;
 LOOP I 1 3; LOOP J 1 3; M(I,J) := 0; ENDLOOP; ENDLOOP;
 LDET M 3 3 D; WRITE 6 'DZERO' D;
 LINV M MI 3 3 E; WRITE 6 'EZERO' E;
+SETB 1; M(1,1) := 1; M(2,2) := 1E-15; M(1,2) := 0; M(2,1) := 0;
+LINV M MI 2 3 E; LDET M 2 3 D; WRITE 6 'P15' E MI(2,2) D;
+M(2,2) := 1E-24;
+LINV M MI 2 3 E; LDET M 2 3 D; WRITE 6 'P24' E NINT(MI(2,2)*1E-24) NINT(D*1E24);
 END;
 
 ======= expect
@@ -108,3 +116,11 @@ DZERO
  0.000000000000000
 EZERO
  132.0000000000000
+P15
+ 0.000000000000000
+ 999999999999999.9
+ 0.1000000000000000E-014
+P24
+ 0.000000000000000
+ 1.000000000000000
+ 1.000000000000000

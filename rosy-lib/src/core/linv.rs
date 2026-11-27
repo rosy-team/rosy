@@ -45,10 +45,14 @@ pub fn rosy_linv(
         })
         .collect();
 
-    // Zero pivot relative to the entries' size (see LDET); an absolute
-    // threshold called a well-conditioned matrix scaled by 1e-13 singular.
-    let a: Vec<Vec<f64>> = aug.iter().map(|row| row[..n].to_vec()).collect();
-    let tol = super::ldet::pivot_tolerance(&a, n);
+    // Zero pivots are rounding-level remainders of what was cancelled into
+    // them (see ldet::pivot_is_zero); `mag` tracks that size per entry. An
+    // absolute threshold called a well-conditioned matrix scaled by 1e-13
+    // singular.
+    let mut mag: Vec<Vec<f64>> = aug
+        .iter()
+        .map(|r| r.iter().map(|x| x.abs()).collect())
+        .collect();
 
     // Forward elimination with partial pivoting
     for col in 0..n {
@@ -65,10 +69,11 @@ pub fn rosy_linv(
         // Swap rows
         if max_row != col {
             aug.swap(col, max_row);
+            mag.swap(col, max_row);
         }
 
         let pivot = aug[col][col];
-        if pivot.abs() <= tol {
+        if super::ldet::pivot_is_zero(pivot, mag[col][col], n) {
             // Singular matrix. COSY 10.2 hands back the unit matrix with
             // error 132.
             let mut inv = vec![vec![0.0; alloc_dim.max(n)]; alloc_dim.max(n)];
@@ -82,6 +87,7 @@ pub fn rosy_linv(
         let pivot_inv = 1.0 / pivot;
         for j in 0..(2 * n) {
             aug[col][j] *= pivot_inv;
+            mag[col][j] *= pivot_inv.abs();
         }
 
         // Eliminate column
@@ -96,6 +102,7 @@ pub fn rosy_linv(
             for j in 0..(2 * n) {
                 let subtract = factor * aug[col][j];
                 aug[row][j] -= subtract;
+                mag[row][j] = mag[row][j].max(factor.abs() * mag[col][j]);
             }
         }
     }
@@ -164,6 +171,41 @@ mod tests {
                 "s = {s}"
             );
         }
+    }
+
+    // The zero-pivot rule (ldet::pivot_is_zero): a pivot is zero when it
+    // is a rounding-level remainder (<= 4 n EPSILON) of the numbers
+    // cancelled into it. [[1,1],[1,1+d]] leaves the pivot d after
+    // cancelling numbers of size 1: d = 2^-50 (4 EPSILON) is at rounding
+    // level, so singular (LINV 132, LDET 0); d = 2^-47 (32 EPSILON) is a
+    // real pivot, inverse (1,1) = (1+d)/d = 2^47 + 1 exactly, det = d.
+    // A small pivot that no cancellation produced is kept: diag(1, 1e-15)
+    // inverts (COSY 10.2: 999999999999999.9 and det 1e-15).
+    #[test]
+    fn pivot_zero_only_at_rounding_level_of_what_cancelled() {
+        let near = |d: f64| vec![vec![1.0, 1.0], vec![1.0, 1.0 + d]];
+        let (inv, err) = rosy_linv(&near(2f64.powi(-50)), 2.0, 2.0).unwrap();
+        assert_eq!(err, 132.0);
+        assert_eq!(inv[1][1], 1.0);
+        assert_eq!(
+            crate::core::ldet::rosy_ldet(&near(2f64.powi(-50)), 2.0, 2.0).unwrap(),
+            0.0
+        );
+        let (inv, err) = rosy_linv(&near(2f64.powi(-47)), 2.0, 2.0).unwrap();
+        assert_eq!(err, 0.0);
+        assert_eq!(inv[0][0], 2f64.powi(47) + 1.0);
+        assert_eq!(
+            crate::core::ldet::rosy_ldet(&near(2f64.powi(-47)), 2.0, 2.0).unwrap(),
+            2f64.powi(-47)
+        );
+        let diag = vec![vec![1.0, 0.0], vec![0.0, 1e-15]];
+        let (inv, err) = rosy_linv(&diag, 2.0, 2.0).unwrap();
+        assert_eq!(err, 0.0);
+        assert_eq!(inv[1][1], 1.0 / 1e-15); // 999999999999999.9, as COSY prints
+        assert_eq!(
+            crate::core::ldet::rosy_ldet(&diag, 2.0, 2.0).unwrap(),
+            1e-15
+        );
     }
 
     #[test]

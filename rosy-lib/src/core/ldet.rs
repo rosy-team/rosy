@@ -44,10 +44,14 @@ pub fn rosy_ldet(
     // Copy the relevant submatrix into a working buffer
     let mut a: Vec<Vec<f64>> = (0..n).map(|i| matrix[i][..n].to_vec()).collect();
 
-    // A pivot counts as zero relative to the size of the entries, so a
-    // well-conditioned matrix at any scale (1e-20 or 1e20) keeps its
-    // determinant; COSY 10.2 does the same for LDET.
-    let tol = pivot_tolerance(&a, n);
+    // `mag[i][j]` bounds the size of the numbers that went into a[i][j];
+    // a pivot that is a rounding-level remainder of them counts as zero
+    // (see pivot_is_zero). No absolute threshold: a matrix at any scale
+    // keeps its determinant.
+    let mut mag: Vec<Vec<f64>> = a
+        .iter()
+        .map(|r| r.iter().map(|x| x.abs()).collect())
+        .collect();
 
     let mut det = 1.0f64;
     let mut sign = 1.0f64;
@@ -67,11 +71,12 @@ pub fn rosy_ldet(
         // Swap rows if necessary
         if max_row != col {
             a.swap(col, max_row);
+            mag.swap(col, max_row);
             sign = -sign;
         }
 
         let pivot = a[col][col];
-        if pivot.abs() <= tol {
+        if pivot_is_zero(pivot, mag[col][col], n) {
             // Singular matrix — determinant is zero
             return Ok(0.0);
         }
@@ -84,6 +89,7 @@ pub fn rosy_ldet(
             for c in col..n {
                 let v = a[col][c];
                 a[row][c] -= factor * v;
+                mag[row][c] = mag[row][c].max(factor.abs() * mag[col][c]);
             }
         }
     }
@@ -91,15 +97,12 @@ pub fn rosy_ldet(
     Ok(det * sign)
 }
 
-/// Largest pivot that counts as zero in LDET/LINV: a multiple of the
-/// rounding error of elimination (`n` steps of relative error
-/// `f64::EPSILON`) on entries of size `max |a_ij|`. An all-zero matrix
-/// gives 0, so every pivot of it is zero.
-pub(crate) fn pivot_tolerance(a: &[Vec<f64>], n: usize) -> f64 {
-    let scale = a
-        .iter()
-        .take(n)
-        .flat_map(|row| row.iter().take(n))
-        .fold(0.0f64, |m, &x| m.max(x.abs()));
-    16.0 * n as f64 * f64::EPSILON * scale
+/// LDET/LINV: a pivot is zero when it is what is left after cancelling
+/// numbers of size `mag`, to within the rounding of `n` elimination steps
+/// (`4 n f64::EPSILON mag`). Dependent rows leave such a remainder (row
+/// 3 = row 1 + row 2 gives about 2 EPSILON times its operands), while a
+/// small pivot that no cancellation produced, like the 1e-15 of
+/// diag(1, 1e-15), is kept (COSY 10.2 inverts that too).
+pub(crate) fn pivot_is_zero(pivot: f64, mag: f64, n: usize) -> bool {
+    pivot.abs() <= 4.0 * n as f64 * f64::EPSILON * mag
 }
