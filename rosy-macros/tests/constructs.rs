@@ -1,7 +1,7 @@
 //! The construct cases (rosy-compiler/tests/constructs/**), each run
 //! in-process with `include_rosy!` and compared with its `======= expect`
 //! section, typed and (as `__dynamic`) with every variable typed ANY. Generated
-//! by build.rs; see there for the dynamic known-failure list.
+//! by build.rs; see there and known_failures.txt for the cases known to fail.
 
 /// `rosy test`'s comparison: trailing blanks per line and blank lines at
 /// either end don't count.

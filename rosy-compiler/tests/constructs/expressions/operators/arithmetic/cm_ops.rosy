@@ -1,0 +1,67 @@
+{
+  Complex (CM) arithmetic with CM and RE operands, both orders: + - * /.
+  Expected values: Intel COSY 10.2 (probe mutants/probes/m_cm_ops.fox), and by
+  hand with Z = 3+4i, W = 1-2i, R = 2:
+  Z+W = 4+2i, Z-W = 2+6i, Z*W = (3+8) + (-6+4)i = 11-2i,
+  Z/W = (3+4i)(1+2i)/5 = -1+2i, R+Z = Z+R = 5+4i, R-Z = -1-4i, Z-R = 1+4i,
+  R*Z = Z*R = 6+8i, R/Z = 2(3-4i)/25 = 0.24-0.32i, Z/R = 1.5+2i.
+  Format: COSY prints `( 0.240000000     ,-0.320000000     )`; Rosy puts an
+  extra blank before a positive value under 1 and writes `-.32`, a known
+  convention difference (sweep finding S14). The values are COSY's; the line
+  is written in Rosy's current format.
+  Kills (static path, rosy-lib/src/operators): add.rs RosyAdd<&CM> for &RE
+  (27), <&RE> for &CM (50), <&CM> for &CM (57); sub.rs <&CM> for &RE (29, incl.
+  "delete -" at 29:44), <&RE> for &CM (64), <&CM> for &CM (72); mult.rs 28, 52,
+  61; div.rs 29, 64, 73; extract.rs RosyExtract<&RE> for &CM (114-116).
+}
+BEGIN;
+    VARIABLE (CM) Z;
+    VARIABLE (CM) W;
+    VARIABLE (RE) R;
+    Z := CM(3&4);
+    W := CM(1&(-2));
+    R := 2;
+    WRITE 6 Z+W;
+    WRITE 6 Z-W;
+    WRITE 6 Z*W;
+    WRITE 6 Z/W;
+    WRITE 6 R+Z;
+    WRITE 6 Z+R;
+    WRITE 6 R-Z;
+    WRITE 6 Z-R;
+    WRITE 6 R*Z;
+    WRITE 6 Z*R;
+    WRITE 6 R/Z;
+    WRITE 6 Z/R;
+    WRITE 6 Z|1;
+    WRITE 6 Z|2;
+END;
+
+======= expect
+ (  4.00000000     ,  2.00000000     )
+ (  2.00000000     ,  6.00000000     )
+ (  11.0000000     , -2.00000000     )
+ ( -1.00000000     ,  2.00000000     )
+ (  5.00000000     ,  4.00000000     )
+ (  5.00000000     ,  4.00000000     )
+ ( -1.00000000     , -4.00000000     )
+ (  1.00000000     ,  4.00000000     )
+ (  6.00000000     ,  8.00000000     )
+ (  6.00000000     ,  8.00000000     )
+ (  0.240000000     , -.320000000     )
+ (  1.50000000     ,  2.00000000     )
+ 3.000000000000000
+ 4.000000000000000
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE Z 2; VARIABLE W 2; VARIABLE R 1;
+    Z := CM(3&4); W := CM(1&(-2)); R := 2;
+    WRITE 6 Z+W; WRITE 6 Z-W; WRITE 6 Z*W; WRITE 6 Z/W;
+    WRITE 6 R+Z; WRITE 6 Z+R; WRITE 6 R-Z; WRITE 6 Z-R;
+    WRITE 6 R*Z; WRITE 6 Z*R; WRITE 6 R/Z; WRITE 6 Z/R;
+    WRITE 6 Z|1; WRITE 6 Z|2;
+ENDPROCEDURE;
+RUN;
+END;

@@ -1,0 +1,147 @@
+{
+  DA + DA and DA - DA where the two term lists differ (the general merge, not
+  the same-terms fast path), with a term that cancels, done as a new value and
+  in place (X := X + <computed DA>). DAINI 10 2 has 66 monomials, so the term
+  bitsets need two 64-bit words; the order-10 terms sit at indices 55-65.
+  By hand: A = x + 3y, B = -x + xy: A+B = 3y + xy (the x term cancels and
+  must not be printed); (x+3y) - (x+xy) = 3y - xy. With E = (x+y)^10 + 3xy
+  and F = x: E+F = x + 3xy + sum C(10,k) x^k y^(10-k), E-F likewise with -x.
+  Intel COSY 10.2 prints the same (probe mutants/probes/m_add66c.fox, the fox
+  section below). Layout: for term numbers 10 and up COSY right-aligns the
+  number in 5 columns (`    10   120.0...`) and starts the dash line one
+  column left; Rosy prints one more blank on those lines (a format
+  difference reported with this case). The expect section is in Rosy's
+  current layout; the numbers are COSY's.
+  Kills: taylor/da.rs Add<&DA> for &DA 658:40 (&& to ||: a cancelled term is
+  kept and printed with coefficient 0), 635:30 (/ to %: one bitset word for 66
+  monomials); DA<T>::add_assign_exact 744:40 (same as 658:40), 727:50,
+  747:56, 759:60 (% to /); Sub<&DA> for &DA 866:30, 889:40 (same pattern, from
+  the shard-3b list); the last line (in place, right side x + 5 whose
+  constant is new to the left side; by hand 5 + x + 3y) kills
+  add_assign_exact 727:50, 747:56 and 759:60 (a wrong bit drops the constant).
+}
+BEGIN;
+    DAINI 10 2 0 0;
+    VARIABLE (DA) A;
+    VARIABLE (DA) B;
+    VARIABLE (DA) S;
+    VARIABLE (DA) E;
+    VARIABLE (DA) F;
+    VARIABLE (RE) K;
+    A := DA(1) + 3*DA(2);
+    B := 0 - DA(1) + DA(1)*DA(2);
+    S := A + B;
+    WRITE 6 S;
+    A := A + (0 - DA(1) + DA(1)*DA(2));
+    WRITE 6 A;
+    S := (DA(1) + 3*DA(2)) - (DA(1) + DA(1)*DA(2));
+    WRITE 6 S;
+    E := DA(1)*0 + 1;
+    LOOP K 1 10; E := E*(DA(1) + DA(2)); ENDLOOP;
+    F := E*0 + DA(1);
+    E := E + 3*DA(1)*DA(2);
+    S := E + F;
+    WRITE 6 S;
+    S := E - F;
+    WRITE 6 S;
+    E := E + (F*1);
+    WRITE 6 E;
+    A := 3*DA(2);
+    A := A + (DA(1) + 5);
+    WRITE 6 A;
+END;
+
+======= expect
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       1   0 1
+     2   1.000000000000000       2   1 1
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       1   0 1
+     2   1.000000000000000       2   1 1
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       1   0 1
+     2  -1.000000000000000       2   1 1
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2   3.000000000000000       2   1 1
+     3   1.000000000000000      10  10 0
+     4   10.00000000000000      10   9 1
+     5   45.00000000000000      10   8 2
+     6   120.0000000000000      10   7 3
+     7   210.0000000000000      10   6 4
+     8   252.0000000000000      10   5 5
+     9   210.0000000000000      10   4 6
+     10   120.0000000000000      10   3 7
+     11   45.00000000000000      10   2 8
+     12   10.00000000000000      10   1 9
+     13   1.000000000000000      10   010
+     ------------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  -1.000000000000000       1   1 0
+     2   3.000000000000000       2   1 1
+     3   1.000000000000000      10  10 0
+     4   10.00000000000000      10   9 1
+     5   45.00000000000000      10   8 2
+     6   120.0000000000000      10   7 3
+     7   210.0000000000000      10   6 4
+     8   252.0000000000000      10   5 5
+     9   210.0000000000000      10   4 6
+     10   120.0000000000000      10   3 7
+     11   45.00000000000000      10   2 8
+     12   10.00000000000000      10   1 9
+     13   1.000000000000000      10   010
+     ------------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2   3.000000000000000       2   1 1
+     3   1.000000000000000      10  10 0
+     4   10.00000000000000      10   9 1
+     5   45.00000000000000      10   8 2
+     6   120.0000000000000      10   7 3
+     7   210.0000000000000      10   6 4
+     8   252.0000000000000      10   5 5
+     9   210.0000000000000      10   4 6
+     10   120.0000000000000      10   3 7
+     11   45.00000000000000      10   2 8
+     12   10.00000000000000      10   1 9
+     13   1.000000000000000      10   010
+     ------------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   5.000000000000000       0   0 0
+     2   1.000000000000000       1   1 0
+     3   3.000000000000000       1   0 1
+     -----------------------------------
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE A 200; VARIABLE B 200; VARIABLE S 200;
+    VARIABLE E 200; VARIABLE F 200; VARIABLE K 1;
+    DAINI 10 2 0 NM;
+    A := DA(1) + 3*DA(2);
+    B := 0 - DA(1) + DA(1)*DA(2);
+    S := A + B;
+    WRITE 6 S;
+    A := A + (0 - DA(1) + DA(1)*DA(2));
+    WRITE 6 A;
+    S := (DA(1) + 3*DA(2)) - (DA(1) + DA(1)*DA(2));
+    WRITE 6 S;
+    E := DA(1)*0 + 1;
+    LOOP K 1 10; E := E*(DA(1) + DA(2)); ENDLOOP;
+    F := E*0 + DA(1);
+    E := E + 3*DA(1)*DA(2);
+    S := E + F;
+    WRITE 6 S;
+    S := E - F;
+    WRITE 6 S;
+    E := E + (F*1);
+    WRITE 6 E;
+    A := 3*DA(2);
+    A := A + (DA(1) + 5);
+    WRITE 6 A;
+ENDPROCEDURE;
+RUN;
+END;

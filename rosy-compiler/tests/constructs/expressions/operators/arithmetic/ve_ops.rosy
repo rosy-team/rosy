@@ -1,0 +1,69 @@
+{
+  Vector (VE) arithmetic with VE and RE operands, VE concatenation into a new
+  vector, and VE^RE. Inputs chosen so no element is negative and no vector has
+  more than 5 elements (Rosy's sign column and missing wrap at 5 per line are
+  known convention differences, sweep finding S15).
+  Expected values: Intel COSY 10.2 (probe mutants/probes/m_ve_ops2.fox, the fox
+  section below), identical apart from trailing blanks. By hand with
+  U = (8,6,12), V = (2,4,8), R = 16: U+V = (10,10,20), U-V = (6,2,4),
+  U*V = (16,24,96), U/V = (4,1.5,1.5), R+V = (18,20,24), R-V = (14,12,8),
+  R*V = (32,64,128), R/V = (8,4,2), V-1 = (1,3,7), V/R = (.125,.25,.5),
+  V^2 = (4,16,64).
+  Kills: add.rs RosyAdd<&VE> for &RE (34), <&VE> for &VE (72, 78); sub.rs
+  <&VE> for &RE (37), <&RE> for &VE (102), <&VE> for &VE (110, 116); mult.rs
+  36, 69, 99, 105; div.rs 37, 103, 111, 117; concat.rs RosyConcat<&RE> for &VE
+  (55), <&VE> for &RE (37), <&VE> for &VE (65); pow.rs RosyPow<&RE> for &VE
+  (46) and get_return_type arm (VE,RE) (21).
+}
+BEGIN;
+    VARIABLE (VE) U;
+    VARIABLE (VE) V;
+    VARIABLE (VE) W;
+    VARIABLE (RE) R;
+    VARIABLE (RE) R1;
+    U := 8 & 6 & 12;
+    V := 2 & 4 & 8;
+    R := 16;
+    R1 := 1;
+    WRITE 6 U+V; WRITE 6 U-V; WRITE 6 U*V; WRITE 6 U/V;
+    WRITE 6 R+V; WRITE 6 R-V; WRITE 6 R*V; WRITE 6 R/V;
+    WRITE 6 V+R; WRITE 6 V-R1; WRITE 6 V*R; WRITE 6 V/R;
+    W := U&R; WRITE 6 W;
+    W := R&U; WRITE 6 W;
+    W := U&(3&5); WRITE 6 W;
+    WRITE 6 V^2;
+END;
+
+======= expect
+   10.00000       10.00000       20.00000
+   6.000000       2.000000       4.000000
+   16.00000       24.00000       96.00000
+   4.000000       1.500000       1.500000
+   18.00000       20.00000       24.00000
+   14.00000       12.00000       8.000000
+   32.00000       64.00000       128.0000
+   8.000000       4.000000       2.000000
+   18.00000       20.00000       24.00000
+   1.000000       3.000000       7.000000
+   32.00000       64.00000       128.0000
+  0.1250000      0.2500000      0.5000000
+   8.000000       6.000000       12.00000       16.00000
+   16.00000       8.000000       6.000000       12.00000
+   8.000000       6.000000       12.00000       3.000000       5.000000
+   4.000000       16.00000       64.00000
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE U 10; VARIABLE V 10; VARIABLE W 10; VARIABLE R 1; VARIABLE R1 1;
+    U := 8 & 6 & 12; V := 2 & 4 & 8; R := 16; R1 := 1;
+    WRITE 6 U+V; WRITE 6 U-V; WRITE 6 U*V; WRITE 6 U/V;
+    WRITE 6 R+V; WRITE 6 R-V; WRITE 6 R*V; WRITE 6 R/V;
+    WRITE 6 V+R; WRITE 6 V-R1; WRITE 6 V*R; WRITE 6 V/R;
+    W := U&R; WRITE 6 W;
+    W := R&U; WRITE 6 W;
+    W := U&(3&5); WRITE 6 W;
+    WRITE 6 V^2;
+ENDPROCEDURE;
+RUN;
+END;

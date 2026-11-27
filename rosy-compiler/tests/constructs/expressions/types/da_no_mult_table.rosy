@@ -1,0 +1,101 @@
+{
+  DAINI 12 6 has 18564 monomials, too many for the multiplication table
+  (n*n*4 bytes over 256 MB), so products, quotients and SINH/COSH take the
+  table-free branches. Checks, each against an identity:
+    sinh(0.5+x) - sum over k of c_k x^k/k!  vanishes (c_k = ch for odd k, sh
+    for even k), and the same for cosh;
+    Q = 1/(1-x1-x3): Q*(1-x1-x3) - 1 vanishes;
+    (2+y)/(1-y) = (2+y)(1+y+y^2+...) = 2 + 3y + 3y^2 + ...: CONS 2, the y,
+    y^5 and y^12 coefficients 3.
+  EXP(u)*EXP(-u) - 1 vanishes (u = 0.5 + x1 + x2).
+  DAEPS 1E-12 drops rounding residue. Intel COSY 10.2 prints the same (probe
+  mutants/probes/m_big2.fox, the fox section below).
+  Kills: taylor/compose.rs homog_mul_scaled_add table-free branch 68, 71, 74;
+  taylor/da.rs Div table-free branch 1389-1421 (1390, 1402, 1403, 1417, 1418)
+  and multiply_truncated_into table-free branch 1050, 1053, 1055, 1063.
+}
+BEGIN;
+    DAINI 12 6 0 0;
+    DAEPS 1E-12;
+    VARIABLE (DA) X;
+    VARIABLE (DA) T;
+    VARIABLE (DA) S;
+    VARIABLE (DA) C;
+    VARIABLE (DA) Q;
+    VARIABLE (DA) P;
+    VARIABLE (RE) SH;
+    VARIABLE (RE) CH;
+    VARIABLE (RE) A;
+    VARIABLE (RE) B;
+    VARIABLE (RE) ODD;
+    VARIABLE (RE) K;
+    X := 0.5 + DA(1);
+    SH := SINH(0.5);
+    CH := COSH(0.5);
+    S := SINH(X) - SH;
+    C := COSH(X) - CH;
+    T := DA(1)*0 + 1;
+    ODD := 1;
+    LOOP K 1 12;
+        T := T*DA(1)/K;
+        IF ODD=1; A := CH; B := SH; ELSEIF LO(1); A := SH; B := CH; ENDIF;
+        S := S - A*T;
+        C := C - B*T;
+        ODD := 1 - ODD;
+    ENDLOOP;
+    WRITE 6 S;
+    WRITE 6 C;
+    Q := 1/(1 - DA(1) - DA(3));
+    P := Q*(1 - DA(1) - DA(3)) - 1;
+    WRITE 6 P;
+    Q := (2 + DA(2))/(1 - DA(2));
+    WRITE 6 CONS(Q);
+    WRITE 6 Q|(0&1);
+    WRITE 6 Q|(0&5);
+    WRITE 6 Q|(0&12);
+    P := EXP(X + DA(2))*EXP(0 - X - DA(2)) - 1;
+    WRITE 6 P;
+END;
+
+======= expect
+     ALL COMPONENTS ZERO
+     -------------------
+     ALL COMPONENTS ZERO
+     -------------------
+     ALL COMPONENTS ZERO
+     -------------------
+ 2.000000000000000
+ 3.000000000000000
+ 3.000000000000000
+ 3.000000000000000
+     ALL COMPONENTS ZERO
+     -------------------
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE X 20000; VARIABLE T 20000; VARIABLE S 20000; VARIABLE C 20000;
+    VARIABLE Q 20000; VARIABLE P 20000;
+    VARIABLE SH 1; VARIABLE CH 1; VARIABLE K 1; VARIABLE A 1; VARIABLE B 1; VARIABLE ODD 1;
+    DAINI 12 6 0 NM;
+    DAEPS 1E-12;
+    X := 0.5 + DA(1);
+    SH := SINH(0.5); CH := COSH(0.5);
+    S := SINH(X) - SH; C := COSH(X) - CH; T := 1; ODD := 1;
+    LOOP K 1 12;
+        T := T*DA(1)/K;
+        IF ODD=1; A := CH; B := SH; ELSEIF LO(1); A := SH; B := CH; ENDIF;
+        S := S - A*T; C := C - B*T;
+        ODD := 1 - ODD;
+    ENDLOOP;
+    WRITE 6 S; WRITE 6 C;
+    Q := 1/(1 - DA(1) - DA(3));
+    P := Q*(1 - DA(1) - DA(3)) - 1;
+    WRITE 6 P;
+    Q := (2 + DA(2))/(1 - DA(2));
+    WRITE 6 CONS(Q) Q|(0&1) Q|(0&5) Q|(0&12);
+    P := EXP(X + DA(2))*EXP(0 - X - DA(2)) - 1;
+    WRITE 6 P;
+ENDPROCEDURE;
+RUN;
+END;

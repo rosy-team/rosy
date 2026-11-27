@@ -1,0 +1,34 @@
+{
+  FAILS ON CURRENT ROSY (finding, not a regression test yet).
+  A vector element whose 7-digit mantissa rounds up to 1.0000000 must carry
+  into the exponent: 99999999 is 0.1000000E+009. Rosy prints 0.0000000E+008
+  (a silent wrong number, off by a factor of 10^8 in what is read back), and
+  the same for 0.0999999999 (0.0000000E-001) and 0.00999999999
+  (0.0000000E-002). Reference: Intel COSY 10.2 (probe
+  mutants/probes/m_vecarry.fox) prints 0.1000000E+009, 0.1000000 and
+  0.1000000E-001; by hand, 99999999 = 0.99999999E+008 rounds at 7 digits to
+  0.1000000E+009.
+  The expect section uses COSY's numbers in Rosy's current layout (15-column
+  elements, sign column blank for positives, sweep finding S15 for the
+  spacing). For 0.0999999999 COSY switches to the fixed form, as for 0.1.
+  Code: rosy-lib/src/core/display.rs display_ve_element: the mantissa is
+  formatted with format!("{:.7}") and digits 2..9 are kept; when it rounds to
+  "1.0000000" the leading 1 is dropped and the exponent is not raised (both
+  the sci() branch for |x| < 0.1 and the e = floor(log10)+1 branch).
+}
+BEGIN;
+    VARIABLE (VE) V;
+    V := 99999999 & 0.0999999999 & 0.00999999999; WRITE 6 V;
+END;
+
+======= expect
+ 0.1000000E+009  0.1000000     0.1000000E-001
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE V 10;
+    V := 99999999 & 0.0999999999 & 0.00999999999; WRITE 6 V;
+ENDPROCEDURE;
+RUN;
+END;

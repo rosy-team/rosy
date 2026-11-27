@@ -2,19 +2,23 @@
 //! run in-process through `include_rosy!` and compared with the case's
 //! `======= expect` section, normalised like `rosy test`.
 //!
-//! A case is #[ignore]d, with the reason, when it has no expect section,
-//! doesn't transpile, or needs a real MPI build or EXTERN kernels (rosy!
-//! refuses those).
+//! A case is #[ignore]d, with the reason, when it has no expect section or
+//! needs a real MPI build or EXTERN kernels (rosy! refuses those).
+//!
+//! A case that doesn't transpile fails (with the transpiler's error) unless
+//! it is listed: a compiler change that breaks a case must not pass quietly.
 //!
 //! Every runnable case also gets a `__dynamic` variant (every variable typed
 //! ANY, the dynamic path), so typed vs dynamic is an ordinary assertion.
-//! Cases listed in dynamic_known_failures.txt get an empty #[ignore]d
-//! variant with the reason instead: a case that doesn't compile dynamically
-//! would break the whole test crate. `ROSY_DYNAMIC_TESTS=0` turns the
-//! variants off; `ROSY_DYNAMIC_TESTS=all` generates them for the listed
-//! cases too (to see which of them pass now).
+//! known_failures.txt lists cases known to fail, typed, dynamic or both, with
+//! the reason (usually a bug on rosy-team/rosy#123); they get an empty
+//! #[ignore]d test instead, because a case that doesn't compile would break
+//! the whole test crate. `ROSY_DYNAMIC_TESTS=0` turns the dynamic variants
+//! off; `ROSY_KNOWN_FAILURES=run` runs the listed cases too (to see which
+//! pass now).
 
 use rosy_compiler::api::{TranspileOptions, expect_section, source_section, transpile_source};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -45,23 +49,54 @@ fn ident(rel: &str) -> String {
         .collect()
 }
 
+/// A case known to fail typed is skipped dynamically too: the dynamic
+/// variant checks the same expected output.
+fn typed_known_for_dynamic(
+    known: &HashMap<String, (Option<String>, Option<String>)>,
+    rel: &str,
+    run_known: bool,
+) -> Option<String> {
+    if run_known {
+        return None;
+    }
+    known.get(rel).and_then(|(t, _)| t.clone())
+}
+
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = manifest.join("../rosy-compiler/tests/constructs");
     println!("cargo:rerun-if-changed={}", root.display());
     println!("cargo:rerun-if-env-changed=ROSY_DYNAMIC_TESTS");
-    let known_path = manifest.join("dynamic_known_failures.txt");
+    println!("cargo:rerun-if-env-changed=ROSY_KNOWN_FAILURES");
+    let known_path = manifest.join("known_failures.txt");
     println!("cargo:rerun-if-changed={}", known_path.display());
-    let mode = std::env::var("ROSY_DYNAMIC_TESTS").unwrap_or_default();
-    let dynamic = mode != "0";
-    let all_dynamic = mode == "all";
-    let known: std::collections::HashMap<String, String> = std::fs::read_to_string(&known_path)
+    let dynamic = std::env::var("ROSY_DYNAMIC_TESTS").unwrap_or_default() != "0";
+    // `ROSY_KNOWN_FAILURES=run` generates the listed cases as ordinary tests,
+    // to see which of them pass now.
+    let run_known = std::env::var("ROSY_KNOWN_FAILURES").is_ok_and(|v| v == "run");
+    // path -> (typed reason, dynamic reason)
+    let mut known: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    for line in std::fs::read_to_string(&known_path)
         .unwrap_or_default()
         .lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
-        .filter_map(|l| l.split_once('\t'))
-        .map(|(p, r)| (p.trim().to_string(), r.trim().to_string()))
-        .collect();
+    {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut cols = line.splitn(3, '\t');
+        let (Some(path), Some(variant), Some(reason)) = (cols.next(), cols.next(), cols.next())
+        else {
+            panic!("known_failures.txt: expected <path>\\t<typed|dynamic|both>\\t<reason>: {line}");
+        };
+        let entry = known.entry(path.trim().to_string()).or_default();
+        let reason = Some(reason.trim().to_string());
+        match variant.trim() {
+            "typed" => entry.0 = reason,
+            "dynamic" => entry.1 = reason,
+            "both" => *entry = (reason.clone(), reason),
+            other => panic!("known_failures.txt: unknown variant {other:?} in: {line}"),
+        }
+    }
 
     let mut files = Vec::new();
     cases(&root, &root, &mut files);
@@ -76,45 +111,69 @@ fn main() {
         let name = ident(&rel);
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let include = format!("../rosy-compiler/tests/constructs/{rel}");
-        let skip = match expect_section(&text) {
-            None => Some("no `======= expect` section".to_string()),
-            Some(_) => match transpile_source(
-                source_section(&text),
-                Some(path),
-                TranspileOptions::default(),
-            ) {
-                Err(e) => Some(format!("doesn't transpile: {}", e.root_cause())),
-                Ok(t) if t.uses_mpi => Some("needs a real MPI build".into()),
-                Ok(t) if !t.extern_sources.is_empty() => Some("uses EXTERN kernels".into()),
-                Ok(_) => None,
-            },
+        let (typed_known, dynamic_known) = known.get(&rel).cloned().unwrap_or_default();
+        let (typed_known, dynamic_known) = if run_known {
+            (None, None)
+        } else {
+            (typed_known, dynamic_known)
         };
-        match skip {
-            Some(reason) => {
-                writeln!(code, "#[test]\n#[ignore = {reason:?}]\nfn {name}() {{}}\n").unwrap();
-            }
-            None => {
-                let expect = expect_section(&text).unwrap();
-                writeln!(
-                    code,
-                    "#[test]\nfn {name}() {{\n    check({rel:?}, rosy_macros::include_rosy!({include:?}), {expect:?});\n}}\n"
-                )
-                .unwrap();
-                match known.get(&rel) {
-                    Some(reason) if dynamic && !all_dynamic => {
-                        let reason = format!("dynamic path: {reason}");
-                        writeln!(code, "#[test]\n#[ignore = {reason:?}]\nfn {name}__dynamic() {{}}\n")
-                            .unwrap();
-                    }
-                    _ if dynamic => {
+        let ignore = |code: &mut String, name: &str, reason: &str| {
+            writeln!(code, "#[test]\n#[ignore = {reason:?}]\nfn {name}() {{}}\n").unwrap();
+        };
+
+        let Some(expect) = expect_section(&text) else {
+            ignore(&mut code, &name, "no `======= expect` section");
+            continue;
+        };
+        match transpile_source(
+            source_section(&text),
+            Some(path),
+            TranspileOptions::default(),
+        ) {
+            // A case that stops transpiling is a failure, not a skip: a
+            // compiler change that breaks it must not pass unnoticed (it hid
+            // compiler-breaking mutants). Listed cases are the exception.
+            Err(e) => {
+                match typed_known {
+                    Some(reason) => ignore(&mut code, &name, &reason),
+                    None => {
+                        let msg = format!("{rel}: doesn't transpile: {e:#}");
                         writeln!(
                             code,
-                            "#[test]\nfn {name}__dynamic() {{\n    check({rel:?}, rosy_macros::include_rosy!(dynamic, {include:?}), {expect:?});\n}}\n"
+                            "#[test]\nfn {name}() {{\n    panic!(\"{{}}\", {msg:?});\n}}\n"
                         )
                         .unwrap();
                     }
-                    _ => {}
                 }
+                continue;
+            }
+            Ok(t) if t.uses_mpi => {
+                ignore(&mut code, &name, "needs a real MPI build");
+                continue;
+            }
+            Ok(t) if !t.extern_sources.is_empty() => {
+                ignore(&mut code, &name, "uses EXTERN kernels");
+                continue;
+            }
+            Ok(_) => {}
+        }
+        match typed_known {
+            Some(reason) => ignore(&mut code, &name, &reason),
+            None => writeln!(
+                code,
+                "#[test]\nfn {name}() {{\n    check({rel:?}, rosy_macros::include_rosy!({include:?}), {expect:?});\n}}\n"
+            )
+            .unwrap(),
+        }
+        if dynamic {
+            let dname = format!("{name}__dynamic");
+            match dynamic_known.or(typed_known_for_dynamic(&known, &rel, run_known)) {
+                Some(reason) => ignore(&mut code, &dname, &format!("dynamic path: {reason}")),
+                None => writeln!(
+                    code,
+                    "#[test]\nfn {dname}() {{\n    check({rel:?}, rosy_macros::include_rosy!(dynamic, {include:?}), {expect:?});\n}}\n"
+                )
+                .unwrap(),
             }
         }
     }

@@ -1,0 +1,71 @@
+{
+  `|` on a typed string (one character, a range), on a DA by exponent vector
+  and on a CD by exponent vector and by first-variable exponent.
+  Expected values: Intel COSY 10.2 (probes mutants/probes/m_st_ext.fox,
+  m_da_ext.fox, m_cd_ext1.fox; the fox section below is their union). By hand:
+  'ABCDEFG'|1 = A, |7 = G, |(2&4) = BCD, |(1&7) = ABCDEFG, |(5&5) = E,
+  LENGTH of |(3&6) = 4. X = 5 + 2x + 3y + 4xy + 6x^2: X|(1&1) = 4,
+  X|(2&0) = 6, X|(0&1) = 3, X|(0&0) = 5, X|1 = 2, X|2 = 6 (first-variable
+  exponent). C = (1+2i)X: C|(1&1) = 4+8i, C|(0&1) = 3+6i, C|2 = 6+12i.
+  Kills: operators/extract.rs RosyExtract<&RE> for &ST (34, 35, 42, 48?),
+  <&VE> for &ST (60, 69, 80), <&VE> for &DA (190, 192), <&VE> for &CD (230,
+  232), <&RE> for &CD (217); get_return_type arms (ST,RE)|(ST,VE) (12) and
+  (CD,RE)|(CD,VE) (18). Lines 48 and 84 are the non-ASCII path, not reached.
+}
+BEGIN;
+    DAINI 3 2 0 0;
+    VARIABLE (ST) S;
+    VARIABLE (ST) T;
+    VARIABLE (DA) X;
+    VARIABLE (CD) C;
+    S := 'ABCDEFG';
+    T := S|1; WRITE 6 T;
+    T := S|7; WRITE 6 T;
+    T := S|(2&4); WRITE 6 T;
+    T := S|(1&7); WRITE 6 T;
+    T := S|(5&5); WRITE 6 T;
+    WRITE 6 LENGTH(S|(3&6));
+    X := 5 + 2*DA(1) + 3*DA(2) + 4*DA(1)*DA(2) + 6*DA(1)*DA(1);
+    WRITE 6 X|(1&1); WRITE 6 X|(2&0); WRITE 6 X|(0&1); WRITE 6 X|(0&0);
+    WRITE 6 X|1; WRITE 6 X|2;
+    C := CM(1&2)*X;
+    WRITE 6 C|(1&1); WRITE 6 C|(0&1); WRITE 6 C|2;
+END;
+
+======= expect
+A
+G
+BCD
+ABCDEFG
+E
+ 4.000000000000000
+ 4.000000000000000
+ 6.000000000000000
+ 3.000000000000000
+ 5.000000000000000
+ 2.000000000000000
+ 6.000000000000000
+ (  4.00000000     ,  8.00000000     )
+ (  3.00000000     ,  6.00000000     )
+ (  6.00000000     ,  12.0000000     )
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE S 80; VARIABLE T 80; VARIABLE X 100; VARIABLE C 200;
+    DAINI 3 2 0 NM;
+    S := 'ABCDEFG';
+    T := S|1; WRITE 6 T;
+    T := S|7; WRITE 6 T;
+    T := S|(2&4); WRITE 6 T;
+    T := S|(1&7); WRITE 6 T;
+    T := S|(5&5); WRITE 6 T;
+    WRITE 6 LENGTH(S|(3&6));
+    X := 5 + 2*DA(1) + 3*DA(2) + 4*DA(1)*DA(2) + 6*DA(1)*DA(1);
+    WRITE 6 X|(1&1); WRITE 6 X|(2&0); WRITE 6 X|(0&1); WRITE 6 X|(0&0);
+    WRITE 6 X|1; WRITE 6 X|2;
+    C := CM(1&2)*X;
+    WRITE 6 C|(1&1); WRITE 6 C|(0&1); WRITE 6 C|2;
+ENDPROCEDURE;
+RUN;
+END;

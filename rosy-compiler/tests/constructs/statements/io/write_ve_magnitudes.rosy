@@ -1,0 +1,49 @@
+{
+  WRITE of vectors whose elements cross every decimal-place boundary of the
+  G15.7-style element format (0.1, 1, 10, ..., 1E5 exactly, then 1E7 and
+  above in exponent form), and WRITE of 16-digit reals (the integer-part
+  padding branch of display_re).
+  Values: Intel COSY 10.2 (probe mutants/probes/m_vefmt2.fox, the fox section
+  below) prints the same numbers. Layout: COSY's column spacing differs (it
+  puts one more blank before an exponent-form element and a leading blank and
+  trailing pad on reals); these are known convention differences (sweep
+  findings S14, S15), so the expect section is in Rosy's current layout. All
+  elements are positive and below 1E6 or at least 1E7, to stay clear of
+  Rosy's known sign-column and missing-trailing-point differences.
+  Kills: core/display.rs display_ve_element 30:31 (0.1 boundary), 32:40 (== and
+  >), 35:50, 36:27 (exponent and mantissa of large values), 47:25 49:25 51:25
+  53:25 55:25 (decimal-place boundaries at 1, 10, 100, 1000, 10000); display_re
+  124:58 (- to + or /: padding of a 16-digit integer part).
+}
+BEGIN;
+    VARIABLE (VE) V;
+    VARIABLE (RE) X;
+    V := 0.1 & 0.05 & 1 & 10 & 100; WRITE 6 V;
+    V := 1000 & 10000 & 100000 & 1E7 & 12345678; WRITE 6 V;
+    V := 1.5 & 15.5 & 155.5 & 1555.5 & 15555.5; WRITE 6 V;
+    V := 155555.5 & 0.5 & 3E-5 & 2.5E8 & 0.0999999; WRITE 6 V;
+    X := 1234567890123456; WRITE 6 X;
+    X := 4503599627370497; WRITE 6 X;
+END;
+
+======= expect
+  0.1000000     0.5000000E-001   1.000000       10.00000       100.0000
+   1000.000       10000.00       100000.0     0.1000000E+008 0.1234568E+008
+   1.500000       15.50000       155.5000       1555.500       15555.50
+   155555.5      0.5000000     0.3000000E-004 0.2500000E+009 0.9999990E-001
+ 1234567890123456.
+ 4503599627370497.
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE V 10; VARIABLE X 1;
+    V := 0.1 & 0.05 & 1 & 10 & 100; WRITE 6 V;
+    V := 1000 & 10000 & 100000 & 1E7 & 12345678; WRITE 6 V;
+    V := 1.5 & 15.5 & 155.5 & 1555.5 & 15555.5; WRITE 6 V;
+    V := 155555.5 & 0.5 & 3E-5 & 2.5E8 & 0.0999999; WRITE 6 V;
+    X := 1234567890123456; WRITE 6 X;
+    X := 4503599627370497; WRITE 6 X;
+ENDPROCEDURE;
+RUN;
+END;

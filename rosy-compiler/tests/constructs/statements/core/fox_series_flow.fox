@@ -1,0 +1,32 @@
+{
+  Type inference for untyped (fox) cells fed from a DA: CONS(X) and X|1 are
+  reals, SQR(X) is a DA. Reference: Intel COSY 10.2 prints exactly this (probe
+  mutants/probes/m_flow.fox; this file is that program); by hand
+  SQR(2+3x) = 4 + 12x + 9x^2, CONS = 2, X|1 = 3.
+  Kills: rosy-compiler/src/compiler/resolve.rs real_result_intrinsic -> false
+  (259; Y would become a DA and print as a table) and delete ! at 249
+  (collect_series_flow: SQR(X) would not flow, CONS(X) would).
+}
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE X 100; VARIABLE Y 100; VARIABLE W 100; VARIABLE L 100;
+    DAINI 2 1 0 NM;
+    X := 2 + 3*DA(1);
+    Y := CONS(X);
+    WRITE 6 Y;
+    W := SQR(X);
+    WRITE 6 W;
+    L := X|1;
+    WRITE 6 L;
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+ 2.000000000000000
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   4.000000000000000       0   0
+     2   12.00000000000000       1   1
+     3   9.000000000000000       2   2
+     ---------------------------------
+ 3.000000000000000
