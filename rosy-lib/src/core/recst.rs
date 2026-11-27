@@ -101,17 +101,28 @@ fn parse_d_format(spec: &str, value: f64) -> String {
 // REWSTO) and keeps the text up to its last non-blank (ILAST), so these follow
 // Intel Fortran's E and G editing, with trailing blanks dropped.
 fn parse_e_format(spec: &str, value: f64) -> String {
-    let (width, decimals) = parse_width_decimals(spec);
-    fortran_e(value, width, decimals, None)
+    let (width, decimals, exp_digits) = parse_width_decimals_exp(spec);
+    fortran_e(value, width, decimals, exp_digits)
         .trim_end()
         .to_string()
 }
 
 fn parse_g_format(spec: &str, value: f64) -> String {
-    let (width, decimals) = parse_width_decimals(spec);
-    fortran_g(value, width, decimals, None)
+    let (width, decimals, exp_digits) = parse_width_decimals_exp(spec);
+    fortran_g(value, width, decimals, exp_digits)
         .trim_end()
         .to_string()
+}
+
+/// `w.d` or `w.dEe` (COSY's RECST accepts both, e.g. `(E12.4E2)`): width,
+/// decimals and the number of exponent digits, if given.
+fn parse_width_decimals_exp(spec: &str) -> (usize, usize, Option<usize>) {
+    let (wd, e) = match spec.split_once('E') {
+        Some((wd, e)) => (wd, e.trim().parse::<usize>().ok()),
+        None => (spec, None),
+    };
+    let (width, decimals) = parse_width_decimals(wd);
+    (width, decimals, e)
 }
 
 /// The text Intel Fortran writes for a value that is not a finite number.
@@ -119,7 +130,11 @@ pub(crate) fn non_finite_text(x: f64) -> Option<&'static str> {
     if x.is_nan() {
         Some("NaN")
     } else if x.is_infinite() {
-        Some(if x > 0.0 { "Infinity" } else { "-Infinity" })
+        Some(if x == f64::INFINITY {
+            "Infinity"
+        } else {
+            "-Infinity"
+        })
     } else {
         None
     }
@@ -144,7 +159,9 @@ fn fit_field(negative: bool, body: &str, width: usize) -> String {
 
 /// Fortran `Ew.d` (`exp_digits` = None) or `Ew.dEe` editing, as Intel writes
 /// it: `0.ddddE+xx` with the mantissa in [0.1, 1). Without `Ee`, an exponent
-/// of 100 to 999 drops the letter (`0.1000+121`). Negative zero has no sign.
+/// from 100 on drops the letter (`0.1000+121`); with `Ee`, an exponent that
+/// needs more than `e` digits fills the field with asterisks. Negative zero
+/// has no sign.
 pub(crate) fn fortran_e(value: f64, width: usize, d: usize, exp_digits: Option<usize>) -> String {
     if let Some(text) = non_finite_text(value) {
         return format!("{text:>width$}");
@@ -163,11 +180,18 @@ pub(crate) fn fortran_e(value: f64, width: usize, d: usize, exp_digits: Option<u
     let sign = if exp < 0 { '-' } else { '+' };
     let mag = exp.unsigned_abs();
     let exp_field = match exp_digits {
-        Some(e) if (mag as u64) < 10u64.pow(e as u32) => format!("E{sign}{mag:0e$}"),
+        Some(e)
+            if 10u64
+                .checked_pow(e as u32)
+                .is_none_or(|limit| u64::from(mag) < limit) =>
+        {
+            format!("E{sign}{mag:0e$}")
+        }
         Some(_) => return "*".repeat(width),
         None if mag <= 99 => format!("E{sign}{mag:02}"),
-        None if mag <= 999 => format!("{sign}{mag:03}"),
-        None => return "*".repeat(width),
+        // A double's decimal exponent is at most 309 (and -323 for the
+        // smallest subnormal), so three digits always suffice.
+        None => format!("{sign}{mag:03}"),
     };
     fit_field(value < 0.0, &format!("0.{digits}{exp_field}"), width)
 }
