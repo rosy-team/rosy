@@ -7,11 +7,10 @@
   must not be printed); (x+3y) - (x+xy) = 3y - xy. With E = (x+y)^10 + 3xy
   and F = x: E+F = x + 3xy + sum C(10,k) x^k y^(10-k), E-F likewise with -x.
   Intel COSY 10.2 prints the same (probe mutants/probes/m_add66c.fox, the fox
-  section below). Layout: for term numbers 10 and up COSY right-aligns the
-  number in 5 columns (`    10   120.0...`) and starts the dash line one
-  column left; Rosy prints one more blank on those lines (a format
-  difference reported with this case). The expect section is in Rosy's
-  current layout; the numbers are COSY's.
+  section below; rerun as fx_format_chk_da_add_general, identical byte for
+  byte). For term numbers 10 and up COSY right-aligns the number in 6
+  columns (`    10   120.0...`) and starts the dash line one column left
+  (rosy-team/rosy#123 finding 56).
   Kills: taylor/da.rs Add<&DA> for &DA 658:40 (&& to ||: a cancelled term is
   kept and printed with coefficient 0), 635:30 (/ to %: one bitset word for 66
   monomials); DA<T>::add_assign_exact 744:40 (same as 658:40), 727:50,
@@ -74,11 +73,11 @@ END;
      7   210.0000000000000      10   6 4
      8   252.0000000000000      10   5 5
      9   210.0000000000000      10   4 6
-     10   120.0000000000000      10   3 7
-     11   45.00000000000000      10   2 8
-     12   10.00000000000000      10   1 9
-     13   1.000000000000000      10   010
-     ------------------------------------
+    10   120.0000000000000      10   3 7
+    11   45.00000000000000      10   2 8
+    12   10.00000000000000      10   1 9
+    13   1.000000000000000      10   010
+    ------------------------------------
      I  COEFFICIENT            ORDER EXPONENTS
      1  -1.000000000000000       1   1 0
      2   3.000000000000000       2   1 1
@@ -89,11 +88,11 @@ END;
      7   210.0000000000000      10   6 4
      8   252.0000000000000      10   5 5
      9   210.0000000000000      10   4 6
-     10   120.0000000000000      10   3 7
-     11   45.00000000000000      10   2 8
-     12   10.00000000000000      10   1 9
-     13   1.000000000000000      10   010
-     ------------------------------------
+    10   120.0000000000000      10   3 7
+    11   45.00000000000000      10   2 8
+    12   10.00000000000000      10   1 9
+    13   1.000000000000000      10   010
+    ------------------------------------
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       1   1 0
      2   3.000000000000000       2   1 1
@@ -104,11 +103,11 @@ END;
      7   210.0000000000000      10   6 4
      8   252.0000000000000      10   5 5
      9   210.0000000000000      10   4 6
-     10   120.0000000000000      10   3 7
-     11   45.00000000000000      10   2 8
-     12   10.00000000000000      10   1 9
-     13   1.000000000000000      10   010
-     ------------------------------------
+    10   120.0000000000000      10   3 7
+    11   45.00000000000000      10   2 8
+    12   10.00000000000000      10   1 9
+    13   1.000000000000000      10   010
+    ------------------------------------
      I  COEFFICIENT            ORDER EXPONENTS
      1   5.000000000000000       0   0 0
      2   1.000000000000000       1   1 0

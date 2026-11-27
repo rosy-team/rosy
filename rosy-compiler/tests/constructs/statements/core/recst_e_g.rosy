@@ -1,0 +1,147 @@
+{
+  RECST with E and G formats writes Fortran's E/G editing as COSY does
+  (rosy-team/rosy#123 finding 16 part d): 0.3142E+01, not 3.1416E0. COSY
+  passes the format to Fortran (REWSTO: WRITE(C,FORM) A) and keeps the text
+  up to its last non-blank. Covered: positive, negative, zero, negative zero
+  (no sign), a mantissa that rounds up (9.99995 is 0.1000E+02), the leading
+  0 dropped when the field is one short (E10.4 of -3.14159) or two short
+  (E9.4), exponents of 99, 100 and more (Fortran drops the letter E:
+  0.1000+121), NaN and infinities; for G the fixed range with every edge
+  (0.1, 0.0999999 rounding to 0.10000, 0.09999 below it, 9.99999 printing as
+  10.0000, 99999.9 still fixed as 100000., 100000 in exponent form). F and I
+  lines are controls (negative zero there has no sign either).
+  Expected: Intel COSY 10.2, the fox section below (probe
+  fx_format_c_recst), byte for byte.
+}
+BEGIN;
+    VARIABLE (ST) S; VARIABLE (RE) Z; VARIABLE (RE) X;
+    Z := -1E-200*1E-200; X := SQRT(-1);
+    RECST 3.14159 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -3.14159 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -3.14159 '(E10.4)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(E9.4)' S; WRITE 6 '|'&S&'|';
+    RECST 0 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST Z '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 9.99995 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 9.99994 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E99 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E120 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -1.5E-120 '(E14.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-99 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 2.5E7 '(E20.10)' S; WRITE 6 '|'&S&'|';
+    RECST -0.5 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST X '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -1/Z '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -0.000123 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 0 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST Z '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 123456 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 99999.9 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 99999.4 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 100000 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 0.1 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 0.0999999 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 0.09999 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST -0.0999999 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST -12.5 '(G12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 9.99999 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 9.999994 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST -0.5 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST X '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 1/Z '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14 '(F10.4)' S; WRITE 6 '|'&S&'|';
+    RECST Z '(F10.4)' S; WRITE 6 '|'&S&'|';
+    RECST -2.5 '(F8.2)' S; WRITE 6 '|'&S&'|';
+    RECST Z '(I5)' S; WRITE 6 '|'&S&'|';
+    RECST -7 '(I5)' S; WRITE 6 '|'&S&'|';
+END;
+
+======= expect
+|  0.3142E+01|
+| -0.3142E+01|
+|-.3142E+01|
+|.3142E+01|
+|  0.0000E+00|
+|  0.0000E+00|
+|  0.1000E+02|
+|  0.1000E+02|
+|  0.1000+100|
+|  0.1000+121|
+|   -0.1500-119|
+|  0.1000E-98|
+|    0.2500000000E+08|
+| -0.5000E+00|
+|         NaN|
+|    Infinity|
+|  -0.12300E-03|
+|    3.1416|
+|    0.0000|
+|    0.0000|
+|   0.12346E+06|
+|   100000.|
+|    99999.|
+|   0.10000E+06|
+|   0.10000|
+|   0.10000|
+|   0.99990E-01|
+|  -0.10000|
+|  -12.50|
+|   10.0000|
+|   10.0000|
+|  -0.50000|
+|           NaN|
+|     -Infinity|
+|    3.1400|
+|    0.0000|
+|   -2.50|
+|    0|
+|   -7|
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE S 80; VARIABLE Z 1; VARIABLE X 1;
+    Z := -1E-200*1E-200; X := SQRT(-1);
+    RECST 3.14159 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -3.14159 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -3.14159 '(E10.4)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(E9.4)' S; WRITE 6 '|'&S&'|';
+    RECST 0 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST Z '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 9.99995 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 9.99994 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E99 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E120 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -1.5E-120 '(E14.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-99 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 2.5E7 '(E20.10)' S; WRITE 6 '|'&S&'|';
+    RECST -0.5 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST X '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -1/Z '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -0.000123 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 0 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST Z '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 123456 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 99999.9 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 99999.4 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 100000 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 0.1 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 0.0999999 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 0.09999 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST -0.0999999 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST -12.5 '(G12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 9.99999 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 9.999994 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST -0.5 '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST X '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 1/Z '(G14.5)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14 '(F10.4)' S; WRITE 6 '|'&S&'|';
+    RECST Z '(F10.4)' S; WRITE 6 '|'&S&'|';
+    RECST -2.5 '(F8.2)' S; WRITE 6 '|'&S&'|';
+    RECST Z '(I5)' S; WRITE 6 '|'&S&'|';
+    RECST -7 '(I5)' S; WRITE 6 '|'&S&'|';
+ENDPROCEDURE;
+RUN;
+END;

@@ -1,5 +1,5 @@
 use crate::RosyType;
-use crate::core::display::{RosyDisplay, display_re};
+use crate::core::display::{RosyDisplay, display_non_finite, display_re};
 use crate::{CD, CM, DA, LO, RE, ST, VE};
 
 pub fn get_return_type(input: &RosyType) -> Option<RosyType> {
@@ -34,14 +34,21 @@ pub trait RosyST {
 /// COSY `ST` of a RE is the G-format body without the 4-column WRITE pad.
 impl RosyST for &RE {
     fn rosy_to_string(self) -> String {
-        display_re(*self, 16, 4, 0)
+        // This is the text WRITE prints. COSY writes a real as 1X,G23.16E3,
+        // so a NaN or infinity is right-justified in 24 columns.
+        display_non_finite(*self, 24).unwrap_or_else(|| display_re(*self, 16, 4, 0))
     }
 
     fn rosy_st(self) -> String {
+        // COSY's ST is G23.16E3 without the 1X: 23 columns for a NaN.
+        if let Some(text) = display_non_finite(*self, 23) {
+            return text;
+        }
         let s = display_re(*self, 16, 4, 0);
-        // `0` keeps the sign column (` 0.000...`). A positive number below 1
-        // does not: COSY prints `0.1000...`, not ` 0.1000...`.
-        if *self > 0.0 && *self < 1.0 {
+        // `0` keeps the sign column (` 0.000...`). A positive number in
+        // exponent form (below 1, or from 1E16 up) does not: COSY prints
+        // `0.1000...`, not ` 0.1000...`, since that form fills all 23 columns.
+        if *self > 0.0 {
             s.strip_prefix(" 0.")
                 .map(|rest| format!("0.{rest}"))
                 .unwrap_or(s)
