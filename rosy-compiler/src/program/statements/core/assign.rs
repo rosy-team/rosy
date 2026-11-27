@@ -1724,3 +1724,69 @@ END ;
         assert_eq!(bx_ty, Some(RosyType::DA()), "BX was {bx_ty:?}");
     }
 }
+
+/// `X := X & E` and `X := X + E` are done in place (a push or an add into
+/// X) instead of building a new value. The output is the same either way,
+/// so the construct cases can't tell; these check the generated code: the
+/// in-place form is used, on the right destination (plain, indexed, sized
+/// or unsized, captured from an enclosing procedure).
+#[cfg(test)]
+mod inplace_append_tests {
+    use crate::api::{TranspileOptions, transpile_source};
+
+    fn body(src: &str) -> String {
+        transpile_source(src, None, TranspileOptions::default())
+            .expect("transpiles")
+            .body
+    }
+
+    #[test]
+    fn plain_vector_push() {
+        let b = body(
+            "BEGIN; VARIABLE (VE) X; VARIABLE (RE) I; X := 1 & 2; \
+             LOOP I 1 3; X := X & I; ENDLOOP; WRITE 6 ST(X); END;",
+        );
+        assert!(b.contains("(X).push(__v)"), "{b}");
+    }
+
+    #[test]
+    fn indexed_push_on_sized_and_unsized_arrays() {
+        let b = body(
+            "BEGIN; VARIABLE (VE 2) A; A(1) := 1 & 2; A(1) := A(1) & 3; \
+             WRITE 6 ST(A(1)); END;",
+        );
+        assert!(
+            b.contains(r#"rosy_get_mut(&mut A, 1f64, "A").push(__v)"#),
+            "{b}"
+        );
+        let b = body("BEGIN; VARIABLE A; A(2) := 1 & 2; A(2) := A(2) & 3; WRITE 6 ST(A(2)); END;");
+        assert!(
+            b.contains(r#"rosy_get_mut_grow(&mut A, 2f64, "A").push(__v)"#),
+            "{b}"
+        );
+    }
+
+    #[test]
+    fn captured_vector_push_requests_the_variable() {
+        let b = body(
+            "BEGIN; PROCEDURE OUTER; VARIABLE (VE) V; \
+             PROCEDURE INNER; V := V & 4; ENDPROCEDURE; \
+             V := 1 & 2; INNER; WRITE 6 ST(V); ENDPROCEDURE; OUTER; END;",
+        );
+        assert!(b.contains("(*V).push(__v)"), "{b}");
+        let inner = b
+            .lines()
+            .find(|l| l.contains("fn INNER"))
+            .unwrap_or_else(|| panic!("{b}"));
+        assert!(inner.contains("V: &mut"), "{inner}");
+    }
+
+    #[test]
+    fn da_add_in_place() {
+        let b = body(
+            "BEGIN; DAINI 2 2 0 0; VARIABLE (DA) X; X := DA(1); \
+             X := X + DA(1)*DA(2); WRITE 6 X; END;",
+        );
+        assert!(b.contains("(X)).add_assign_exact(&__rhs)"), "{b}");
+    }
+}

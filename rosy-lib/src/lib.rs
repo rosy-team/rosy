@@ -1015,9 +1015,7 @@ impl RosyMutIndexable for RosyValue {
             panic!("Index 0 into '{name}' is out of bounds — Rosy uses 1-based indexing");
         }
         if let RosyValue::VE(v) = self {
-            if idx > v.len() && !grow && !v.is_empty() {
-                rosy_index_out_of_bound(name, idx, v.len());
-            }
+            // Bounds are checked on the array below.
             let arr = std::mem::take(v).into_iter().map(RosyValue::RE).collect();
             *self = RosyValue::Arr(arr);
         }
@@ -1490,6 +1488,61 @@ mod view_tests {
         let mut cell = RosyValue::RE(1.0);
         *rosy_get_mut_grow(&mut cell, 3.0, "x") = RosyValue::RE(3.0);
         assert!(matches!(&cell, RosyValue::Arr(v) if v.len() == 3));
+    }
+
+    fn cells(v: &RosyValue) -> Vec<f64> {
+        match v {
+            RosyValue::Arr(c) => c.iter().map(|x| x.as_f64()).collect(),
+            RosyValue::VE(xs) => xs.clone(),
+            other => vec![other.as_f64()],
+        }
+    }
+
+    /// A vector in an ANY cell: the last element and the first can be
+    /// written without growing; past the end stops unless growing is
+    /// allowed; an empty one grows.
+    #[test]
+    fn writes_into_a_vector_cell() {
+        let mut v = RosyValue::VE(vec![1.0, 2.0, 3.0]);
+        *rosy_get_mut(&mut v, 3.0, "v") = RosyValue::RE(9.0);
+        *rosy_get_mut(&mut v, 1.0, "v") = RosyValue::RE(8.0);
+        assert_eq!(cells(&v), [8.0, 2.0, 9.0]);
+        let mut v = RosyValue::VE(vec![1.0, 2.0, 3.0]);
+        *rosy_get_mut_grow(&mut v, 5.0, "v") = RosyValue::RE(5.0);
+        assert_eq!(cells(&v), [1.0, 2.0, 3.0, 0.0, 5.0]);
+        let mut v = RosyValue::VE(Vec::new());
+        *rosy_get_mut(&mut v, 2.0, "v") = RosyValue::RE(2.0);
+        assert_eq!(cells(&v), [0.0, 2.0]);
+        let m = stops(|| {
+            let mut v = RosyValue::VE(vec![1.0, 2.0, 3.0]);
+            *rosy_get_mut(&mut v, 4.0, "v") = RosyValue::RE(4.0);
+        });
+        assert!(m.contains("index 4 of 'v', bound 3"), "{m}");
+    }
+
+    /// Through a reference to the container (`&mut &mut Vec`, `&mut &mut
+    /// RosyValue`): the write lands in the caller's container.
+    #[test]
+    fn writes_through_a_reference() {
+        let mut a = vec![1.0, 2.0, 3.0];
+        {
+            let mut r: &mut Vec<f64> = &mut a;
+            *rosy_get_mut(&mut r, 2.0, "a") = 7.0;
+            *rosy_get_mut_grow(&mut r, 4.0, "a") = 4.0;
+        }
+        assert_eq!(a, [1.0, 7.0, 3.0, 4.0]);
+        let mut c = RosyValue::Arr(vec![RosyValue::RE(1.0); 2]);
+        {
+            let mut r: &mut RosyValue = &mut c;
+            *rosy_get_mut(&mut r, 2.0, "c") = RosyValue::RE(7.0);
+        }
+        assert_eq!(cells(&c), [1.0, 7.0]);
+        let m = stops(|| {
+            let mut a = vec![1.0, 2.0, 3.0];
+            let mut r: &mut Vec<f64> = &mut a;
+            *rosy_get_mut(&mut r, 4.0, "a") = 7.0;
+        });
+        assert!(m.contains("index 4 of 'a', bound 3"), "{m}");
     }
 }
 
