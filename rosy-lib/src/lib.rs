@@ -571,9 +571,8 @@ impl AsCdDst for Vec<f64> {
 /// `operators::extract::byte_substring`.
 pub fn rosy_substr(src: &str, first: impl IntoF64, last: impl IntoF64) -> String {
     let (a, b) = (first.into_f64().round(), last.into_f64().round());
-    let (a, b) = if a > b { (b, a) } else { (a, b) };
-    let lo = a.max(1.0);
-    let hi = b.min(src.len() as f64);
+    let lo = a.min(b).max(1.0);
+    let hi = a.max(b).min(src.len() as f64);
     if lo > hi {
         return String::new();
     }
