@@ -1,0 +1,97 @@
+{ VEZERO cuts a lost particle in every vector, like COSY (rosy-team/rosy#123
+  finding 48): component j of each vector of the array is particle j; when
+  |component j| exceeds the threshold in any of the first N vectors, it is
+  zeroed in all of them. Rosy zeroed only the entry over the threshold.
+  Expected: Intel COSY 10.2, the fox section (probe fx_runtime_vezero_case),
+  value by value: one particle lost in one vector and another in another;
+  only the first N vectors looked at and changed (N=2 of 3); |x| equal to
+  the threshold kept (100 vs 100, 2.5 vs 2.5); just over it cut
+  (100.0000001); vectors of different lengths; a negative threshold zeroes
+  everything. Rosy's vector layout is used: COSY prints a zero as
+  0.000000, Rosy as 0.0000000 (unrelated). The typed path; the ANY path
+  (an ANY array prints as [a, b], rosy-team/rosy#123 finding 7) is in the
+  rosy-lib unit test vezero_matches_cosy. }
+BEGIN;
+PROCEDURE RUN;
+VARIABLE VA 10 3; VARIABLE VB 10 2; VARIABLE VL 10 2;
+VL(1) := 1&2&300; VL(2) := 4&5&6;
+VEZERO VL 2 100;
+WRITE 6 VL(1) VL(2);
+VA(1) := 1&500&3&4; VA(2) := 10&20&30&40; VA(3) := 7&8&-900&9;
+VEZERO VA 3 100;
+WRITE 6 VA(1) VA(2) VA(3);
+VA(1) := 1&2&3&4; VA(2) := 10&20&30&100; VA(3) := 7&8&9&999;
+VEZERO VA 2 100;
+WRITE 6 VA(1) VA(2) VA(3);
+VA(1) := 100&2&3&4; VA(2) := 10&20&30&40; VA(3) := 7&8&9&100.0000001;
+VEZERO VA 3 100;
+WRITE 6 VA(1) VA(2) VA(3);
+VA(1) := 1&500&3&4; VA(2) := 10&20&30&40; VA(3) := 7&8&9&9;
+VEZERO VA 2 100;
+WRITE 6 VA(1) VA(2) VA(3);
+VB(1) := 1&2&3; VB(2) := 4&5;
+VEZERO VB 2 2.5;
+WRITE 6 VB(1) VB(2);
+VB(1) := 1&2; VB(2) := 3&4;
+VEZERO VB 2 -10;
+WRITE 6 VB(1) VB(2);
+VB(1) := 1&2.5; VB(2) := 2.5&0;
+VEZERO VB 2 2.5;
+WRITE 6 VB(1) VB(2);
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+   1.000000       2.000000      0.0000000    
+   4.000000       5.000000      0.0000000    
+   1.000000      0.0000000      0.0000000       4.000000    
+   10.00000      0.0000000      0.0000000       40.00000    
+   7.000000      0.0000000      0.0000000       9.000000    
+   1.000000       2.000000       3.000000       4.000000    
+   10.00000       20.00000       30.00000       100.0000    
+   7.000000       8.000000       9.000000       999.0000    
+   100.0000       2.000000       3.000000      0.0000000    
+   10.00000       20.00000       30.00000      0.0000000    
+   7.000000       8.000000       9.000000      0.0000000    
+   1.000000      0.0000000       3.000000       4.000000    
+   10.00000      0.0000000       30.00000       40.00000    
+   7.000000       8.000000       9.000000       9.000000    
+  0.0000000      0.0000000      0.0000000    
+  0.0000000      0.0000000    
+  0.0000000      0.0000000    
+  0.0000000      0.0000000    
+   1.000000       2.500000    
+   2.500000      0.0000000    
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+VARIABLE VA 10 3; VARIABLE VB 10 2; VARIABLE VL 10 2;
+VL(1) := 1&2&300; VL(2) := 4&5&6;
+VEZERO VL 2 100;
+WRITE 6 VL(1) VL(2);
+VA(1) := 1&500&3&4; VA(2) := 10&20&30&40; VA(3) := 7&8&-900&9;
+VEZERO VA 3 100;
+WRITE 6 VA(1) VA(2) VA(3);
+VA(1) := 1&2&3&4; VA(2) := 10&20&30&100; VA(3) := 7&8&9&999;
+VEZERO VA 2 100;
+WRITE 6 VA(1) VA(2) VA(3);
+VA(1) := 100&2&3&4; VA(2) := 10&20&30&40; VA(3) := 7&8&9&100.0000001;
+VEZERO VA 3 100;
+WRITE 6 VA(1) VA(2) VA(3);
+VA(1) := 1&500&3&4; VA(2) := 10&20&30&40; VA(3) := 7&8&9&9;
+VEZERO VA 2 100;
+WRITE 6 VA(1) VA(2) VA(3);
+VB(1) := 1&2&3; VB(2) := 4&5;
+VEZERO VB 2 2.5;
+WRITE 6 VB(1) VB(2);
+VB(1) := 1&2; VB(2) := 3&4;
+VEZERO VB 2 -10;
+WRITE 6 VB(1) VB(2);
+VB(1) := 1&2.5; VB(2) := 2.5&0;
+VEZERO VB 2 2.5;
+WRITE 6 VB(1) VB(2);
+ENDPROCEDURE;
+RUN;
+END;

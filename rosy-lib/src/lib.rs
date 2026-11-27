@@ -596,42 +596,58 @@ pub fn rosy_velget(v: &impl PolvalReSrc, idx: impl IntoF64) -> anyhow::Result<f6
     Ok(src[i - 1])
 }
 
-fn vezero_components(xs: &mut [f64], thresh: f64) {
-    for x in xs {
-        if x.abs() > thresh {
-            *x = 0.0;
-        }
-    }
-}
-
-fn vezero_cell(v: &mut RosyValue, thresh: f64) {
+/// The components of one vector of the array, for VEZERO: a VE, a real
+/// (one component), or an array of real cells (how an ANY array element
+/// holds a vector after `VA(1) := 1&2&3`).
+fn vezero_parts_mut(v: &mut RosyValue) -> Vec<&mut f64> {
     match v {
-        RosyValue::VE(xs) => vezero_components(xs, thresh),
-        RosyValue::RE(x) => {
+        RosyValue::VE(xs) => xs.iter_mut().collect(),
+        RosyValue::RE(x) => vec![x],
+        RosyValue::Arr(cells) => cells
+            .iter_mut()
+            .filter_map(|c| match c {
+                RosyValue::RE(x) => Some(x),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// COSY's VEZERO over vectors given as their components: component j is
+/// particle j; if |component j| exceeds the threshold in any of the
+/// vectors, particle j is zeroed in all of them (a lost particle is cut
+/// everywhere).
+fn vezero_lost_particles(vectors: &mut [Vec<&mut f64>], thresh: f64) {
+    let width = vectors.iter().map(|v| v.len()).max().unwrap_or(0);
+    let mut lost = vec![false; width];
+    for v in vectors.iter() {
+        for (j, x) in v.iter().enumerate() {
             if x.abs() > thresh {
-                *x = 0.0;
+                lost[j] = true;
             }
         }
-        RosyValue::Arr(cells) => {
-            for cell in cells {
-                vezero_cell(cell, thresh);
-            }
-        }
-        other => {
-            if other.as_f64().abs() > thresh {
-                *other = RosyValue::RE(0.0);
+    }
+    for v in vectors.iter_mut() {
+        for (x, &l) in v.iter_mut().zip(&lost) {
+            if l {
+                **x = 0.0;
             }
         }
     }
 }
 
-/// Zero components whose absolute value exceeds `thresh`.
+/// `VEZERO A N T`: in the first N vectors of the array A, zero every
+/// particle (component index) whose absolute value exceeds T in any of
+/// them, like COSY ("to prevent overflow due to lost particles"; cosy.fox
+/// uses it as `{IF >CLIM, CUT THE PARTICLE}`). From probes of Intel COSY
+/// 10.2: only the first N vectors are looked at and changed, the test is
+/// strict (|x| = T is kept), T is used as given (a negative T zeroes
+/// everything), and vectors of different lengths keep their lengths. An
+/// element of the array that is a real counts as a vector of length 1.
 ///
-/// `n` is how many items to inspect:
-/// - a `VE` / `Vec<f64>`: the first `n` components
-/// - an array of cells (`PART`, etc.): the first `n` cells, and every
-///   component of each cell (so a lost particle is zeroed on that axis,
-///   not collapsed to the reference ray)
+/// COSY only takes an array; Rosy also takes a single vector, as before:
+/// its first N components are zeroed where they exceed T.
 pub trait VezeroDst {
     fn vezero(&mut self, n: usize, thresh: f64);
 }
@@ -639,33 +655,42 @@ pub trait VezeroDst {
 impl VezeroDst for Vec<f64> {
     fn vezero(&mut self, n: usize, thresh: f64) {
         let end = n.min(self.len());
-        vezero_components(&mut self[..end], thresh);
+        for x in &mut self[..end] {
+            if x.abs() > thresh {
+                *x = 0.0;
+            }
+        }
+    }
+}
+
+impl VezeroDst for Vec<Vec<f64>> {
+    fn vezero(&mut self, n: usize, thresh: f64) {
+        let end = n.min(self.len());
+        let mut vectors: Vec<Vec<&mut f64>> = self[..end]
+            .iter_mut()
+            .map(|v| v.iter_mut().collect())
+            .collect();
+        vezero_lost_particles(&mut vectors, thresh);
     }
 }
 
 impl VezeroDst for Vec<RosyValue> {
     fn vezero(&mut self, n: usize, thresh: f64) {
-        for cell in self.iter_mut().take(n) {
-            vezero_cell(cell, thresh);
-        }
+        let end = n.min(self.len());
+        let mut vectors: Vec<Vec<&mut f64>> =
+            self[..end].iter_mut().map(vezero_parts_mut).collect();
+        vezero_lost_particles(&mut vectors, thresh);
     }
 }
 
 impl VezeroDst for RosyValue {
     fn vezero(&mut self, n: usize, thresh: f64) {
         match self {
-            RosyValue::VE(xs) => {
-                let end = n.min(xs.len());
-                vezero_components(&mut xs[..end], thresh);
-            }
-            RosyValue::Arr(cells) => {
-                for cell in cells.iter_mut().take(n) {
-                    vezero_cell(cell, thresh);
-                }
-            }
+            RosyValue::VE(xs) => xs.vezero(n, thresh),
+            RosyValue::Arr(cells) => cells.vezero(n, thresh),
             other => {
                 if n > 0 {
-                    vezero_cell(other, thresh);
+                    vezero_lost_particles(&mut [vezero_parts_mut(other)], thresh);
                 }
             }
         }
@@ -674,8 +699,7 @@ impl VezeroDst for RosyValue {
 
 pub fn rosy_vezero(v: &mut impl VezeroDst, n: impl IntoF64, thresh: impl AsF64) {
     let n = rosy_as_usize(&n.into_f64());
-    let thresh = thresh.as_f64_val().abs();
-    v.vezero(n, thresh);
+    v.vezero(n, thresh.as_f64_val());
 }
 
 pub fn rosy_veunit(v: &impl PolvalReSrc) -> Vec<f64> {
@@ -1247,10 +1271,88 @@ mod vezero_tests {
             RosyValue::VE(xs) => assert_eq!(xs, &vec![0.0, 0.001, 0.005, 0.0]),
             other => panic!("expected VE, got {}", other.kind_name()),
         }
+        // Ray 3 is lost (0.012 > 0.01 in the first vector), so COSY cuts it
+        // in every vector (rosy-team/rosy#123 finding 48).
         match &part[2] {
-            RosyValue::VE(xs) => assert_eq!(xs, &vec![0.0, 0.001, 0.002, 0.005]),
+            RosyValue::VE(xs) => assert_eq!(xs, &vec![0.0, 0.001, 0.002, 0.0]),
             other => panic!("expected VE, got {}", other.kind_name()),
         }
+    }
+
+    fn ves(rows: &[&[f64]]) -> Vec<RosyValue> {
+        rows.iter().map(|r| RosyValue::VE(r.to_vec())).collect()
+    }
+
+    fn plain(cells: &[RosyValue]) -> Vec<Vec<f64>> {
+        cells
+            .iter()
+            .map(|c| {
+                vezero_parts_mut(&mut c.clone())
+                    .into_iter()
+                    .map(|x| *x)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Intel COSY 10.2, probes fx_runtime_vez/vez2/vez3.
+    #[test]
+    fn vezero_matches_cosy() {
+        // A particle over the threshold in any vector is zeroed in all.
+        let mut a = ves(&[
+            &[1.0, 500.0, 3.0, 4.0],
+            &[10.0, 20.0, 30.0, 40.0],
+            &[7.0, 8.0, -900.0, 9.0],
+        ]);
+        rosy_vezero(&mut a, 3.0, 100.0);
+        assert_eq!(
+            plain(&a),
+            plain(&ves(&[
+                &[1.0, 0.0, 0.0, 4.0],
+                &[10.0, 0.0, 0.0, 40.0],
+                &[7.0, 0.0, 0.0, 9.0]
+            ]))
+        );
+        // Only the first N vectors are looked at and changed.
+        let mut a = ves(&[
+            &[1.0, 500.0, 3.0, 4.0],
+            &[10.0, 20.0, 30.0, 40.0],
+            &[7.0, 8.0, 9.0, 9.0],
+        ]);
+        rosy_vezero(&mut a, 2.0, 100.0);
+        assert_eq!(
+            plain(&a),
+            plain(&ves(&[
+                &[1.0, 0.0, 3.0, 4.0],
+                &[10.0, 0.0, 30.0, 40.0],
+                &[7.0, 8.0, 9.0, 9.0]
+            ]))
+        );
+        // The test is strict: |x| equal to the threshold is kept.
+        let mut a = ves(&[&[1.0, 2.5], &[-2.5, 0.0]]);
+        rosy_vezero(&mut a, 2.0, 2.5);
+        assert_eq!(plain(&a), plain(&ves(&[&[1.0, 2.5], &[-2.5, 0.0]])));
+        // A negative threshold zeroes everything.
+        let mut a = ves(&[&[1.0, 2.0], &[3.0, 4.0]]);
+        rosy_vezero(&mut a, 2.0, -10.0);
+        assert_eq!(plain(&a), plain(&ves(&[&[0.0, 0.0], &[0.0, 0.0]])));
+        // Vectors of different lengths keep their lengths.
+        let mut a = ves(&[&[1.0, 2.0, 3.0], &[4.0, 5.0]]);
+        rosy_vezero(&mut a, 2.0, 2.5);
+        assert_eq!(plain(&a), plain(&ves(&[&[0.0, 0.0, 0.0], &[0.0, 0.0]])));
+        // Elements that are arrays of real cells (an ANY array after
+        // `VA(1) := 1&2&3`), the same rule.
+        let arr = |xs: &[f64]| RosyValue::Arr(xs.iter().map(|&x| RosyValue::RE(x)).collect());
+        let mut a = RosyValue::Arr(vec![arr(&[1.0, 2.0, 300.0]), arr(&[4.0, 5.0, 6.0])]);
+        rosy_vezero(&mut a, 2.0, 100.0);
+        let RosyValue::Arr(cells) = &a else {
+            unreachable!()
+        };
+        assert_eq!(plain(cells), vec![vec![1.0, 2.0, 0.0], vec![4.0, 5.0, 0.0]]);
+        // Typed array of vectors, the same rule.
+        let mut t = vec![vec![1.0, 500.0], vec![2.0, 3.0]];
+        rosy_vezero(&mut t, 2.0, 100.0);
+        assert_eq!(t, vec![vec![1.0, 0.0], vec![2.0, 0.0]]);
     }
 }
 
