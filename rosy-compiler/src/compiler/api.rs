@@ -182,6 +182,41 @@ mod tests {
         assert!(!t.needs_real_mpi);
     }
 
+    fn flags(body: &str) -> (bool, bool) {
+        let src = format!("BEGIN;\n VARIABLE (RE) A;\n VARIABLE (RE) B;\n{body}END;\n");
+        let t = transpile_source(&src, None, TranspileOptions::default())
+            .unwrap_or_else(|e| panic!("{body}: {e:#}"));
+        (t.uses_mpi, t.needs_real_mpi)
+    }
+
+    /// Each kind of real-MPI statement on its own needs a real MPI build;
+    /// PLOOP alone and a plain program don't (rosy-team/rosy#123 finding 43
+    /// review).
+    #[test]
+    fn which_programs_need_a_real_mpi_build() {
+        assert_eq!(
+            flags(" PSPUT A A A A A A A;\n"),
+            (true, true),
+            "particle store"
+        );
+        assert_eq!(
+            flags(" EXTERN 'kernel.c' 'f' A B;\n"),
+            (true, true),
+            "C kernel"
+        );
+        assert_eq!(
+            flags(" EXTERN 'kernel.rs' 'f' A B;\n"),
+            (true, true),
+            "Rust kernel"
+        );
+        assert_eq!(
+            flags(" VARIABLE (RE 1) X;\n PLOOP A 1 1;\n X(A) := A;\n ENDPLOOP X;\n"),
+            (true, false),
+            "PLOOP"
+        );
+        assert_eq!(flags(" A := 1;\n WRITE 6 A;\n"), (false, false), "plain");
+    }
+
     /// PLOOP builds with the `mpi` feature in the CLI, but runs on the
     /// one-process stand-in, so rosy! takes it.
     #[test]
