@@ -1,0 +1,94 @@
+{
+  DAINT truncates at the momentary DANOT order, not the DAINI order.
+  rosy-team/rosy#123 finding 26: Rosy built its integration table once at
+  DAINI and kept terms up to order 4 after DANOT 2 (x1^3/3 survived).
+  Also COSY's 3-argument form DAINT i in out (rosy-team/rosy#123 finding
+  36), with the input an array element and with in = out.
+  Reference: Intel COSY 10.2 prints exactly this (probe fx_da_daint2.fox;
+  this file is that program). By hand, F = 1 + x1 + x2 + x1^2 + x1x2 + x2^2
+  + x1^3 and its integral in x1 is x1 + x1^2/2 + x1x2 + x1^3/3 + x1^2x2/2
+  + x1x2^2 + x1^4/4: DANOT 1 keeps x1; DANOT 2 adds x1^2/2 and x1x2; DANOT 3
+  the order-3 terms; DANOT 4 (the DAINI order) x1^4/4. In x2 at DANOT 3:
+  x2 + x1x2 + x2^2/2 + x1^2x2 + x1x2^2/2 + x2^3/3 (x1^3x2 is order 4).
+  x1^2 + x2 at DANOT 2 integrates to x1x2 (x1^3/3 dropped), and the stored
+  operand keeps its order-2 terms after DANOT goes back to 4 (BACK).
+  The expect section is COSY's output in Rosy's current DA layout, checked
+  value by value against COSY: a coefficient below 1 gets one more leading
+  blank and the dashed line one more dash (layout differences of the
+  finding 16 kind).
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE FA 200 2;
+DAINI 4 2 0 NM;
+F := 1 + DA(1) + DA(2) + DA(1)*DA(1) + DA(1)*DA(2) + DA(2)*DA(2) + DA(1)*DA(1)*DA(1);
+DANOT 1;
+DAINT 1 F G; WRITE 6 'I1N1' G;
+DANOT 2;
+DAINT 1 F G; WRITE 6 'I1N2' G;
+DANOT 3;
+DAINT 1 F G; WRITE 6 'I1N3' G;
+DAINT 2 F G; WRITE 6 'I2N3' G;
+DANOT 4;
+DAINT 1 F G; WRITE 6 'I1N4' G;
+FA(2) := DA(1)*DA(1) + DA(2);
+DANOT 2;
+DAINT 1 FA(2) G; WRITE 6 'EL' G;
+G := FA(2);
+DAINT 1 G G; WRITE 6 'SAME' G;
+DANOT 4;
+G := FA(2); G := G + 0;
+WRITE 6 'BACK' G;
+END;
+
+======= expect
+I1N1
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     -----------------------------------
+I1N2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2   0.5000000000000000       2   2 0
+     3   1.000000000000000       2   1 1
+     -----------------------------------
+I1N3
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2   0.5000000000000000       2   2 0
+     3   1.000000000000000       2   1 1
+     4   0.3333333333333333       3   3 0
+     5   0.5000000000000000       3   2 1
+     6   1.000000000000000       3   1 2
+     -----------------------------------
+I2N3
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   0 1
+     2   1.000000000000000       2   1 1
+     3   0.5000000000000000       2   0 2
+     4   1.000000000000000       3   2 1
+     5   0.5000000000000000       3   1 2
+     6   0.3333333333333333       3   0 3
+     ------------------------------------
+I1N4
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2   0.5000000000000000       2   2 0
+     3   1.000000000000000       2   1 1
+     4   0.3333333333333333       3   3 0
+     5   0.5000000000000000       3   2 1
+     6   1.000000000000000       3   1 2
+     7   0.2500000000000000       4   4 0
+     ------------------------------------
+EL
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       2   1 1
+     -----------------------------------
+SAME
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       2   1 1
+     -----------------------------------
+BACK
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   0 1
+     2   1.000000000000000       2   2 0
+     -----------------------------------

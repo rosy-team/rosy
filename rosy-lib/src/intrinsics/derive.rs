@@ -67,7 +67,7 @@ fn da_derivative<T: DACoefficient>(
 }
 
 /// Generic anti-derivative (integral) using precomputed index tables (issues #19 + #21).
-fn da_antiderivative<T: DACoefficient>(
+pub(crate) fn da_antiderivative<T: DACoefficient>(
     da: &crate::taylor::da::DA<T>,
     var_idx: usize,
 ) -> anyhow::Result<crate::taylor::da::DA<T>> {

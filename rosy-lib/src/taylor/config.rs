@@ -171,6 +171,19 @@ pub fn set_weight_vector(weights: Vec<u32>) -> Result<()> {
     Ok(())
 }
 
+/// DANOTW: the first `size` entries of `weights` are the weights of x1,
+/// x2, ... (a VE, an array, or an untyped cell). Variables past `size` get
+/// weight 1 at DAINI, as in COSY.
+pub fn rosy_danotw(weights: &impl crate::PolvalReSrc, size: usize) -> Result<()> {
+    let w: Vec<u32> = weights
+        .to_re_vec()
+        .into_iter()
+        .take(size)
+        .map(|v| v as u32)
+        .collect();
+    set_weight_vector(w)
+}
+
 /// Take and clear the weight vector (consumed by init_taylor).
 fn take_weight_vector() -> Result<Option<Vec<u32>>> {
     let mut guard = WEIGHT_VECTOR
@@ -238,8 +251,13 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
 
     // Consume the weight vector (set by DANOTW, if any)
     let weights = take_weight_vector()?;
-    // Trim to num_vars (extra weights ignored per spec)
-    let weights: Option<Vec<u32>> = weights.map(|w| w.into_iter().take(num_vars).collect());
+    // Trim to num_vars (extra weights ignored per spec). Variables past the
+    // end of a short weight vector get weight 1, as in COSY.
+    let weights: Option<Vec<u32>> = weights.map(|w| {
+        let mut w: Vec<u32> = w.into_iter().take(num_vars).collect();
+        w.resize(num_vars, 1);
+        w
+    });
 
     // Build monomial list in graded lexicographic order
     let monomial_list = enumerate_monomials(max_order, num_vars as u32, weights.as_deref());
@@ -355,9 +373,11 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
 
     // Build precomputed derivative/integral index tables (#19 + #21).
     // For each variable v and monomial index k, precompute:
-    //   deriv_target[v*N+k]  = index of monomial with exponents[v] decremented by 1
-    //   deriv_exponent[v*N+k] = exponents[v] (the derivative multiplier)
-    //   integ_target[v*N+k]  = index of monomial with exponents[v] incremented by 1
+    //   deriv_target[v*N+k]  = index of monomial with one power of x_v removed
+    //   deriv_exponent[v*N+k] = the power of x_v in monomial k (the multiplier)
+    //   integ_target[v*N+k]  = index of monomial with one power of x_v added
+    // Under DANOTW one power of x_v is stored as exponent w_v, so a power
+    // is w_v exponent steps and the power itself is exponents[v] / w_v.
     let table_size = num_vars * num_monomials;
     let mut deriv_target = vec![DERIV_INVALID; table_size];
     let mut deriv_exponent = vec![0u8; table_size];
@@ -365,24 +385,25 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
 
     for v in 0..num_vars {
         let base = v * num_monomials;
+        let unit = weights.as_ref().map_or(1u8, |ws| ws[v] as u8);
         for k in 0..num_monomials {
             let mono = &monomial_list[k];
             let exp_v = mono.exponents[v];
-            deriv_exponent[base + k] = exp_v;
+            deriv_exponent[base + k] = exp_v / unit;
 
-            // Derivative target: decrement exponent v
-            if exp_v > 0 {
+            // Derivative target: remove one power of x_v
+            if exp_v >= unit {
                 let mut new_exp = mono.exponents;
-                new_exp[v] -= 1;
+                new_exp[v] -= unit;
                 let new_mono = Monomial::new(new_exp);
                 if let Some(&idx) = monomial_index.get(&new_mono) {
                     deriv_target[base + k] = idx;
                 }
             }
 
-            // Integral target: increment exponent v
+            // Integral target: add one power of x_v
             let mut new_exp = mono.exponents;
-            new_exp[v] += 1;
+            new_exp[v] = new_exp[v].saturating_add(unit);
             let new_mono = Monomial::new(new_exp);
             if new_mono.within_order(max_order) {
                 if let Some(&idx) = monomial_index.get(&new_mono) {

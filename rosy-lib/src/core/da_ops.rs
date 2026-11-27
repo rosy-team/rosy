@@ -121,52 +121,21 @@ pub fn rosy_daint(da: &mut impl crate::AsDaDst, var_index: impl crate::IntoF64) 
 }
 
 fn rosy_daint_inner(da: &mut Vec<DA>, var_index: usize) -> Result<()> {
-    // Acquire tables and release lock before building new DAs
-    let (epsilon, _num_vars, integ_target_v, deriv_exp_v) = {
-        let rt = get_runtime().context("DAINT requires DA to be initialized (call DAINI first)")?;
-        let num_vars = rt.config.num_vars;
-        if var_index == 0 || var_index > num_vars {
-            bail!(
-                "DAINT: variable index {} out of range [1, {}]",
-                var_index,
-                num_vars
-            );
-        }
-        let v = var_index - 1;
-        let n = rt.num_monomials;
-        let base = v * n;
-        let integ_target_v = rt.integ_target[base..base + n].to_vec();
-        // deriv_exp_v[t] = exponent of v in monomial t = (e_v_in_source + 1)
-        let deriv_exp_v = rt.deriv_exponent[base..base + n].to_vec();
-        (rt.config.epsilon, num_vars, integ_target_v, deriv_exp_v)
-    };
-
+    let num_vars = get_runtime()
+        .context("DAINT requires DA to be initialized (call DAINI first)")?
+        .config
+        .num_vars;
+    if var_index == 0 || var_index > num_vars {
+        bail!(
+            "DAINT: variable index {} out of range [1, {}]",
+            var_index,
+            num_vars
+        );
+    }
+    // The same integral as `F%-i`: it truncates at the momentary DANOT
+    // order, not the DAINI order, and steps by the DANOTW weight.
     for da_el in da.iter_mut() {
-        let source: Vec<(usize, f64)> = da_el
-            .nonzero
-            .iter()
-            .map(|&k| (k as usize, da_el.coeffs[k as usize]))
-            .collect();
-
-        let mut new_da = DA::zero();
-
-        for (k, coeff_k) in source {
-            let target = integ_target_v[k];
-            if target == DERIV_INVALID {
-                continue; // result would exceed truncation order
-            }
-            let t = target as usize;
-            // The exponent of v in the target monomial equals (e_v_source + 1)
-            let new_exp = deriv_exp_v[t] as f64;
-            let new_coeff = coeff_k / new_exp;
-            if new_coeff.abs() > epsilon {
-                // Mapping is injective
-                new_da.coeffs[t] = new_coeff;
-                new_da.nonzero.push(target);
-            }
-        }
-
-        *da_el = new_da;
+        *da_el = crate::intrinsics::derive::da_antiderivative(da_el, var_index - 1)?;
     }
     Ok(())
 }
