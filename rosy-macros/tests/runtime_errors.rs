@@ -283,3 +283,15 @@ fn bounds_controls() {
     );
     assert_eq!(grown.trim(), "3.000000000000000");
 }
+
+// ---- C|i rounds its index (finding 13) ---------------------------------
+
+/// C|2.5 rounds to 3: not a part of a complex number.
+#[test]
+#[should_panic(expected = "Complex number index must be 1 (real) or 2 (imaginary)")]
+fn complex_extract_rounds_to_three() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE C 2; C := CM(3&4); WRITE 6 C|2.5; END;"
+    );
+}

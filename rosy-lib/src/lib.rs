@@ -549,6 +549,23 @@ impl AsCdDst for Vec<f64> {
     fn store_cd_vec(&mut self, _v: Vec<CD>) {}
 }
 
+/// `SUBSTR S I1 I2 T`: the bytes I1..I2 of S, COSY's way (from probes of
+/// Intel COSY 10.2): both bounds are rounded to the nearest whole number,
+/// reversed bounds are swapped ('ABCDEF' 6 1 gives 'ABCDEF'), they are
+/// clamped to 1..=length ('ABCDEF' 4 9 gives 'DEF', 0 2 gives 'AB'), and
+/// a range wholly outside gives '' (7 9). Bytes, like COSY: see
+/// `operators::extract::byte_substring`.
+pub fn rosy_substr(src: &str, first: impl IntoF64, last: impl IntoF64) -> String {
+    let (a, b) = (first.into_f64().round(), last.into_f64().round());
+    let (a, b) = if a > b { (b, a) } else { (a, b) };
+    let lo = a.max(1.0);
+    let hi = b.min(src.len() as f64);
+    if lo > hi {
+        return String::new();
+    }
+    crate::operators::extract::byte_substring(src, lo as usize - 1, hi as usize)
+}
+
 /// `VELGET V I X`: the I-th component of V. Like COSY, I is rounded to the
 /// nearest whole number, and an index outside 1..=length stops the program
 /// (`$$$ ERROR IN VELGET, INDEX IS OUT OF BOUND / INDEX, BOUND = 4, 3`).
@@ -1357,5 +1374,83 @@ mod view_tests {
         let mut cell = RosyValue::RE(1.0);
         *rosy_get_mut_grow(&mut cell, 3.0, "x") = RosyValue::RE(3.0);
         assert!(matches!(&cell, RosyValue::Arr(v) if v.len() == 3));
+    }
+}
+
+#[cfg(test)]
+mod text_index_tests {
+    use super::*;
+    use crate::operators::extract::RosyExtract;
+
+    /// Intel COSY 10.2, probes fx_runtime_idx, fx_runtime_sub2, fx_runtime_e1/e2
+    /// (rosy-team/rosy#123 finding 13).
+    #[test]
+    fn substr_like_cosy() {
+        let s = "ABCDEF";
+        for (a, b, want) in [
+            (2.5, 4.49, "CD"),
+            (2.6, 4.4, "CD"),
+            (4.0, 6.0, "DEF"),
+            (4.0, 7.0, "DEF"),
+            (1.0, 1.0, "A"),
+            (6.0, 6.0, "F"),
+            (6.0, 1.0, "ABCDEF"),
+            (4.0, 2.0, "BCD"),
+            (9.0, 4.0, "DEF"),
+            (2.0, 0.0, "AB"),
+            (0.0, 0.0, ""),
+            (0.5, 2.0, "AB"),
+            (-2.0, 3.0, "ABC"),
+            (7.0, 9.0, ""),
+            (8.0, 7.0, ""),
+            (6.5, 9.0, ""),
+            (5.5, 6.5, "F"),
+        ] {
+            assert_eq!(rosy_substr(s, a, b), want, "SUBSTR {a} {b}");
+        }
+        assert_eq!(rosy_substr("", 1.0, 3.0), "");
+        // Bytes, like COSY: 'aéb' is 4 bytes.
+        assert_eq!(rosy_substr("aéb", 2.0, 9.0), "éb");
+        assert_eq!(rosy_substr("éab", 3.0, 4.0), "ab");
+    }
+
+    /// VELGET rounds and stops outside 1..=len (findings 12, 13).
+    #[test]
+    fn velget_rounds_and_checks() {
+        let v = vec![1.0, 9.0, 3.0];
+        assert_eq!(rosy_velget(&v, 2.5).unwrap(), 3.0);
+        assert_eq!(rosy_velget(&v, 2.49).unwrap(), 9.0);
+        assert_eq!(rosy_velget(&v, 0.5).unwrap(), 1.0);
+        assert_eq!(rosy_velget(&v, 3.49).unwrap(), 3.0);
+        for i in [0.4, 3.5, 4.0, -1.0] {
+            let e = rosy_velget(&v, i).unwrap_err().to_string();
+            assert!(e.contains("VELGET: index is out of bound"), "{i}: {e}");
+        }
+    }
+
+    /// `|` on strings counts bytes like COSY (probe fx_runtime_utf8, finding
+    /// 55), and on reals and complex numbers rounds (findings 4, 13).
+    #[test]
+    fn extract_bytes_and_rounding() {
+        let s = String::from("éab");
+        assert_eq!((&s).rosy_extract(&4.0).unwrap(), "b");
+        assert_eq!((&s).rosy_extract(&3.0).unwrap(), "a");
+        assert_eq!((&s).rosy_extract(&vec![3.0, 4.0]).unwrap(), "ab");
+        assert_eq!((&s).rosy_extract(&vec![1.0, 2.0]).unwrap(), "é");
+        assert_eq!((&s).rosy_extract(&vec![1.0, 3.0]).unwrap(), "éa");
+        // Half a character can't be a Rust string.
+        assert_eq!((&s).rosy_extract(&1.0).unwrap(), "\u{FFFD}");
+        assert!((&s).rosy_extract(&5.0).is_err());
+        let r = 5.0_f64;
+        assert_eq!((&r).rosy_extract(&1.49).unwrap(), 5.0);
+        assert_eq!((&r).rosy_extract(&0.5).unwrap(), 5.0);
+        assert!((&r).rosy_extract(&1.5).is_err());
+        assert!((&r).rosy_extract(&0.0).is_err());
+        let c = CM::new(3.0, 4.0);
+        assert_eq!((&c).rosy_extract(&1.49).unwrap(), 3.0);
+        assert_eq!((&c).rosy_extract(&1.5).unwrap(), 4.0);
+        assert_eq!((&c).rosy_extract(&0.5).unwrap(), 3.0);
+        assert_eq!((&c).rosy_extract(&2.49).unwrap(), 4.0);
+        assert!((&c).rosy_extract(&2.5).is_err());
     }
 }
