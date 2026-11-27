@@ -20,6 +20,7 @@
 //! ```
 
 use anyhow::{Context, Error, Result, ensure};
+use rosy_lib::RosyBaseType;
 use std::collections::BTreeSet;
 
 use crate::{
@@ -100,8 +101,20 @@ impl Transpile for VezeroStatement {
         })?;
         requested_variables.extend(threshold_output.requested_variables.iter().cloned());
 
+        // A typed array of reals has the Rust type of a vector; COSY treats
+        // each element as a vector of length 1 (rosy_vezero_reals).
+        let reals = context
+            .variables
+            .get(&self.array_ident.name)
+            .map(|v| v.data.r#type)
+            .is_some_and(|t| t.base_type == RosyBaseType::RE && t.dimensions == 1);
+        let func = if reals {
+            "rosy_vezero_reals"
+        } else {
+            "rosy_vezero"
+        };
         let serialization = format!(
-            "rosy_vezero({arr}, {num}, {thresh});",
+            "{func}({arr}, {num}, {thresh});",
             num = num_output.as_value(),
             thresh = threshold_output.as_value(),
             arr = array_output.as_mut_ref(),

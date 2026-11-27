@@ -691,6 +691,18 @@ impl VezeroDst for RosyValue {
     }
 }
 
+/// `VEZERO A N T` on an array of reals: each element is a vector of length
+/// 1 (particle 1), so if any of the first N exceeds T, all N are zeroed
+/// (Intel COSY 10.2, probe fx_runtime_vezre: 1, 500, 3 with T = 100 gives
+/// 0, 0, 0). The compiler calls this for a typed RE array, whose Rust type
+/// is the same as a vector's.
+pub fn rosy_vezero_reals(v: &mut [f64], n: impl IntoF64, thresh: impl AsF64) {
+    let n = rosy_as_usize(&n.into_f64()).min(v.len());
+    let thresh = thresh.as_f64_val();
+    let mut vectors: Vec<Vec<&mut f64>> = v[..n].iter_mut().map(|x| vec![x]).collect();
+    vezero_lost_particles(&mut vectors, thresh);
+}
+
 pub fn rosy_vezero(v: &mut impl VezeroDst, n: impl IntoF64, thresh: impl AsF64) {
     let n = rosy_as_usize(&n.into_f64());
     v.vezero(n, thresh.as_f64_val());
@@ -1345,6 +1357,64 @@ mod vezero_tests {
         let mut t = vec![vec![1.0, 500.0], vec![2.0, 3.0]];
         rosy_vezero(&mut t, 2.0, 100.0);
         assert_eq!(t, vec![vec![1.0, 0.0], vec![2.0, 0.0]]);
+    }
+
+    /// An array of reals: each element is a vector of length 1 (particle
+    /// 1), so one over the threshold zeroes the first N (Intel COSY 10.2,
+    /// probe fx_runtime_vezre: 1, 500, 3 with T = 100 gives 0, 0, 0; with
+    /// N = 2 and 500 third, nothing changes). The same through ANY cells.
+    #[test]
+    fn vezero_array_of_reals() {
+        let mut a = vec![1.0, 500.0, 3.0];
+        rosy_vezero_reals(&mut a, 3.0, 100.0);
+        assert_eq!(a, [0.0, 0.0, 0.0]);
+        let mut b = vec![1.0, 2.0, 500.0];
+        rosy_vezero_reals(&mut b, 2.0, 100.0);
+        assert_eq!(b, [1.0, 2.0, 500.0]);
+        let mut c = vec![1.0, 100.0, 3.0];
+        rosy_vezero_reals(&mut c, 3.0, 100.0);
+        assert_eq!(c, [1.0, 100.0, 3.0]);
+        let mut cells = vec![RosyValue::RE(1.0), RosyValue::RE(500.0), RosyValue::RE(3.0)];
+        rosy_vezero(&mut cells, 3.0, 100.0);
+        assert_eq!(plain(&cells), vec![vec![0.0], vec![0.0], vec![0.0]]);
+        let mut cells = vec![RosyValue::RE(1.0), RosyValue::RE(2.0), RosyValue::RE(500.0)];
+        rosy_vezero(&mut cells, 2.0, 100.0);
+        assert_eq!(plain(&cells), vec![vec![1.0], vec![2.0], vec![500.0]]);
+    }
+
+    /// Rosy's single-vector extension (COSY: FIRST ARGUMENT IS NOT ARRAY):
+    /// the first N components over T are zeroed; equal to T is kept.
+    #[test]
+    fn vezero_single_vector() {
+        let mut v = vec![100.0, 100.5, -100.5, 300.0];
+        rosy_vezero(&mut v, 3.0, 100.0);
+        assert_eq!(v, [100.0, 0.0, 0.0, 300.0]);
+    }
+
+    /// The ANY cell itself: a VE, an array of vectors, a single real (N = 0
+    /// leaves it, N = 1 checks it, equal to T is kept).
+    #[test]
+    fn vezero_any_cell() {
+        let mut v = RosyValue::VE(vec![100.0, 100.5, 7.0]);
+        rosy_vezero(&mut v, 3.0, 100.0);
+        assert_eq!(plain(std::slice::from_ref(&v)), vec![vec![100.0, 0.0, 7.0]]);
+        let mut arr = RosyValue::Arr(ves(&[&[1.0, 500.0], &[2.0, 3.0]]));
+        rosy_vezero(&mut arr, 2.0, 100.0);
+        let RosyValue::Arr(cells) = &arr else {
+            unreachable!()
+        };
+        assert_eq!(plain(cells), vec![vec![1.0, 0.0], vec![2.0, 0.0]]);
+        for (n, x, want) in [
+            (0.0, 500.0, 500.0),
+            (1.0, 500.0, 0.0),
+            (1.0, 100.0, 100.0),
+            (1.0, 99.0, 99.0),
+            (2.0, 500.0, 0.0),
+        ] {
+            let mut r = RosyValue::RE(x);
+            rosy_vezero(&mut r, n, 100.0);
+            assert_eq!(r.as_f64(), want, "N = {n}, x = {x}");
+        }
     }
 }
 
