@@ -8,7 +8,9 @@
 //! - `alloc_dim`: allocation dimension (used for indexing into the padded matrix)
 //!
 //! ## Returns
-//! `(inverse: Vec<Vec<f64>>, error_flag: f64)`
+//! `(inverse: Vec<Vec<f64>>, error_flag: f64)`. Only the leading `n x n` block of
+//! the inverse is meaningful; the LINV statement writes just that block
+//! ([`crate::rosy_store_re_block`]), as COSY leaves the rest of the array alone.
 //! where `error_flag` is `0.0` on success and `132.0` if the matrix is singular.
 
 use anyhow::Result;
@@ -43,6 +45,11 @@ pub fn rosy_linv(
         })
         .collect();
 
+    // Zero pivot relative to the entries' size (see LDET); an absolute
+    // threshold called a well-conditioned matrix scaled by 1e-13 singular.
+    let a: Vec<Vec<f64>> = aug.iter().map(|row| row[..n].to_vec()).collect();
+    let tol = super::ldet::pivot_tolerance(&a, n);
+
     // Forward elimination with partial pivoting
     for col in 0..n {
         // Find pivot row
@@ -61,9 +68,13 @@ pub fn rosy_linv(
         }
 
         let pivot = aug[col][col];
-        if pivot.abs() < 1e-12 {
-            // Singular matrix
-            let inv = vec![vec![0.0; alloc_dim]; alloc_dim];
+        if pivot.abs() <= tol {
+            // Singular matrix. COSY 10.2 hands back the unit matrix with
+            // error 132.
+            let mut inv = vec![vec![0.0; alloc_dim.max(n)]; alloc_dim.max(n)];
+            for (i, row) in inv.iter_mut().enumerate().take(n) {
+                row[i] = 1.0;
+            }
             return Ok((inv, 132.0));
         }
 
@@ -91,7 +102,7 @@ pub fn rosy_linv(
 
     // Extract the inverse from the right half of the augmented matrix
     // Result is allocated as alloc_dim x alloc_dim (zero-padded beyond n)
-    let mut inv = vec![vec![0.0_f64; alloc_dim]; alloc_dim];
+    let mut inv = vec![vec![0.0_f64; alloc_dim.max(n)]; alloc_dim.max(n)];
     for i in 0..n {
         for j in 0..n {
             inv[i][j] = aug[i][n + j];
@@ -114,6 +125,45 @@ mod tests {
         assert!((inv[0][1] - 1.0).abs() < 1e-9);
         assert!((inv[1][0] - 1.5).abs() < 1e-9);
         assert!((inv[1][1] + 0.5).abs() < 1e-9);
+    }
+
+    // rosy-team/rosy#123 finding 35. M = s*[[4,7,2],[3,6,1],[2,5,3]] is
+    // perfectly conditioned at any s; inverse (1,1) = (13/9)/s by hand
+    // (COSY 10.2: 14444444444444.45 at s = 1e-13).
+    #[test]
+    fn scaled_matrix_is_not_singular() {
+        for s in [1e-13, 1e-20, 1e20] {
+            let m: Vec<Vec<f64>> = [[4.0, 7.0, 2.0], [3.0, 6.0, 1.0], [2.0, 5.0, 3.0]]
+                .iter()
+                .map(|r| r.iter().map(|x| x * s).collect())
+                .collect();
+            let (inv, err) = rosy_linv(&m, 3.0, 3.0).unwrap();
+            assert_eq!(err, 0.0, "s = {s}");
+            let want = 13.0 / 9.0 / s;
+            assert!((inv[0][0] - want).abs() < 1e-12 * want.abs(), "s = {s}");
+        }
+    }
+
+    // Row 3 = row 1 + row 2. Elimination with these pivots leaves a pivot
+    // of rounding size (not exactly 0); it must still count as zero, as in
+    // COSY 10.2 (error 132, unit matrix back).
+    #[test]
+    fn rounding_size_pivot_is_singular() {
+        for s in [1.0, 1e-16, 1e16] {
+            let m: Vec<Vec<f64>> = [[4.0, 7.0, 2.0], [3.0, 6.0, 1.0], [7.0, 13.0, 3.0]]
+                .iter()
+                .map(|r| r.iter().map(|x| x * s).collect())
+                .collect();
+            let (inv, err) = rosy_linv(&m, 3.0, 3.0).unwrap();
+            assert_eq!(err, 132.0, "s = {s}");
+            assert_eq!(inv[0][0], 1.0);
+            assert_eq!(inv[0][1], 0.0);
+            assert_eq!(
+                crate::core::ldet::rosy_ldet(&m, 3.0, 3.0).unwrap(),
+                0.0,
+                "s = {s}"
+            );
+        }
     }
 
     #[test]

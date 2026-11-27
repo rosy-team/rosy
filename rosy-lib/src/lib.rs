@@ -692,6 +692,57 @@ pub fn rosy_veunit(v: &impl PolvalReSrc) -> Vec<f64> {
     }
 }
 
+/// An output matrix of LINV/MBLOCK. Only the leading `n x n` block is
+/// written; COSY leaves the rest of a larger array as it was.
+pub trait ReBlockDst {
+    fn store_re_block(&mut self, block: &[Vec<f64>], n: usize);
+}
+impl ReBlockDst for Vec<Vec<f64>> {
+    fn store_re_block(&mut self, block: &[Vec<f64>], n: usize) {
+        if self.len() < n {
+            self.resize(n, Vec::new());
+        }
+        for (i, row) in self.iter_mut().enumerate().take(n) {
+            if row.len() < n {
+                row.resize(n, 0.0);
+            }
+            for (j, x) in row.iter_mut().enumerate().take(n) {
+                *x = block[i][j];
+            }
+        }
+    }
+}
+impl ReBlockDst for Vec<Vec<RosyValue>> {
+    fn store_re_block(&mut self, block: &[Vec<f64>], n: usize) {
+        if self.len() < n {
+            self.resize(n, Vec::new());
+        }
+        for (i, row) in self.iter_mut().enumerate().take(n) {
+            if row.len() < n {
+                row.resize(n, RosyValue::RE(0.0));
+            }
+            for (j, x) in row.iter_mut().enumerate().take(n) {
+                *x = RosyValue::RE(block[i][j]);
+            }
+        }
+    }
+}
+impl ReBlockDst for RosyValue {
+    fn store_re_block(&mut self, block: &[Vec<f64>], n: usize) {
+        let mut rows: Vec<Vec<RosyValue>> = match self {
+            RosyValue::Arr(rows) => rows
+                .iter()
+                .map(|row| match row {
+                    RosyValue::Arr(v) => v.clone(),
+                    other => vec![other.clone()],
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        rows.store_re_block(block, n);
+        *self = RosyValue::Arr(rows.into_iter().map(RosyValue::Arr).collect());
+    }
+}
 /// A 2-D real output array (DACODE, DACQLC), typed or untyped.
 pub trait ReMatDst {
     fn load_re_mat(&self) -> Vec<Vec<f64>>;
@@ -734,6 +785,9 @@ pub fn rosy_re_mat(x: &impl AsReMat) -> Vec<Vec<f64>> {
     x.to_re_mat()
 }
 
+pub fn rosy_store_re_block(dst: &mut impl ReBlockDst, block: &[Vec<f64>], n: usize) {
+    dst.store_re_block(block, n);
+}
 
 pub trait AsReMat {
     fn to_re_mat(&self) -> Vec<Vec<f64>>;

@@ -44,6 +44,11 @@ pub fn rosy_ldet(
     // Copy the relevant submatrix into a working buffer
     let mut a: Vec<Vec<f64>> = (0..n).map(|i| matrix[i][..n].to_vec()).collect();
 
+    // A pivot counts as zero relative to the size of the entries, so a
+    // well-conditioned matrix at any scale (1e-20 or 1e20) keeps its
+    // determinant; COSY 10.2 does the same for LDET.
+    let tol = pivot_tolerance(&a, n);
+
     let mut det = 1.0f64;
     let mut sign = 1.0f64;
 
@@ -66,7 +71,7 @@ pub fn rosy_ldet(
         }
 
         let pivot = a[col][col];
-        if pivot.abs() < 1e-15 {
+        if pivot.abs() <= tol {
             // Singular matrix — determinant is zero
             return Ok(0.0);
         }
@@ -84,4 +89,17 @@ pub fn rosy_ldet(
     }
 
     Ok(det * sign)
+}
+
+/// Largest pivot that counts as zero in LDET/LINV: a multiple of the
+/// rounding error of elimination (`n` steps of relative error
+/// `f64::EPSILON`) on entries of size `max |a_ij|`. An all-zero matrix
+/// gives 0, so every pivot of it is zero.
+pub(crate) fn pivot_tolerance(a: &[Vec<f64>], n: usize) -> f64 {
+    let scale = a
+        .iter()
+        .take(n)
+        .flat_map(|row| row.iter().take(n))
+        .fold(0.0f64, |m, &x| m.max(x.abs()));
+    16.0 * n as f64 * f64::EPSILON * scale
 }
