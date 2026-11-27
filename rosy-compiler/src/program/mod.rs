@@ -551,6 +551,31 @@ impl Transpile for Program {
         &self,
         context: &mut TranspilationInputContext,
     ) -> Result<TranspilationOutput, Vec<Error>> {
+        // A call that aliases one cell to two names asks its callee for an
+        // alias variant; the declaration, earlier in the program, emits it
+        // on the next pass (see `AliasRegistry`). Without aliased calls this
+        // is one pass. Each pass only adds variants, so even the last pass
+        // of a capped run is consistent (calls use what the pass emitted).
+        const MAX_PASSES: usize = 16;
+        let mut pass = 0;
+        loop {
+            let mut ctx = context.clone();
+            let result = self.transpile_once(&mut ctx);
+            pass += 1;
+            let again = ctx.aliases.borrow_mut().end_pass();
+            if result.is_err() || !again || pass >= MAX_PASSES {
+                *context = ctx;
+                return result;
+            }
+        }
+    }
+}
+
+impl Program {
+    fn transpile_once(
+        &self,
+        context: &mut TranspilationInputContext,
+    ) -> Result<TranspilationOutput, Vec<Error>> {
         let mut serialization = Vec::new();
         let mut errors = Vec::new();
         for statement in &self.statements {

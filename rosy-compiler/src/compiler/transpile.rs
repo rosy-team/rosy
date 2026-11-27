@@ -29,7 +29,9 @@ use crate::{
 };
 use anyhow::{Error, Result};
 use rosy_lib::{RosyBaseType, RosyType};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 pub trait TranspileableStatement: Transpile {
     fn register_typeslot_declaration(
@@ -127,6 +129,8 @@ pub struct TranspilationInputFunctionContext {
     /// Capture named the visible same-type shadow, not the outer cell.
     /// Set for a procedure or function nested under that shadow.
     pub inner_shadows: BTreeSet<String>,
+    /// Identifies this declaration in the [`AliasRegistry`].
+    pub decl_id: String,
 }
 #[derive(Debug, Clone)]
 pub struct TranspilationInputProcedureContext {
@@ -139,6 +143,256 @@ pub struct TranspilationInputProcedureContext {
     pub inner_shadows: BTreeSet<String>,
     /// Defined in a `.fox` file, so the rust fn is `__proc_<name>`.
     pub cosy_syntax: bool,
+    /// Identifies this declaration in the [`AliasRegistry`].
+    pub decl_id: String,
+}
+
+/// Where one formal argument of an alias variant lives.
+///
+/// COSY passes variables by reference, so a call that names one variable
+/// twice (`P X X`), or passes a global the routine also reaches (`Q G`
+/// where Q, or a routine it calls, uses G), binds two names to one cell.
+/// Rust forbids two `&mut` to one cell, so such a call goes to a variant of
+/// the routine whose body spells the second name as the first: one rust
+/// parameter, two COSY names, every write visible through both at once.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AliasTarget {
+    /// The formal keeps its own parameter.
+    Own,
+    /// The formal is the same cell as this earlier formal (0-based).
+    Formal(usize),
+    /// The formal is the same cell as this captured variable (its name in
+    /// the routine's `requested_variables`).
+    Capture(String),
+}
+
+/// One [`AliasTarget`] per formal argument.
+pub type AliasPattern = Vec<AliasTarget>;
+
+/// Suffix of the variant's rust name: `__alias_n_f0` for `P X X`,
+/// `__alias_cG` for `Q G` with G captured.
+pub fn alias_suffix(pattern: &AliasPattern) -> String {
+    let parts: Vec<String> = pattern
+        .iter()
+        .map(|t| match t {
+            AliasTarget::Own => "n".to_string(),
+            AliasTarget::Formal(j) => format!("f{j}"),
+            AliasTarget::Capture(c) => format!("c{c}"),
+        })
+        .collect();
+    format!("__alias_{}", parts.join("_"))
+}
+
+/// Alias variants asked for by call sites and emitted by declarations.
+///
+/// A call site sees the aliasing, a declaration emits the code, and the
+/// call comes after the declaration. So the program is transpiled again
+/// while call sites keep asking for new variants ([`Self::end_pass`]):
+/// a call uses a variant only once its declaration has emitted it, and
+/// falls back to copy-in/copy-out otherwise. A program without aliased
+/// calls is transpiled once.
+#[derive(Debug, Default)]
+pub struct AliasRegistry {
+    /// Declaration id -> patterns call sites asked for.
+    requested: BTreeMap<String, BTreeSet<AliasPattern>>,
+    requested_count: usize,
+    requested_at_pass_start: usize,
+    emitted_prev: BTreeSet<(String, AliasPattern)>,
+    emitted_cur: BTreeSet<(String, AliasPattern)>,
+    /// Asked for on this pass before its declaration emitted it.
+    denied: BTreeSet<(String, AliasPattern)>,
+}
+
+impl AliasRegistry {
+    /// A call site needs this variant. Returns whether the declaration
+    /// has emitted it, on this pass (it comes before the call) or the
+    /// previous one (a recursive call inside the routine's own body), so
+    /// the call may use it.
+    pub fn request(&mut self, decl_id: &str, pattern: &AliasPattern) -> bool {
+        if self
+            .requested
+            .entry(decl_id.to_string())
+            .or_default()
+            .insert(pattern.clone())
+        {
+            self.requested_count += 1;
+        }
+        let key = (decl_id.to_string(), pattern.clone());
+        let emitted = self.emitted_cur.contains(&key) || self.emitted_prev.contains(&key);
+        if !emitted {
+            self.denied.insert(key);
+        }
+        emitted
+    }
+
+    /// Patterns call sites asked for this declaration.
+    pub fn requested_for(&self, decl_id: &str) -> Vec<AliasPattern> {
+        self.requested
+            .get(decl_id)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The declaration emitted this variant on the current pass.
+    pub fn mark_emitted(&mut self, decl_id: &str, pattern: &AliasPattern) {
+        self.emitted_cur
+            .insert((decl_id.to_string(), pattern.clone()));
+    }
+
+    /// Finish one pass. True when another pass is needed: a call asked
+    /// for a new variant, or fell back for one that was emitted later in
+    /// the pass. Otherwise every call this pass named a variant the pass
+    /// emitted (variants only accumulate), so its output is final.
+    pub fn end_pass(&mut self) -> bool {
+        let again = self.requested_count != self.requested_at_pass_start
+            || self.denied.iter().any(|k| self.emitted_cur.contains(k));
+        self.requested_at_pass_start = self.requested_count;
+        self.emitted_prev = std::mem::take(&mut self.emitted_cur);
+        self.denied.clear();
+        again
+    }
+}
+
+/// A formal of type `formal` can share a cell of type `root`: the same
+/// type, or an untyped (ANY) scalar formal on a scalar cell. In the variant
+/// the formal then takes the cell's type, which is what the call would
+/// convert it back to anyway.
+pub fn alias_type_ok(formal: &RosyType, root: &RosyType) -> bool {
+    formal == root || (formal.is_any() && formal.dimensions == 0 && root.dimensions == 0)
+}
+
+/// The body context of an alias variant: `base` is the routine's inner
+/// context just before its body (formals inserted), and each aliased
+/// formal is respelled as its target's rust name. `None` when the variant
+/// can't be built faithfully (loc-split names, RK's split `H`, a type
+/// mismatch); the call then keeps copy-in/copy-out.
+pub fn alias_variant_context(
+    base: &TranspilationInputContext,
+    formals: &[VariableData],
+    captures: &BTreeSet<String>,
+    pattern: &AliasPattern,
+) -> Option<TranspilationInputContext> {
+    if pattern.len() != formals.len() || base.split_rk_h {
+        return None;
+    }
+    let mut ctx = base.clone();
+    for (i, target) in pattern.iter().enumerate() {
+        let formal = &formals[i];
+        let (rust, r#type) = match target {
+            AliasTarget::Own => continue,
+            AliasTarget::Formal(j) => {
+                let root = formals.get(*j)?;
+                if *j >= i
+                    || pattern[*j] != AliasTarget::Own
+                    || !alias_type_ok(&formal.r#type, &root.r#type)
+                    || base.outer_bindings.contains_key(&root.name)
+                {
+                    return None;
+                }
+                (base.rust_ident(&root.name), root.r#type)
+            }
+            AliasTarget::Capture(c) => {
+                let cell = base.variables.get(c)?;
+                if c == "rosy_mpi_context"
+                    || !captures.contains(c)
+                    || cell.scope != VariableScope::Higher
+                    || base.uses_loc_ident(c)
+                    || !alias_type_ok(&formal.r#type, &cell.data.r#type)
+                {
+                    return None;
+                }
+                (base.capture_param_name(c), cell.data.r#type)
+            }
+        };
+        if base.outer_bindings.contains_key(&formal.name) {
+            return None;
+        }
+        ctx.variables.insert(
+            formal.name.clone(),
+            ScopedVariableData {
+                scope: VariableScope::Arg,
+                data: VariableData {
+                    name: rust,
+                    r#type,
+                    ..formal.clone()
+                },
+            },
+        );
+    }
+    Some(ctx)
+}
+
+/// The alias pattern of a call, if it binds one cell to two names that a
+/// variant can share: an argument that is the same variable as an earlier
+/// argument, or as a variable the routine captures. The later names must
+/// be able to take the first one's type ([`alias_type_ok`]); the first is passed as it would be
+/// alone (directly, or through one conversion temp written back after
+/// the call), and the variant reaches it through every name. `None` when
+/// nothing is aliased or the types differ (the call then keeps
+/// copy-in/copy-out).
+pub fn detect_alias_pattern<E: TranspileableExpr>(
+    context: &TranspilationInputContext,
+    captures: &BTreeSet<String>,
+    capture_types: &HashMap<String, RosyType>,
+    inner_shadows: &BTreeSet<String>,
+    formals: &[VariableData],
+    args: &[E],
+) -> Option<AliasPattern> {
+    if formals.len() != args.len() {
+        return None;
+    }
+    // rust cell -> (where the variant keeps it, its type), or None when
+    // the cell can't be shared.
+    let mut roots: HashMap<String, Option<(AliasTarget, RosyType)>> = HashMap::new();
+    for var in captures {
+        if var == "rosy_mpi_context" {
+            continue;
+        }
+        let Some(cell) = context.variables.get(var) else {
+            continue;
+        };
+        let child_ty = capture_types.get(var).cloned().unwrap_or(cell.data.r#type);
+        let use_outer = context.pass_outer_cell(var, &child_ty, inner_shadows);
+        let rust = if use_outer {
+            context
+                .outer_bindings
+                .get(var)
+                .map(|o| o.data.name.clone())
+                .unwrap_or_else(|| var.clone())
+        } else {
+            context.rust_ident(var)
+        };
+        // Passed directly, or through a temp that is written back.
+        let shareable = !use_outer
+            && (cell.data.r#type.as_rust_type() == child_ty.as_rust_type()
+                || (child_ty.is_any() && child_ty.dimensions == 0));
+        roots
+            .entry(rust)
+            .or_insert_with(|| shareable.then(|| (AliasTarget::Capture(var.clone()), child_ty)));
+    }
+    let mut pattern = vec![AliasTarget::Own; args.len()];
+    let mut aliased = false;
+    for (i, arg) in args.iter().enumerate() {
+        let Some(name) = arg.as_bare_variable_name() else {
+            continue;
+        };
+        if !context.variables.contains_key(name) {
+            continue;
+        }
+        let expected = formals[i].r#type;
+        let rust = context.rust_ident(name);
+        match roots.get(&rust) {
+            Some(Some((target, ty))) if alias_type_ok(&expected, ty) => {
+                pattern[i] = target.clone();
+                aliased = true;
+            }
+            Some(_) => return None,
+            None => {
+                roots.insert(rust, Some((AliasTarget::Formal(i), expected)));
+            }
+        }
+    }
+    aliased.then_some(pattern)
 }
 #[derive(Default, Clone)]
 pub struct TranspilationInputContext {
@@ -155,6 +409,11 @@ pub struct TranspilationInputContext {
     /// Set while emitting COSY `PROCEDURE RK`, whose local step `H` must not
     /// hide the global curvature `H` captured by ODE/POTFLD.
     pub split_rk_h: bool,
+    /// Enclosing procedures and functions, `/P:OUTER/F:G`: prefix of a
+    /// declaration's [`AliasRegistry`] id.
+    pub decl_path: String,
+    /// Shared by every clone of the context (see [`AliasRegistry`]).
+    pub aliases: Rc<RefCell<AliasRegistry>>,
 }
 
 impl TranspilationInputContext {

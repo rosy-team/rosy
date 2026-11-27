@@ -228,6 +228,7 @@ impl Transpile for ProcedureStatement {
             data
         };
 
+        let decl_id = format!("{}/P:{}", context.decl_path, self.name);
         // Insert the procedure signature, but check it doesn't already exist
         if context.functions.contains_key(&self.name)
             || context
@@ -241,6 +242,7 @@ impl Transpile for ProcedureStatement {
                         loc_shadows: BTreeMap::new(),
                         inner_shadows: BTreeSet::new(),
                         cosy_syntax: crate::syntax_config::is_cosy_syntax(),
+                        decl_id: decl_id.clone(),
                     },
                 )
                 .is_some()
@@ -256,6 +258,7 @@ impl Transpile for ProcedureStatement {
         // Define and raise the level of any existing variables
         let mut inner_context: TranspilationInputContext = context.clone();
         inner_context.in_loop = false;
+        inner_context.decl_path = decl_id.clone();
         inner_context.split_rk_h = if crate::syntax_config::is_cosy_syntax() {
             self.name.eq_ignore_ascii_case("RK")
         } else {
@@ -300,6 +303,12 @@ impl Transpile for ProcedureStatement {
                 }
             }
         }
+
+        // Alias variants start from the same state as the body. Variants
+        // asked for while this body is transpiled (recursion) are emitted
+        // on the next pass.
+        let patterns = context.aliases.borrow().requested_for(&decl_id);
+        let variant_base = (!patterns.is_empty()).then(|| inner_context.clone());
 
         // Transpile each inner statement
         for stmt in &self.body {
@@ -429,26 +438,88 @@ impl Transpile for ProcedureStatement {
                     ty.as_rust_type()
                 ));
             }
-            for arg_data in &resolved_arg_data {
-                serialized_args.push(format!(
+            serialized_args
+        };
+        let formal_params: Vec<String> = resolved_arg_data
+            .iter()
+            .map(|arg_data| {
+                format!(
                     "{}: &mut {}",
                     inner_context.rust_ident(&arg_data.name),
                     arg_data.r#type.as_rust_type()
-                ));
-            }
-            serialized_args
-        };
+                )
+            })
+            .collect();
 
-        let serialization = format!(
-            "fn {} ( {} ) -> Result<()> {{\n{}\n\n\tOk(())\n}}",
-            if crate::syntax_config::is_cosy_syntax() {
-                format!("__proc_{}", self.name)
-            } else {
-                self.name.clone()
-            },
-            serialized_args.join(", "),
-            indent(serialized_statements.join("\n"))
+        let rust_name = if crate::syntax_config::is_cosy_syntax() {
+            format!("__proc_{}", self.name)
+        } else {
+            self.name.clone()
+        };
+        let emit = |name: &str, formals: Vec<&String>, statements: &[String]| {
+            let params: Vec<&String> = serialized_args.iter().chain(formals).collect();
+            format!(
+                "fn {} ( {} ) -> Result<()> {{\n{}\n\n\tOk(())\n}}",
+                name,
+                params
+                    .iter()
+                    .map(|p| p.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                indent(statements.join("\n"))
+            )
+        };
+        let mut serialization = emit(
+            &rust_name,
+            formal_params.iter().collect(),
+            &serialized_statements,
         );
+
+        // Alias variants call sites asked for (see `AliasRegistry`): the same
+        // body, with each aliased formal spelled as the cell it shares, so
+        // a write through one name is seen through the other at once.
+        if let Some(variant_base) = variant_base.filter(|_| errors.is_empty()) {
+            for pattern in patterns {
+                let Some(mut vctx) = alias_variant_context(
+                    &variant_base,
+                    &resolved_arg_data,
+                    &requested_variables,
+                    &pattern,
+                ) else {
+                    continue;
+                };
+                let mut statements = Vec::new();
+                let mut ok = true;
+                for stmt in &self.body {
+                    match stmt.transpile(&mut vctx) {
+                        Ok(output) => statements.push(output.serialization),
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let formals = formal_params
+                    .iter()
+                    .zip(&pattern)
+                    .filter(|(_, t)| **t == AliasTarget::Own)
+                    .map(|(p, _)| p)
+                    .collect();
+                serialization.push('\n');
+                serialization.push_str(&emit(
+                    &format!("{rust_name}{}", alias_suffix(&pattern)),
+                    formals,
+                    &statements,
+                ));
+                context
+                    .aliases
+                    .borrow_mut()
+                    .mark_emitted(&decl_id, &pattern);
+            }
+        }
         if errors.is_empty() {
             Ok(TranspilationOutput {
                 serialization,
