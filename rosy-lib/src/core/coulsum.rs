@@ -30,9 +30,217 @@
 //! z, then momenta) and its charge factor at `MQ(2*p)`.
 
 use anyhow::{Result, bail, ensure};
+use std::borrow::Cow;
 
+use crate::RosyValue;
 use crate::taylor::da::{DACoefficient, fmadd};
 use crate::taylor::{DA, get_runtime};
+
+// COULSUM takes its arrays as the program holds them: typed (a list of
+// series, of reals), or untyped cells (`RosyValue`), which is what a COSY
+// procedure's formal argument, an array nothing else types, or the dynamic
+// path gives (rosy-team/rosy#123 finding 45). Typed arrays are used in
+// place; untyped cells are read into a typed copy, and the sums and radii
+// are written back into the cells.
+
+/// The particles' series, `y`: a list of series, or untyped cells holding
+/// series. COSY reads `y(6(p-1)+1 ..= 6(p-1)+3)`; a real there is a
+/// constant series. The momenta in between are not read.
+pub trait CoulsumSeries {
+    /// The first `count` entries (fewer if the array is shorter) as series.
+    fn coulsum_series(&self, count: usize) -> Result<Cow<'_, [DA]>>;
+}
+
+/// The charge factors, `mq`: a list of reals, or untyped cells holding
+/// reals. COSY reads `mq(2p)`; the other entries are not read.
+pub trait CoulsumReals {
+    /// The first `count` entries (fewer if the array is shorter) as reals.
+    fn coulsum_reals(&self, count: usize) -> Result<Cow<'_, [f64]>>;
+}
+
+/// Where the sums go, `phi`: a list of series, or untyped cells.
+pub trait CoulsumSums {
+    fn coulsum_len(&self) -> Result<usize>;
+    /// Entry `k` (from 0) becomes `value`.
+    fn coulsum_set(&mut self, k: usize, value: DA);
+}
+
+/// Where the radii go, `radii`: a list of reals, untyped cells, or one
+/// untyped cell (which becomes a vector).
+pub trait CoulsumRadii {
+    fn coulsum_clear(&mut self);
+    fn coulsum_push(&mut self, radius: f64);
+}
+
+impl CoulsumSeries for [DA] {
+    fn coulsum_series(&self, _count: usize) -> Result<Cow<'_, [DA]>> {
+        Ok(Cow::Borrowed(self))
+    }
+}
+
+impl CoulsumSeries for [RosyValue] {
+    fn coulsum_series(&self, count: usize) -> Result<Cow<'_, [DA]>> {
+        self.iter()
+            .take(count)
+            .enumerate()
+            .map(|(k, cell)| match cell {
+                RosyValue::DA(series) => Ok(series.clone()),
+                RosyValue::RE(value) => Ok(DA::from_coeff(*value)),
+                // Momenta: COULSUM never reads them.
+                _ if k % 6 >= 3 => Ok(DA::zero()),
+                other => bail!(
+                    "COULSUM: y({}) holds {}, not a series",
+                    k + 1,
+                    other.kind_name()
+                ),
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Cow::Owned)
+    }
+}
+
+impl CoulsumReals for [f64] {
+    fn coulsum_reals(&self, _count: usize) -> Result<Cow<'_, [f64]>> {
+        Ok(Cow::Borrowed(self))
+    }
+}
+
+impl CoulsumReals for [RosyValue] {
+    fn coulsum_reals(&self, count: usize) -> Result<Cow<'_, [f64]>> {
+        self.iter()
+            .take(count)
+            .enumerate()
+            .map(|(k, cell)| match cell {
+                RosyValue::RE(value) => Ok(*value),
+                // Odd positions (from 1): COULSUM never reads them.
+                _ if k % 2 == 0 => Ok(0.0),
+                other => bail!(
+                    "COULSUM: mq({}) holds {}, not a real",
+                    k + 1,
+                    other.kind_name()
+                ),
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Cow::Owned)
+    }
+}
+
+impl CoulsumSums for [DA] {
+    fn coulsum_len(&self) -> Result<usize> {
+        Ok(self.len())
+    }
+    fn coulsum_set(&mut self, k: usize, value: DA) {
+        self[k] = value;
+    }
+}
+
+impl CoulsumSums for [RosyValue] {
+    fn coulsum_len(&self) -> Result<usize> {
+        Ok(self.len())
+    }
+    fn coulsum_set(&mut self, k: usize, value: DA) {
+        self[k] = RosyValue::DA(value);
+    }
+}
+
+impl CoulsumRadii for Vec<f64> {
+    fn coulsum_clear(&mut self) {
+        self.clear();
+    }
+    fn coulsum_push(&mut self, radius: f64) {
+        self.push(radius);
+    }
+}
+
+impl CoulsumRadii for Vec<RosyValue> {
+    fn coulsum_clear(&mut self) {
+        self.clear();
+    }
+    fn coulsum_push(&mut self, radius: f64) {
+        self.push(RosyValue::RE(radius));
+    }
+}
+
+impl CoulsumRadii for RosyValue {
+    fn coulsum_clear(&mut self) {
+        match self {
+            RosyValue::Arr(cells) => cells.clear(),
+            other => *other = RosyValue::VE(Vec::new()),
+        }
+    }
+    fn coulsum_push(&mut self, radius: f64) {
+        match self {
+            RosyValue::Arr(cells) => cells.push(RosyValue::RE(radius)),
+            RosyValue::VE(v) => v.push(radius),
+            other => *other = RosyValue::VE(vec![radius]),
+        }
+    }
+}
+
+// A `Vec` is its slice, and an untyped cell (a formal argument) its
+// array of cells.
+impl<T> CoulsumSeries for Vec<T>
+where
+    [T]: CoulsumSeries,
+{
+    fn coulsum_series(&self, count: usize) -> Result<Cow<'_, [DA]>> {
+        self.as_slice().coulsum_series(count)
+    }
+}
+
+impl<T> CoulsumReals for Vec<T>
+where
+    [T]: CoulsumReals,
+{
+    fn coulsum_reals(&self, count: usize) -> Result<Cow<'_, [f64]>> {
+        self.as_slice().coulsum_reals(count)
+    }
+}
+
+impl<T> CoulsumSums for Vec<T>
+where
+    [T]: CoulsumSums,
+{
+    fn coulsum_len(&self) -> Result<usize> {
+        self.as_slice().coulsum_len()
+    }
+    fn coulsum_set(&mut self, k: usize, value: DA) {
+        self.as_mut_slice().coulsum_set(k, value)
+    }
+}
+
+impl CoulsumSeries for RosyValue {
+    fn coulsum_series(&self, count: usize) -> Result<Cow<'_, [DA]>> {
+        match self {
+            RosyValue::Arr(cells) => cells.coulsum_series(count),
+            other => bail!("COULSUM: y holds {}, not an array", other.kind_name()),
+        }
+    }
+}
+
+impl CoulsumReals for RosyValue {
+    fn coulsum_reals(&self, count: usize) -> Result<Cow<'_, [f64]>> {
+        match self {
+            RosyValue::Arr(cells) => cells.coulsum_reals(count),
+            RosyValue::VE(v) => Ok(Cow::Borrowed(v.as_slice())),
+            other => bail!("COULSUM: mq holds {}, not an array", other.kind_name()),
+        }
+    }
+}
+
+impl CoulsumSums for RosyValue {
+    fn coulsum_len(&self) -> Result<usize> {
+        match self {
+            RosyValue::Arr(cells) => Ok(cells.len()),
+            other => bail!("COULSUM: phi holds {}, not an array", other.kind_name()),
+        }
+    }
+    fn coulsum_set(&mut self, k: usize, value: DA) {
+        if let RosyValue::Arr(cells) = self {
+            cells[k] = RosyValue::DA(value);
+        }
+    }
+}
 
 /// Calls so far in this process, and how many the operators answered.
 pub static COULSUM_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -204,17 +412,51 @@ fn radius_from_series(coefficient: impl Fn(usize) -> f64, order: usize) -> Resul
 /// zero, whether any product would have met such a list; if so the call
 /// is handed to the operators themselves ([`coulsum_by_operators`]). The
 /// sums come back with their term lists in the operators' order.
+///
+/// The arrays may be typed or untyped cells; see [`CoulsumSeries`] and
+/// the traits after it.
 #[allow(clippy::too_many_arguments)]
-pub fn coulsum(
+pub fn coulsum<Y, M, P, R>(
+    y: &Y,
+    mq: &M,
+    i: f64,
+    n: f64,
+    w: [f64; 3],
+    want_radii: f64,
+    phi: &mut P,
+    radii: &mut R,
+) -> Result<()>
+where
+    Y: CoulsumSeries + ?Sized,
+    M: CoulsumReals + ?Sized,
+    P: CoulsumSums + ?Sized,
+    R: CoulsumRadii + ?Sized,
+{
+    // Only the entries of the `n` particles are read (a bad `n` is
+    // reported by the sum itself; `as` saturates NaN and negatives to 0).
+    let count = n as usize;
+    // Reading untyped cells makes series, which needs DAINI.
+    drop(get_runtime()?);
+    let y = y.coulsum_series(count.saturating_mul(6))?;
+    let mq = mq.coulsum_reals(count.saturating_mul(2))?;
+    coulsum_typed(&y, &mq, i, n, w, want_radii, phi, radii)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn coulsum_typed<P, R>(
     y: &[DA],
     mq: &[f64],
     i: f64,
     n: f64,
     w: [f64; 3],
     want_radii: f64,
-    phi: &mut [DA],
-    radii: &mut Vec<f64>,
-) -> Result<()> {
+    phi: &mut P,
+    radii: &mut R,
+) -> Result<()>
+where
+    P: CoulsumSums + ?Sized,
+    R: CoulsumRadii + ?Sized,
+{
     let rt = get_runtime()?;
     ensure!(
         rt.config.num_vars == 1,
@@ -238,7 +480,7 @@ pub fn coulsum(
         "COULSUM: particle {i} is not one of 1..{n}"
     );
     ensure!(
-        y.len() >= 6 * n && phi.len() >= 6 * n && mq.len() >= 2 * n,
+        y.len() >= 6 * n && phi.coulsum_len()? >= 6 * n && mq.len() >= 2 * n,
         "COULSUM: an array is too short for {n} particles"
     );
 
@@ -300,7 +542,7 @@ pub fn coulsum(
         let mut sum_set = [0u64; 3];
 
         if want_radii {
-            radii.clear();
+            radii.coulsum_clear();
         }
 
         // How far this particle's own series still match what was kept.
@@ -491,7 +733,7 @@ pub fn coulsum(
                 bail!("COULSUM: division by zero for particles {i} and {k}");
             }
             if want_radii {
-                radii.push(radius_from_series(|j| block[R2 * cap + j], order)?);
+                radii.coulsum_push(radius_from_series(|j| block[R2 * cap + j], order)?);
             }
             for axis in 0..3 {
                 let term = &block[(TERM + axis) * cap..(TERM + axis) * cap + len];
@@ -536,7 +778,7 @@ pub fn coulsum(
                 coeffs[c as usize] = m.sum[axis][c as usize];
                 nonzero.push(c);
             }
-            phi[6 * me + 3 + axis] = DA { coeffs, nonzero };
+            phi.coulsum_set(6 * me + 3 + axis, DA { coeffs, nonzero });
         }
         Ok(in_order)
     })?;
@@ -553,7 +795,7 @@ pub fn coulsum(
 /// comment would run it. The reference for [`coulsum`], and what it falls
 /// back to when term order could change the rounding.
 #[allow(clippy::too_many_arguments)]
-pub fn coulsum_by_operators(
+pub fn coulsum_by_operators<P, R>(
     y: &[DA],
     mq: &[f64],
     i: usize,
@@ -561,9 +803,13 @@ pub fn coulsum_by_operators(
     w: [f64; 3],
     order: usize,
     want_radii: bool,
-    phi: &mut [DA],
-    radii: &mut Vec<f64>,
-) -> Result<()> {
+    phi: &mut P,
+    radii: &mut R,
+) -> Result<()>
+where
+    P: CoulsumSums + ?Sized,
+    R: CoulsumRadii + ?Sized,
+{
     use crate::intrinsics::sqrt::RosySQRT;
     use crate::operators::*;
     let mut sum = [
@@ -572,7 +818,7 @@ pub fn coulsum_by_operators(
         DA::from_coeff(0.0),
     ];
     if want_radii {
-        radii.clear();
+        radii.coulsum_clear();
     }
     let mine = 6 * (i - 1);
     for k in 1..=n {
@@ -598,7 +844,7 @@ pub fn coulsum_by_operators(
             let coefficients = (0..=order)
                 .map(|j| RosyExtract::rosy_extract(&r2, &(j as f64)))
                 .collect::<Result<Vec<f64>>>()?;
-            radii.push(radius_from_series(|j| coefficients[j], order)?);
+            radii.coulsum_push(radius_from_series(|j| coefficients[j], order)?);
         }
         let w = RosyDiv::rosy_div(
             &1f64,
@@ -611,7 +857,7 @@ pub fn coulsum_by_operators(
         }
     }
     for (axis, total) in sum.into_iter().enumerate() {
-        phi[mine + 3 + axis] = total;
+        phi.coulsum_set(mine + 3 + axis, total);
     }
     Ok(())
 }
@@ -657,6 +903,100 @@ mod tests {
         (0..=order)
             .map(|k| series.coeffs.get(k).copied().unwrap_or(0.0).to_bits())
             .collect()
+    }
+
+    /// rosy-team/rosy#123 finding 45: arrays of untyped cells (and a formal
+    /// argument's single cell holding the array) give the typed result bit
+    /// for bit, leave the cells COULSUM doesn't write alone, and refuse a
+    /// cell it reads that holds no number.
+    #[test]
+    fn untyped_cells_give_the_typed_result() {
+        use crate::operators::*;
+        init_taylor(4, 1).unwrap();
+        set_max_order(4).unwrap();
+        let n = 3usize;
+        let t = || DA::variable(1).unwrap();
+        let mut y: Vec<DA> = Vec::new();
+        for p in 0..n {
+            for axis in 0..6 {
+                let c = DA::from_coeff((p * 7 + axis * 3) as f64 * 0.37 - 1.1);
+                let v = (p as f64 - axis as f64) * 0.25;
+                y.push(RosyAdd::rosy_add(&c, &RosyMult::rosy_mult(&v, &t()).unwrap()).unwrap());
+            }
+        }
+        // Particle 2's y position is a constant: a real in the untyped cells.
+        y[7] = DA::from_coeff(2.5);
+        let mq: Vec<f64> = (0..2 * n).map(|j| 0.5 + j as f64).collect();
+        let w = [0.25, 0.0, 0.5];
+        for i in 1..=n {
+            let mut phi = vec![DA::zero(); 6 * n];
+            let mut radii: Vec<f64> = Vec::new();
+            coulsum(&y, &mq, i as f64, n as f64, w, 1.0, &mut phi, &mut radii).unwrap();
+
+            let y_cells: Vec<RosyValue> = (0..6 * n)
+                .map(|k| match k {
+                    7 => RosyValue::RE(2.5),
+                    k if k % 6 >= 3 => RosyValue::ST("momentum".into()),
+                    k => RosyValue::DA(y[k].clone()),
+                })
+                .collect();
+            let mq_cells: Vec<RosyValue> = (0..2 * n)
+                .map(|j| if j % 2 == 1 { RosyValue::RE(mq[j]) } else { RosyValue::ST("m".into()) })
+                .collect();
+            let keep = || RosyValue::ST("keep".into());
+            let check = |phi_cells: &[RosyValue], radii_cells: &[f64]| {
+                for (k, cell) in phi_cells.iter().enumerate() {
+                    if (6 * (i - 1) + 3..6 * (i - 1) + 6).contains(&k) {
+                        let RosyValue::DA(series) = cell else { panic!("phi({}) is {cell:?}", k + 1) };
+                        assert_eq!(bits(series, 4), bits(&phi[k], 4), "particle {i}, phi({})", k + 1);
+                    } else {
+                        assert!(matches!(cell, RosyValue::ST(s) if s == "keep"), "phi({}) changed", k + 1);
+                    }
+                }
+                let a: Vec<u64> = radii_cells.iter().map(|r| r.to_bits()).collect();
+                let b: Vec<u64> = radii.iter().map(|r| r.to_bits()).collect();
+                assert_eq!(a, b, "radii, particle {i}");
+            };
+
+            // Arrays of cells.
+            let mut phi_cells = vec![keep(); 6 * n];
+            let mut radii_cells = vec![RosyValue::RE(-1.0); 7];
+            coulsum(&y_cells, &mq_cells, i as f64, n as f64, w, 1.0, &mut phi_cells, &mut radii_cells)
+                .unwrap();
+            let radii_re: Vec<f64> = radii_cells.iter().map(|r| r.as_f64()).collect();
+            check(&phi_cells, &radii_re);
+
+            // One cell holding each array (a COSY formal argument); radii
+            // in a cell holding a vector.
+            let y_one = RosyValue::Arr(y_cells.clone());
+            let mq_one = RosyValue::Arr(mq_cells.clone());
+            let mut phi_one = RosyValue::Arr(vec![keep(); 6 * n]);
+            let mut radii_one = RosyValue::VE(vec![9.0]);
+            coulsum(&y_one, &mq_one, i as f64, n as f64, w, 1.0, &mut phi_one, &mut radii_one).unwrap();
+            let (RosyValue::Arr(phi_cells), RosyValue::VE(radii_ve)) = (&phi_one, &radii_one) else {
+                panic!("{phi_one:?} {radii_one:?}")
+            };
+            check(phi_cells, radii_ve);
+        }
+
+        // A cell COULSUM reads that holds no number stops it.
+        let mut cells: Vec<RosyValue> = y.iter().cloned().map(RosyValue::DA).collect();
+        let mq_cells: Vec<RosyValue> = mq.iter().copied().map(RosyValue::RE).collect();
+        let mut phi = vec![DA::zero(); 6 * n];
+        let mut radii: Vec<f64> = Vec::new();
+        cells[6 + 2] = RosyValue::ST("z".into());
+        let err = coulsum(&cells, &mq_cells, 1.0, 3.0, w, 0.0, &mut phi, &mut radii).unwrap_err();
+        assert_eq!(err.to_string(), "COULSUM: y(9) holds ST, not a series");
+        cells[6 + 2] = RosyValue::DA(y[8].clone());
+        let mut bad_mq = mq_cells.clone();
+        bad_mq[3] = RosyValue::ST("q".into());
+        let err = coulsum(&cells, &bad_mq, 1.0, 3.0, w, 0.0, &mut phi, &mut radii).unwrap_err();
+        assert_eq!(err.to_string(), "COULSUM: mq(4) holds ST, not a real");
+        let mut scalar = RosyValue::RE(0.0);
+        let err = coulsum(&cells, &mq_cells, 1.0, 3.0, w, 0.0, &mut scalar, &mut radii).unwrap_err();
+        assert_eq!(err.to_string(), "COULSUM: phi holds RE, not an array");
+        // Control: the same call with good cells works.
+        coulsum(&cells, &mq_cells, 1.0, 3.0, w, 0.0, &mut phi, &mut radii).unwrap();
     }
 
     /// The fast path against the operators for a beam with transverse
@@ -756,7 +1096,7 @@ mod tests {
             set_max_order(order as u32).unwrap();
             let expected = by_operators(y, mq, i, n, w, order, None);
             let mut phi = vec![DA::zero(); 6 * n];
-            let mut radii = Vec::new();
+            let mut radii: Vec<f64> = Vec::new();
             coulsum(y, mq, i as f64, n as f64, w, 0.0, &mut phi, &mut radii).unwrap();
             for axis in 0..3 {
                 assert_eq!(

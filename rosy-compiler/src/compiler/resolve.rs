@@ -491,6 +491,9 @@ pub struct TypeResolver {
     pub call_arg_deps: Vec<(TypeSlot, Vec<TypeSlot>)>,
     /// (formal, cell) for arguments that are a bare cell: `RAD(OUTPUT(1),L)`.
     pub call_arg_cells: Vec<(TypeSlot, TypeSlot)>,
+    /// (formal, variable) for arguments that are a whole variable, `CS Y`:
+    /// if that variable is an array, the formal holds the array.
+    pub call_arg_whole: Vec<(TypeSlot, TypeSlot)>,
 }
 
 impl Default for TypeResolver {
@@ -505,6 +508,7 @@ impl TypeResolver {
             nodes: HashMap::new(),
             call_arg_deps: Vec::new(),
             call_arg_cells: Vec::new(),
+            call_arg_whole: Vec::new(),
         }
     }
 
@@ -950,6 +954,9 @@ impl TypeResolver {
                         &recipe
                     {
                         self.call_arg_cells.push((param_slot.clone(), cell.clone()));
+                    }
+                    if let ExprRecipe::Variable(cell) = &recipe {
+                        self.call_arg_whole.push((param_slot.clone(), cell.clone()));
                     }
                     self.call_arg_deps
                         .push((param_slot.clone(), flow.into_iter().collect()));
@@ -1529,9 +1536,19 @@ impl TypeResolver {
                     entry.1 += 1;
                 }
             }
+            // A whole array passed in (`CS Y` with `Y` a list of series)
+            // is not one series: the formal stays an untyped cell holding
+            // the array (rosy-team/rosy#123 finding 45). Only a fox formal
+            // is an explicit ANY that this can retype, and a fox array's
+            // rank is its declared dimension count (`VARIABLE Y 100 6`).
+            let gets_array = |param: &TypeSlot| {
+                self.call_arg_whole.iter().any(|(p, cell)| {
+                    p == param && self.nodes.get(cell).is_some_and(|n| n.extra_dims > 0)
+                })
+            };
             let promote: Vec<TypeSlot> = calls
                 .into_iter()
-                .filter(|(_, (total, hits))| *total > 0 && hits == total)
+                .filter(|(param, (total, hits))| *total > 0 && hits == total && !gets_array(param))
                 .map(|(param, _)| param)
                 .collect();
             for param in promote {
@@ -2148,6 +2165,85 @@ impl TypeResolver {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod array_of_series_formal_tests {
+    //! A procedure argument that every call gives a series becomes a series
+    //! (DA); one that a call gives a whole array of series holds the array
+    //! and stays an untyped cell (rosy-team/rosy#123 finding 45).
+    use super::*;
+    use crate::ast;
+    use crate::program::{IncludeTracker, Program, syntax_config};
+    use std::path::Path;
+
+    fn resolve(src: &str, file: &str) -> TypeResolver {
+        syntax_config::with_path(Some(Path::new(file)), || {
+            let program = ast::parse_source(src).unwrap().next().expect("program");
+            let mut ast = Program::from_rule_with_includes(
+                program,
+                Some(Path::new(file)),
+                &mut IncludeTracker::default(),
+            )
+            .unwrap()
+            .expect("ast");
+            TypeResolver::resolve(&mut ast).unwrap().0
+        })
+    }
+
+    fn arg_type(resolver: &TypeResolver, proc: &str, arg: &str) -> RosyType {
+        resolver
+            .nodes
+            .iter()
+            .find_map(|(slot, node)| match slot {
+                TypeSlot::Argument(_, p, a) if p == proc && a == arg => node.resolved,
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no type for {proc} {arg}"))
+    }
+
+    /// One procedure, two arguments: a list of series (declared array) and
+    /// a single series. Each argument is judged by its own call value.
+    #[test]
+    fn a_list_of_series_stays_untyped_a_series_becomes_da() {
+        let r = resolve(
+            "BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE K 1; VARIABLE Y 100 6; VARIABLE S 100;
+    PROCEDURE P YY SS; WRITE 6 YY SS; ENDPROCEDURE;
+    DAINI 2 1 0 NM;
+    LOOP K 1 6; Y(K) := K+DA(1); ENDLOOP;
+    S := 2+DA(1);
+    P Y S;
+ENDPROCEDURE;
+RUN;
+END;
+",
+            "t.fox",
+        );
+        assert_eq!(arg_type(&r, "P", "YY"), RosyType::ANY());
+        assert_eq!(arg_type(&r, "P", "SS"), RosyType::DA());
+    }
+
+    /// The control: an element of the list is one series.
+    #[test]
+    fn an_element_of_a_list_of_series_becomes_da() {
+        let r = resolve(
+            "BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE K 1; VARIABLE Y 100 6;
+    PROCEDURE P YY; WRITE 6 YY; ENDPROCEDURE;
+    DAINI 2 1 0 NM;
+    LOOP K 1 6; Y(K) := K+DA(1); ENDLOOP;
+    P Y(2);
+ENDPROCEDURE;
+RUN;
+END;
+",
+            "t.fox",
+        );
+        assert_eq!(arg_type(&r, "P", "YY"), RosyType::DA());
     }
 }
 

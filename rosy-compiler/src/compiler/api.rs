@@ -19,8 +19,13 @@ pub struct Transpiled {
     pub body: String,
     /// The body refers to `rosy_mpi_context` (PNPRO, PROOT, PLOOP...).
     pub needs_mpi_ctx: bool,
-    /// The body needs a real MPI build (PLOOP, the particle store, EXTERN).
+    /// The CLI builds the program with rosy-lib's `mpi` feature (PLOOP, the
+    /// particle store, EXTERN).
     pub uses_mpi: bool,
+    /// The program can't run on the one-process stand-in (`mpi_serial`):
+    /// the particle store or EXTERN. PLOOP, PNPRO and PROOT can, as COSY
+    /// runs them on one process (`PLOOP I 1 1`).
+    pub needs_real_mpi: bool,
     /// Files named by EXTERN statements, relative to the source.
     pub extern_sources: Vec<String>,
 }
@@ -88,6 +93,9 @@ fn transpile_inner(source: &str, path: Option<&Path>) -> Result<Transpiled> {
         || serialization.contains(".ps_call(")
         || serialization.contains("rosy_lib::extern_call(")
         || serialization.contains("rosy_lib::extern_call_rust(");
+    let needs_real_mpi = serialization.contains(".ps_call(")
+        || serialization.contains("rosy_lib::extern_call(")
+        || serialization.contains("rosy_lib::extern_call_rust(");
     let extern_sources = serialization
         .split("/* rosy-extern-source \"")
         .skip(1)
@@ -99,6 +107,7 @@ fn transpile_inner(source: &str, path: Option<&Path>) -> Result<Transpiled> {
         body: serialization,
         needs_mpi_ctx,
         uses_mpi,
+        needs_real_mpi,
         extern_sources,
     })
 }
@@ -170,5 +179,56 @@ mod tests {
         .unwrap();
         assert!(t.body.contains("rosy_println!"));
         assert!(!t.uses_mpi);
+        assert!(!t.needs_real_mpi);
+    }
+
+    fn flags(body: &str) -> (bool, bool) {
+        let src = format!("BEGIN;\n VARIABLE (RE) A;\n VARIABLE (RE) B;\n{body}END;\n");
+        let t = transpile_source(&src, None, TranspileOptions::default())
+            .unwrap_or_else(|e| panic!("{body}: {e:#}"));
+        (t.uses_mpi, t.needs_real_mpi)
+    }
+
+    /// Each kind of real-MPI statement on its own needs a real MPI build;
+    /// PLOOP alone and a plain program don't (rosy-team/rosy#123 finding 43
+    /// review).
+    #[test]
+    fn which_programs_need_a_real_mpi_build() {
+        assert_eq!(
+            flags(" PSPUT A A A A A A A;\n"),
+            (true, true),
+            "particle store"
+        );
+        assert_eq!(
+            flags(" EXTERN 'kernel.c' 'f' A B;\n"),
+            (true, true),
+            "C kernel"
+        );
+        assert_eq!(
+            flags(" EXTERN 'kernel.rs' 'f' A B;\n"),
+            (true, true),
+            "Rust kernel"
+        );
+        assert_eq!(
+            flags(" VARIABLE (RE 1) X;\n PLOOP A 1 1;\n X(A) := A;\n ENDPLOOP X;\n"),
+            (true, false),
+            "PLOOP"
+        );
+        assert_eq!(flags(" A := 1;\n WRITE 6 A;\n"), (false, false), "plain");
+    }
+
+    /// PLOOP builds with the `mpi` feature in the CLI, but runs on the
+    /// one-process stand-in, so rosy! takes it.
+    #[test]
+    fn ploop_uses_mpi_but_runs_on_one_process() {
+        let t = transpile_source(
+            "BEGIN;\n VARIABLE (RE) I;\n VARIABLE (RE 2) X;\n PLOOP I 1 1;\n X(I) := I;\n ENDPLOOP X;\nEND;\n",
+            None,
+            TranspileOptions::default(),
+        )
+        .unwrap();
+        assert!(t.uses_mpi);
+        assert!(t.needs_mpi_ctx);
+        assert!(!t.needs_real_mpi);
     }
 }

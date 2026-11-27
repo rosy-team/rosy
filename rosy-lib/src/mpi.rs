@@ -597,6 +597,57 @@ impl RosyMPIContext {
         Ok(())
     }
 
+    /// ENDPLOOP of an untyped variable: a formal argument of a COSY
+    /// procedure, or any variable on the dynamic path. Its rank is known
+    /// only at run time: a vector or 1-D array of cells is gathered as
+    /// [`coordinate`](Self::coordinate) does, an array of rows (2-D) or of
+    /// planes (3-D) as [`coordinate_rows`](Self::coordinate_rows) and
+    /// [`coordinate_grid`](Self::coordinate_grid) do. A single value is
+    /// not exchanged.
+    pub fn coordinate_any(
+        &mut self,
+        value: &mut RosyValue,
+        communication_standard: u8,
+        num_groups: &mut RE,
+    ) -> Result<()> {
+        // Every process must run the same exchanges, so they agree on the
+        // rank first. COSY's arrays have the same shape on every process.
+        let local = value.endploop_rank();
+        let rank = self.sync_extent(local)?;
+        ensure!(
+            local == rank || matches!(value, RosyValue::Arr(c) if c.is_empty()),
+            "ENDPLOOP: the PLOOP variable is a {local}-D array here but {rank}-D on another process"
+        );
+        match (value, rank) {
+            (RosyValue::VE(v), _) => self.coordinate(v, communication_standard, num_groups),
+            (RosyValue::Arr(cells), 1) => self.coordinate(cells, communication_standard, num_groups),
+            (RosyValue::Arr(cells), 2) => {
+                let mut rows = take_rows(cells)?;
+                self.coordinate_rows(&mut rows, communication_standard, num_groups)?;
+                *cells = rows.into_iter().map(RosyValue::Arr).collect();
+                Ok(())
+            }
+            (RosyValue::Arr(cells), 3) => {
+                let mut grid = take_rows(cells)?
+                    .into_iter()
+                    .map(|mut plane| take_rows(&mut plane))
+                    .collect::<Result<Vec<_>>>()?;
+                self.coordinate_grid(&mut grid, communication_standard, num_groups)?;
+                *cells = grid
+                    .into_iter()
+                    .map(|plane| RosyValue::Arr(plane.into_iter().map(RosyValue::Arr).collect()))
+                    .collect();
+                Ok(())
+            }
+            (RosyValue::Arr(_), _) => {
+                bail!("ENDPLOOP: a {rank}-D array can't be gathered (up to 3-D)")
+            }
+            // COSY 10.2 leaves a single value alone: every process keeps
+            // its own, for one group or several (checked on 1-4 ranks).
+            _ => Ok(()),
+        }
+    }
+
     /// Every process running the current PLOOP must agree on how many
     /// exchanges an ENDPLOOP runs. COSY arrays are a fixed rectangle; a Rosy
     /// `Vec` only grows to the highest index that rank wrote. Returns the
@@ -609,6 +660,20 @@ impl RosyMPIContext {
             .all_reduce_into(&local, &mut global, SystemOperation::max());
         Ok(global.max(0) as usize)
     }
+}
+
+/// The rows of an untyped 2-D array, moved out of their cells.
+fn take_rows(cells: &mut [RosyValue]) -> Result<Vec<Vec<RosyValue>>> {
+    cells
+        .iter_mut()
+        .map(|cell| match std::mem::take(cell) {
+            RosyValue::Arr(row) => Ok(row),
+            other => bail!(
+                "ENDPLOOP: a row of the PLOOP variable holds {}, not an array",
+                other.kind_name()
+            ),
+        })
+        .collect()
 }
 
 impl Drop for RosyMPIContext {

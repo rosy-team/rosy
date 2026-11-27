@@ -469,6 +469,11 @@ pub fn function_call_transpile_helper(
     for var in &func_context.requested_variables {
         // Loc-split: name in requested_variables is the outer cell even
         // when the function also has an arg of that name.
+        // The MPI context is passed bare, as at a procedure call.
+        if var == "rosy_mpi_context" {
+            serialized_args.push("rosy_mpi_context".to_string());
+            continue;
+        }
         let var_data = context.variables.get(var).ok_or(vec![anyhow!(
             "Could not find variable '{}' requested by function '{}'",
             var,

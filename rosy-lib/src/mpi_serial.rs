@@ -62,6 +62,16 @@ impl RosyMPIContext {
         Ok(())
     }
 
+    /// ENDPLOOP of an untyped variable on one process: nothing to exchange.
+    pub fn coordinate_any(
+        &self,
+        _value: &mut crate::RosyValue,
+        _communication_standard: u8,
+        _num_groups: &mut RE,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     pub fn coordinate_grid<T>(
         &self,
         _grid: &mut Vec<Vec<Vec<T>>>,

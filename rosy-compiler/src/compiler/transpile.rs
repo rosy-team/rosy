@@ -979,6 +979,9 @@ pub fn needs_box_as_any(provided: &RosyType, expected: &RosyType) -> bool {
 }
 
 pub fn emit_unwrap_rosy_value(expr: String, ty: &RosyType) -> String {
+    if ty.is_any() && ty.dimensions == 3 {
+        return format!("({expr}).expect_arr3()?");
+    }
     if ty.is_any() && ty.dimensions >= 2 {
         return format!("({expr}).expect_arr2()?");
     }
