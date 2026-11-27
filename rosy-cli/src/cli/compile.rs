@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use rosy_compiler::{ast, embedded, program::Program, resolve, transpile::*};
 use std::{
-    fs::write,
     path::{Path, PathBuf},
     process::Command,
     time::Instant,
@@ -221,8 +220,12 @@ pub(crate) fn compile_source(
         new_contents.push_str(&format!("\n#[path = {path:?}]\nmod {module};\n"));
     }
 
-    write(rosy_output_path.join("src").join("main.rs"), &new_contents)
-        .context("Failed to write Rust output file!")?;
+    embedded::write_project_source(
+        &rosy_output_path,
+        rosy_output_path.join("src").join("main.rs"),
+        &new_contents,
+    )
+    .context("Failed to write Rust output file!")?;
     if !quiet {
         step_done(t);
         eprintln!("{BOLD}{CYAN}[6/6]{RESET} Compiling generated Rust code...");

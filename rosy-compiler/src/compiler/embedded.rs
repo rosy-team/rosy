@@ -38,6 +38,83 @@ fn write_if_changed(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> std::
     std::fs::write(path, contents)
 }
 
+/// Writes a source file of the generated project (`src/main.rs`,
+/// `build.rs`) when its contents changed, and makes sure cargo sees the
+/// change.
+///
+/// Cargo counts a source as unchanged when its mtime is not newer than the
+/// start of the last build of the program (cargo's `invoked.timestamp`).
+/// On a file system with 1-second timestamps (Lustre, HFS+, many network
+/// mounts), a program written in the same second the previous build
+/// started looked unchanged: cargo skipped the compile and the previous
+/// program's binary came back (rosy-team/rosy#123 finding 44). A file that
+/// is unchanged is left alone, so a rebuild of the same program stays free.
+pub fn write_project_source(
+    output_dir: &Path,
+    path: impl AsRef<Path>,
+    contents: impl AsRef<[u8]>,
+) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let contents = contents.as_ref();
+    if std::fs::read(path).ok().as_deref() == Some(contents) {
+        return Ok(());
+    }
+    std::fs::write(path, contents)?;
+    ensure_after_last_build(output_dir, path)
+}
+
+/// Moves `path`'s mtime past every record cargo kept of the program's
+/// previous builds, if it isn't already. Two seconds clear file systems
+/// that store whole (or even) seconds.
+fn ensure_after_last_build(output_dir: &Path, path: &Path) -> std::io::Result<()> {
+    let Some(last) = last_build_time(output_dir) else {
+        return Ok(());
+    };
+    if std::fs::metadata(path)?.modified()? <= last {
+        let file = std::fs::File::options().write(true).open(path)?;
+        file.set_modified(last + std::time::Duration::from_secs(2))?;
+    }
+    Ok(())
+}
+
+/// The newest mtime among cargo's records of the generated program's
+/// builds, in every profile. Cargo keeps `invoked.timestamp` (the start of
+/// the last build) and the dep-info files it compares sources against in
+/// `target/<profile>/.fingerprint/rosy-output-<hash>/`, or, in the newer
+/// build-dir layout, `target/<profile>/build/rosy-output/<hash>/fingerprint/`
+/// (and `run/` for the build script).
+fn last_build_time(output_dir: &Path) -> Option<std::time::SystemTime> {
+    let mut record_dirs = Vec::new();
+    for profile in std::fs::read_dir(output_dir.join("target")).ok()?.flatten() {
+        let profile = profile.path();
+        if let Ok(units) = std::fs::read_dir(profile.join(".fingerprint")) {
+            for unit in units.flatten() {
+                if unit.file_name().to_string_lossy().starts_with("rosy-output-") {
+                    record_dirs.push(unit.path());
+                }
+            }
+        }
+        if let Ok(units) = std::fs::read_dir(profile.join("build").join("rosy-output")) {
+            for unit in units.flatten() {
+                record_dirs.push(unit.path().join("fingerprint"));
+                record_dirs.push(unit.path().join("run"));
+            }
+        }
+    }
+    let mut newest = None;
+    for dir in record_dirs {
+        let Ok(files) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for file in files.flatten() {
+            if let Ok(t) = file.metadata().and_then(|m| m.modified()) {
+                newest = newest.max(Some(t));
+            }
+        }
+    }
+    newest
+}
+
 /// Embedded main.rs template for generated projects
 const MAIN_RS_TEMPLATE: &str = include_str!("../../assets/output_template/main.rs");
 
@@ -156,12 +233,16 @@ pub fn create_output_project(
             "    for lib in env(\"ROSY_EXTERN_LIBS\", \"ROSY_KERNEL_LIBS\").split_whitespace() {\n        println!(\"cargo:rustc-link-lib={lib}\");\n    }\n",
             "}\n",
         ));
-        write_if_changed(&build_rs, script).context("Failed to write build.rs")?;
+        write_project_source(output_dir, &build_rs, script).context("Failed to write build.rs")?;
     }
 
-    // Write main.rs template
-    std::fs::write(output_dir.join("src").join("main.rs"), MAIN_RS_TEMPLATE)
-        .context("Failed to write main.rs template")?;
+    // A placeholder main.rs for a new project. An existing one is left for
+    // the caller to replace with `write_project_source`, which needs the
+    // previous program to tell whether it changed.
+    let main_rs = output_dir.join("src").join("main.rs");
+    if !main_rs.exists() {
+        std::fs::write(&main_rs, MAIN_RS_TEMPLATE).context("Failed to write main.rs template")?;
+    }
 
     Ok(local)
 }
@@ -217,4 +298,162 @@ pub fn inject_code(transpiled_code: &str, uses_mpi: bool) -> Result<String> {
         "{}// <INJECT_START>\n{}\n\t// <INJECT_END>{}",
         before_inject, indented_code, after_inject
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    //! rosy-team/rosy#123 finding 44: cargo skips a source whose mtime is
+    //! not newer than its records of the last build, so a program written
+    //! in the same second as the previous build (1-second timestamps)
+    //! produced the previous binary. These tests set the mtimes by hand, as
+    //! a 1-second file system would leave them.
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    fn set_mtime(path: &Path, t: SystemTime) {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    fn mtime(path: &Path) -> SystemTime {
+        std::fs::metadata(path).unwrap().modified().unwrap()
+    }
+
+    /// A project folder with `src/main.rs` holding `old`, and cargo's
+    /// records of a previous build in `profile`, all stamped `built`.
+    fn project(old: &str, profile: &str, built: SystemTime) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        let main_rs = dir.path().join("src").join("main.rs");
+        std::fs::write(&main_rs, old).unwrap();
+        let unit = dir.path().join("target").join(profile).join(".fingerprint").join("rosy-output-0123abcd");
+        std::fs::create_dir_all(&unit).unwrap();
+        for name in ["invoked.timestamp", "dep-bin-rosy-output", "bin-rosy-output"] {
+            std::fs::write(unit.join(name), "").unwrap();
+            set_mtime(&unit.join(name), built);
+        }
+        // Another package's records don't count.
+        let other = dir.path().join("target").join(profile).join(".fingerprint").join("rosy-lib-0123abcd");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("invoked.timestamp"), "").unwrap();
+        set_mtime(&other.join("invoked.timestamp"), built + Duration::from_secs(3600));
+        (dir, main_rs)
+    }
+
+    /// A whole second, as Lustre or HFS+ store it.
+    fn whole_second(offset: i64) -> SystemTime {
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+        SystemTime::UNIX_EPOCH + Duration::from_secs((now as i64 + offset) as u64)
+    }
+
+    #[test]
+    fn new_program_written_in_the_second_of_the_last_build_is_newer() {
+        // The verifier's reproduction: main.rs ends up with exactly the
+        // dep-info file's mtime (`touch -r`).
+        let built = whole_second(0);
+        let (dir, main_rs) = project("fn main() { A }", "release", built);
+        set_mtime(&main_rs, built);
+        ensure_after_last_build(dir.path(), &main_rs).unwrap();
+        assert!(mtime(&main_rs) > built, "equal mtime must be moved past the build");
+        assert_eq!(mtime(&main_rs), built + Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_source_older_than_the_last_build_is_moved_past_it() {
+        let built = whole_second(30);
+        let (dir, main_rs) = project("fn main() { A }", "debug", built);
+        write_project_source(dir.path(), &main_rs, "fn main() { B }").unwrap();
+        assert_eq!(std::fs::read_to_string(&main_rs).unwrap(), "fn main() { B }");
+        assert_eq!(mtime(&main_rs), built + Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_source_newer_than_the_last_build_keeps_its_mtime() {
+        // Control: the common case on a nanosecond file system.
+        let built = whole_second(-30);
+        let (dir, main_rs) = project("fn main() { A }", "release", built);
+        let before = SystemTime::now() - Duration::from_secs(1);
+        write_project_source(dir.path(), &main_rs, "fn main() { B }").unwrap();
+        let t = mtime(&main_rs);
+        assert!(t >= before && t <= SystemTime::now() + Duration::from_secs(1), "{t:?}");
+        // One nanosecond-ish past the build is enough: no bump.
+        set_mtime(&main_rs, built + Duration::from_secs(1));
+        ensure_after_last_build(dir.path(), &main_rs).unwrap();
+        assert_eq!(mtime(&main_rs), built + Duration::from_secs(1));
+    }
+
+    #[test]
+    fn records_in_the_new_build_dir_layout_count() {
+        // Newer cargo: target/<profile>/build/<package>/<hash>/fingerprint/.
+        let built = whole_second(20);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        let main_rs = dir.path().join("src").join("main.rs");
+        std::fs::write(&main_rs, "A").unwrap();
+        let unit = dir.path().join("target/debug/build/rosy-output/61402a3cec1c108a/fingerprint");
+        std::fs::create_dir_all(&unit).unwrap();
+        for name in ["invoked.timestamp", "dep-bin-rosy-output"] {
+            std::fs::write(unit.join(name), "").unwrap();
+            set_mtime(&unit.join(name), built);
+        }
+        // Another package's records don't count.
+        let other = dir.path().join("target/debug/build/rosy-lib/940f124b0495492a/fingerprint");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("invoked.timestamp"), "").unwrap();
+        set_mtime(&other.join("invoked.timestamp"), built + Duration::from_secs(3600));
+        set_mtime(&main_rs, built);
+        ensure_after_last_build(dir.path(), &main_rs).unwrap();
+        assert_eq!(mtime(&main_rs), built + Duration::from_secs(2));
+        write_project_source(dir.path(), &main_rs, "B").unwrap();
+        assert_eq!(mtime(&main_rs), built + Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_newest_record_in_any_profile_counts() {
+        let built = whole_second(10);
+        let (dir, main_rs) = project("A", "debug", built);
+        let unit = dir.path().join("target/release/.fingerprint/rosy-output-ffff");
+        std::fs::create_dir_all(&unit).unwrap();
+        std::fs::write(unit.join("invoked.timestamp"), "").unwrap();
+        set_mtime(&unit.join("invoked.timestamp"), built + Duration::from_secs(5));
+        set_mtime(&main_rs, built + Duration::from_secs(5));
+        ensure_after_last_build(dir.path(), &main_rs).unwrap();
+        assert_eq!(mtime(&main_rs), built + Duration::from_secs(7));
+    }
+
+    #[test]
+    fn an_unchanged_source_is_left_alone() {
+        let built = whole_second(30);
+        let (dir, main_rs) = project("same", "release", built);
+        let old = whole_second(-100);
+        set_mtime(&main_rs, old);
+        write_project_source(dir.path(), &main_rs, "same").unwrap();
+        assert_eq!(mtime(&main_rs), old);
+    }
+
+    #[test]
+    fn a_first_build_writes_without_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.rs");
+        write_project_source(dir.path(), &path, "fn main() {}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn main() {}");
+        assert!(last_build_time(dir.path()).is_none());
+    }
+
+    #[test]
+    fn create_output_project_keeps_the_previous_program() {
+        // The comparison needs the previous program: the scaffolding must
+        // not overwrite it with the template first.
+        let dir = tempfile::tempdir().unwrap();
+        create_output_project(dir.path(), false, false, &[]).unwrap();
+        let main_rs = dir.path().join("src").join("main.rs");
+        assert_eq!(std::fs::read_to_string(&main_rs).unwrap(), MAIN_RS_TEMPLATE);
+        std::fs::write(&main_rs, "previous program").unwrap();
+        create_output_project(dir.path(), false, false, &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(&main_rs).unwrap(), "previous program");
+    }
 }
