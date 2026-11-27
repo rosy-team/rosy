@@ -1,3 +1,11 @@
+{
+  A vector built from reals by concatenation in an untyped cell, then ST of
+  it. Element layout: COSY's G14.7E3, two blanks before the first element
+  (rosy-team/rosy#123 finding 16); zero prints as 0.000000 as Intel COSY
+  10.2 writes it (probe fx_format_ve, and write_ve_format.fox). COSY's ST
+  rejects a vector ("ARGUMENT HAS WRONG TYPE: VE", probe fx_format_ve2), so
+  there is no fox section; the texts are those COSY's WRITE prints.
+}
 BEGIN;
     VARIABLE X;
     X := 0;
@@ -8,4 +16,4 @@ BEGIN;
 END;
 
 ======= expect
-  0.0000000       1.000000       2.000000       3.000000
+   0.000000       1.000000       2.000000       3.000000

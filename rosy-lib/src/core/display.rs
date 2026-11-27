@@ -1,67 +1,16 @@
-use crate::core::recst::non_finite_text;
+use crate::core::recst::{fortran_g, non_finite_text};
 use crate::taylor::{MAX_VARS, cosy_display_rank, get_config, get_runtime};
 use crate::{CD, CM, DA, LO, RE, ST, VE};
 
 const ALL_COMPONENTS_ZERO: &str = "     ALL COMPONENTS ZERO\n     -------------------";
 
-fn sci(x: f64) -> (f64, i32) {
-    if x == 0.0 {
-        return (0.0, 0);
-    }
-
-    if x >= 1.0 {
-        // No exponent shifting needed for your rules.
-        (x, 0)
-    } else {
-        let exp = (-x.log10()).floor() as i32;
-        let base = x * 10f64.powi(exp);
-        // For exact powers of 10 (e.g. 1e-10), base rounds to exactly 1.0.
-        // Normalize to [0.1, 1) by shifting down one more decade.
-        if base >= 1.0 {
-            (base / 10.0, -(exp - 1))
-        } else {
-            (base, -exp)
-        }
-    }
-}
+/// One vector element as COSY writes it: Fortran `G14.7E3` (VEPRI in COSY's
+/// dafox.f), so the sign stays on the digits, 0 is `0.000000`, 9999999 keeps
+/// its point, and a mantissa that rounds up carries into the exponent.
 fn display_ve_element(x: f64) -> String {
-    let sign = if x.is_sign_negative() { '-' } else { ' ' };
-    let abs_x = x.abs();
-
-    if (abs_x != 0.0 && abs_x < 0.1) || abs_x >= 1e7 {
-        // Scientific: ±0.xxxxxxxE±eee  (1+2+7+5 = 15 chars)
-        let (mantissa, exp) = if abs_x < 1.0 {
-            sci(abs_x)
-        } else {
-            let e = abs_x.log10().floor() as i32 + 1;
-            let m = abs_x / 10f64.powi(e);
-            (m, e)
-        };
-        let digits: String = format!("{:.7}", mantissa).chars().skip(2).take(7).collect();
-        format!("{}0.{}E{:+04}", sign, digits, exp)
-    } else {
-        // Fixed: sign + right-justified-10 + 4 blanks = 15 chars (G15.7 = F11.7 + 4 blanks)
-        let dec_places: usize = if abs_x < 1.0 {
-            7
-        } else if abs_x < 10.0 {
-            6
-        } else if abs_x < 100.0 {
-            5
-        } else if abs_x < 1_000.0 {
-            4
-        } else if abs_x < 10_000.0 {
-            3
-        } else if abs_x < 100_000.0 {
-            2
-        } else if abs_x < 1_000_000.0 {
-            1
-        } else {
-            0
-        };
-        let value_str = format!("{:.prec$}", abs_x, prec = dec_places);
-        format!("{}{:>10}    ", sign, value_str)
-    }
+    fortran_g(x, 14, 7, Some(3))
 }
+
 /// Text of a real that is not a finite number, right-justified in `width`
 /// columns, as Intel Fortran writes it in COSY's `G23.16E3`/`G17.9E3` fields.
 /// `None` for a finite number.
@@ -201,10 +150,18 @@ impl RosyDisplay for &CM {
 
 impl RosyDisplay for &VE {
     fn rosy_display(self) -> String {
-        self.iter()
-            .map(|x| display_ve_element(*x))
+        // COSY (VEPRI): `(A,250(5(G14.7E3,A):/2X))`, two blanks, then five
+        // elements per line, each followed by a blank.
+        self.chunks(5)
+            .map(|line| {
+                line.iter().fold(String::from("  "), |mut acc, x| {
+                    acc.push_str(&display_ve_element(*x));
+                    acc.push(' ');
+                    acc
+                })
+            })
             .collect::<Vec<String>>()
-            .join("")
+            .join("\n")
     }
 }
 
