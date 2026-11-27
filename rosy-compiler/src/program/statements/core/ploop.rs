@@ -425,7 +425,11 @@ impl Transpile for PLoopStatement {
         let mut coordination_parts = Vec::new();
         for output in &self.outputs {
             let output_type = output.type_of(context).map_err(|e| vec![e])?;
-            if output_type.dimensions < 1 && output_type != RosyType::VE() {
+            // An untyped variable (every formal argument of a COSY procedure,
+            // and every variable on the dynamic path) holds its array, if
+            // any, in one cell: its rank is known only at run time.
+            let untyped = output_type.is_any() && output_type.dimensions == 0;
+            if output_type.dimensions < 1 && output_type != RosyType::VE() && !untyped {
                 return Err(vec![anyhow!(
                     "Output variable '{}' for a PLOOP must be an array type, found '{}'",
                     output.name,
@@ -447,6 +451,16 @@ impl Transpile for PLoopStatement {
                     return Err(errors);
                 }
             };
+            if untyped {
+                let star = match context.variables.get(&output.name).map(|v| &v.scope) {
+                    Some(VariableScope::Arg | VariableScope::Higher) => "*",
+                    _ => "",
+                };
+                coordination_parts.push(format!(
+                    "rosy_mpi_context.coordinate_any(&mut {star}{output_serialization}, {commut}u8, &mut __ploop_end)?;",
+                ));
+                continue;
+            }
             let rank = if output_type == RosyType::VE() {
                 1
             } else {

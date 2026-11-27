@@ -22,6 +22,20 @@ pub enum RosyValue {
 }
 
 impl RosyValue {
+    /// The rank of the array an untyped ENDPLOOP variable holds: 0 for a
+    /// single value (which COSY doesn't exchange), 1 for a vector,
+    /// otherwise how deeply its cells nest.
+    pub fn endploop_rank(&self) -> usize {
+        match self {
+            Self::VE(_) => 1,
+            Self::Arr(cells) => match cells.first() {
+                Some(first @ Self::Arr(_)) => 1 + first.endploop_rank(),
+                _ => 1,
+            },
+            _ => 0,
+        }
+    }
+
     pub fn kind_name(&self) -> &'static str {
         match self {
             Self::RE(_) => "RE",
@@ -116,6 +130,14 @@ impl RosyValue {
             })
             .collect())
     }
+    /// A 3-D array of cells, as a procedure hands back an untyped 3-D
+    /// argument.
+    pub fn expect_arr3(self) -> Result<Vec<Vec<Vec<RosyValue>>>> {
+        self.expect_arr()?
+            .into_iter()
+            .map(|plane| plane.expect_arr2())
+            .collect()
+    }
     pub fn expect_re2(self) -> Result<Vec<Vec<f64>>> {
         Ok(self
             .expect_arr2()?
@@ -164,6 +186,11 @@ impl From<Vec<RosyValue>> for RosyValue {
 impl From<Vec<Vec<RosyValue>>> for RosyValue {
     fn from(v: Vec<Vec<RosyValue>>) -> Self {
         Self::Arr(v.into_iter().map(RosyValue::Arr).collect())
+    }
+}
+impl From<Vec<Vec<Vec<RosyValue>>>> for RosyValue {
+    fn from(v: Vec<Vec<Vec<RosyValue>>>) -> Self {
+        Self::Arr(v.into_iter().map(RosyValue::from).collect())
     }
 }
 impl From<&Vec<RosyValue>> for RosyValue {
@@ -1443,5 +1470,57 @@ mod fast_path_tests {
         let got = rosy_dyn_binary(BinaryOp::Extract, &one, &re(2.0)).unwrap();
         assert_eq!(got.as_f64(), 1.0);
         crate::taylor::config::cleanup_taylor();
+    }
+}
+
+#[cfg(test)]
+mod endploop_rank_tests {
+    use super::RosyValue;
+
+    /// The rank an untyped ENDPLOOP variable is gathered with
+    /// (rosy-team/rosy#123 finding 43).
+    #[test]
+    fn rank_of_untyped_cells() {
+        let re = RosyValue::RE(1.0);
+        let row = |n: usize| RosyValue::Arr(vec![RosyValue::RE(0.0); n]);
+        assert_eq!(re.endploop_rank(), 0);
+        assert_eq!(RosyValue::ST("x".into()).endploop_rank(), 0);
+        assert_eq!(RosyValue::VE(vec![1.0, 2.0]).endploop_rank(), 1);
+        assert_eq!(row(4).endploop_rank(), 1);
+        assert_eq!(RosyValue::Arr(Vec::new()).endploop_rank(), 1);
+        // A cell holding a vector is still one element of a 1-D array.
+        assert_eq!(
+            RosyValue::Arr(vec![RosyValue::VE(vec![1.0])]).endploop_rank(),
+            1
+        );
+        assert_eq!(
+            RosyValue::Arr(vec![row(4), row(4), row(4)]).endploop_rank(),
+            2
+        );
+        let plane = || RosyValue::Arr(vec![row(4), row(4)]);
+        assert_eq!(RosyValue::Arr(vec![plane(), plane()]).endploop_rank(), 3);
+    }
+
+    /// A 3-D array of cells round-trips through one cell, as a procedure
+    /// argument does.
+    #[test]
+    fn three_d_cells_round_trip() {
+        let grid: Vec<Vec<Vec<RosyValue>>> = (0..2)
+            .map(|p| {
+                (0..3)
+                    .map(|r| {
+                        (0..4)
+                            .map(|c| RosyValue::RE((100 * p + 10 * r + c) as f64))
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        let back = RosyValue::from(grid.clone()).expect_arr3().unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[1].len(), 3);
+        assert_eq!(back[1][2].len(), 4);
+        assert_eq!(back[1][2][3].as_f64(), 123.0);
+        assert_eq!(back[0][1][0].as_f64(), 10.0);
     }
 }

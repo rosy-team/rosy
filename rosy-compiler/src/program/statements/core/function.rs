@@ -461,6 +461,12 @@ impl Transpile for FunctionStatement {
                 {
                     continue;
                 }
+                // The MPI context (PNPRO, PROOT, PLOOP) threads through
+                // functions as it does through procedures (procedure.rs).
+                if var_name == "rosy_mpi_context" {
+                    serialized_args.push("rosy_mpi_context: &mut RosyMPIContext".to_string());
+                    continue;
+                }
                 let Some(var_data) = inner_context.variables.get(var_name) else {
                     errors.push(
                         anyhow!(
