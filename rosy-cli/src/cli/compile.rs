@@ -295,3 +295,29 @@ pub(crate) fn compile_source(
 
     Ok(binary_path)
 }
+
+#[cfg(test)]
+mod tests {
+    //! The parts of a build that come before cargo (the end-to-end rebuild
+    //! check, which runs cargo, is rosy-cli/tests/rebuild_same_dir.rs).
+    use super::*;
+
+    fn build(source: &str) -> Result<PathBuf> {
+        let dir = tempfile::tempdir().unwrap();
+        compile_source(source, None, dir.path().join("out"), false, false, true, false)
+    }
+
+    #[test]
+    fn a_program_that_does_not_parse_is_an_error() {
+        let err = build("BEGIN;\n VARIABLE (RE) X\nEND;\n").unwrap_err();
+        assert!(format!("{err:#}").contains("Couldn't parse"), "{err:#}");
+    }
+
+    #[test]
+    fn a_program_that_does_not_transpile_is_an_error() {
+        let err = build("BEGIN;\n WRITE 6 NOSUCH;\nEND;\n").unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("Failed to transpile"), "{text}");
+        assert!(text.contains("NOSUCH"), "{text}");
+    }
+}

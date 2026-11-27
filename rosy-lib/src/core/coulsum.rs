@@ -432,13 +432,13 @@ where
     P: CoulsumSums + ?Sized,
     R: CoulsumRadii + ?Sized,
 {
-    // Only the entries of the `n` particles are read (none if `n` is bad,
-    // which the sum itself reports).
-    let count = if n.is_finite() && n >= 1.0 { n as usize } else { 0 };
+    // Only the entries of the `n` particles are read (a bad `n` is
+    // reported by the sum itself; `as` saturates NaN and negatives to 0).
+    let count = n as usize;
     // Reading untyped cells makes series, which needs DAINI.
     drop(get_runtime()?);
-    let y = y.coulsum_series(6 * count)?;
-    let mq = mq.coulsum_reals(2 * count)?;
+    let y = y.coulsum_series(count.saturating_mul(6))?;
+    let mq = mq.coulsum_reals(count.saturating_mul(2))?;
     coulsum_typed(&y, &mq, i, n, w, want_radii, phi, radii)
 }
 

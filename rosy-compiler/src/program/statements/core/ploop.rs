@@ -206,6 +206,50 @@ mod tests {
         );
     }
 
+    /// Transpiles a Rosy-syntax program; the errors joined on failure.
+    fn transpile_rosy(src: &str) -> Result<String, String> {
+        use crate::ast;
+        use crate::program::{IncludeTracker, Program, syntax_config};
+        use crate::resolve::TypeResolver;
+        use crate::transpile::{TranspilationInputContext, Transpile};
+        use std::path::Path;
+        syntax_config::with_path(Some(Path::new("t.rosy")), || {
+            let program = ast::parse_source(src).unwrap().next().expect("program");
+            let mut ast = Program::from_rule_with_includes(
+                program,
+                Some(Path::new("t.rosy")),
+                &mut IncludeTracker::default(),
+            )
+            .unwrap()
+            .expect("ast");
+            TypeResolver::resolve(&mut ast).expect("resolve");
+            ast.transpile(&mut TranspilationInputContext::default())
+                .map(|out| out.serialization)
+                .map_err(|errs| format!("{errs:?}"))
+        })
+    }
+
+    /// The ENDPLOOP variable's type decides the gather: a vector is a 1-D
+    /// gather, an untyped cell is gathered by its run-time rank, a typed
+    /// single value is refused (rosy-team/rosy#123 finding 43).
+    #[test]
+    fn endploop_variable_kinds() {
+        let ve = transpile_rosy(
+            "BEGIN;\n VARIABLE (RE) I;\n VARIABLE (VE) V;\n V := 1&2;\n PLOOP I 1 1;\n V := V&I;\n ENDPLOOP V;\nEND;\n",
+        )
+        .unwrap();
+        assert!(ve.contains("rosy_mpi_context.coordinate(&mut V,"), "{ve}");
+
+        let re = transpile_rosy(
+            "BEGIN;\n VARIABLE (RE) I;\n VARIABLE (RE) X;\n PLOOP I 1 1;\n X := I;\n ENDPLOOP X;\nEND;\n",
+        )
+        .unwrap_err();
+        assert!(
+            re.contains("Output variable 'X' for a PLOOP must be an array type, found '(RE)'"),
+            "{re}"
+        );
+    }
+
     #[test]
     fn fox_ploop_gather_is_one_call_per_array() {
         use crate::ast;
