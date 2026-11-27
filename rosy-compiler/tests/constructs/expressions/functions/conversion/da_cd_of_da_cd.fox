@@ -12,9 +12,12 @@
   imaginary) and CD(Z) = Z. Controls: DA(R), CD(R) with R = 2 are the
   identity x2. IMUNIT I gives I = i, so (3+4I)CD(1) + 1 = 1 + (3+4i)x1 and
   I*CD(2) = i x2.
+  V is only ever assigned a CD, so it is typed CD (the static path; Z
+  above is an untyped cell): DA(V) = 1 + 2x1, CD(V) = V, CONJ(V) = (1-2i)
+  + 2x1 - 3i x2.
 }
 BEGIN;
-VARIABLE NM 1; VARIABLE X 200; VARIABLE Y 200; VARIABLE Z 400; VARIABLE W 400; VARIABLE I 4; VARIABLE R 1;
+VARIABLE NM 1; VARIABLE X 200; VARIABLE Y 200; VARIABLE Z 400; VARIABLE W 400; VARIABLE I 4; VARIABLE R 1; VARIABLE V 400; VARIABLE YV 200; VARIABLE WV 400; VARIABLE CV 400;
 DAINI 3 2 0 NM;
 X := 2 + 3*DA(1) + 4*DA(2);
 Y := DA(X); WRITE 6 'DADA' Y;
@@ -28,6 +31,10 @@ W := CD(R); WRITE 6 'CDRE' W;
 IMUNIT I;
 Z := (3+4*I)*CD(1) + 1; WRITE 6 'IMU' Z;
 Z := I*CD(2); WRITE 6 'IMU2' Z;
+V := CM(1&2) + 2*CD(1) + CM(0&3)*CD(2);
+YV := DA(V); WRITE 6 'DAV' YV;
+WV := CD(V); WRITE 6 'CDV' WV;
+CV := CONJ(V); WRITE 6 'CONJV' CV;
 END;
 
 ======= expect
@@ -76,4 +83,21 @@ IMU
 IMU2
      I  COEFFICIENTS                           ORDER EXPONENTS
      1  0.000000000000000      1.000000000000000       1   0 1
+
+DAV
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   2.000000000000000       1   1 0
+     -----------------------------------
+CDV
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      2.000000000000000       0   0 0
+     2  2.000000000000000      0.000000000000000       1   1 0
+     3  0.000000000000000      3.000000000000000       1   0 1
+
+CONJV
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000     -2.000000000000000       0   0 0
+     2  2.000000000000000      0.000000000000000       1   1 0
+     3  0.000000000000000     -3.000000000000000       1   0 1
 

@@ -3,7 +3,9 @@
   (VARIABLE (DA) G), not DA arrays: rosy-team/rosy#123 findings 36 and 52
   (no AsDaDst for DA, rosy_dafset/rosy_dafilt took Vec<DA>; E0277/E0308).
   Reference: Intel COSY 10.2, the fox section below (probe fx_da_cells.fox),
-  same values as da_procs_cosy_cells.fox; by hand there.
+  same values as da_procs_cosy_cells.fox; by hand there. DER: Rosy's
+  in-place DADER on a plain DA variable (COSY's form DADER 1 G G in the
+  fox section): d/dx1 (3x1^2 + x2) = 6x1.
 }
 BEGIN;
 VARIABLE (RE) NM; VARIABLE (DA) G; VARIABLE (DA) H; VARIABLE (DA) T;
@@ -26,6 +28,8 @@ G := 2 + DA(1);
 DATRN G A C 1 1 G; WRITE 6 'TRNSAME' G;
 G := 3*DA(1)*DA(2) - DA(2);
 DAEST G 2 1 E; WRITE 6 'EST' E;
+G := 3*DA(1)*DA(1) + DA(2);
+DADER G 1; WRITE 6 'DER' G;
 END;
 
 ======= expect
@@ -60,6 +64,10 @@ TRNSAME
      -----------------------------------
 EST
  4.000000000000000
+DER
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   6.000000000000000       1   1 0
+     -----------------------------------
 
 ======= fox
 BEGIN;
@@ -83,4 +91,6 @@ G := 2 + DA(1);
 DATRN G A C 1 1 G; WRITE 6 'TRNSAME' G;
 G := 3*DA(1)*DA(2) - DA(2);
 DAEST G 2 1 E; WRITE 6 'EST' E;
+G := 3*DA(1)*DA(1) + DA(2);
+DADER 1 G G; WRITE 6 'DER' G;
 END;

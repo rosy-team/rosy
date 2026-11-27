@@ -1074,4 +1074,24 @@ mod tests {
         let v = flow(30.0, crate::taylor::DEFAULT_EPSILON).unwrap();
         assert_eq!(format!("{v:.2}"), "10686474581524.46");
     }
+
+    // COSY 10.2: DAINT 0 F G stops with "$$$ ERROR IN DAINT, VARIABLE
+    // NUMBER IS 0"; DAINT 3 F G with two variables crashes COSY (integer
+    // divide by zero, probe fx_da_errdaint3fg.fox). Rosy reports both as
+    // errors; the first and last valid numbers work.
+    #[test]
+    #[serial]
+    fn daint_variable_number_out_of_range_is_an_error() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let mut f = vec![DA::variable(1).unwrap()];
+        let zero = rosy_daint(&mut f.clone(), 0.0);
+        let three = rosy_daint(&mut f.clone(), 3.0);
+        let one = rosy_daint(&mut f.clone(), 1.0);
+        let two = rosy_daint(&mut f, 2.0);
+        cleanup_taylor();
+        assert!(zero.unwrap_err().to_string().contains("out of range"));
+        assert!(three.unwrap_err().to_string().contains("out of range"));
+        assert!(one.is_ok() && two.is_ok());
+    }
 }

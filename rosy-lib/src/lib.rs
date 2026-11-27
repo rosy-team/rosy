@@ -1441,3 +1441,45 @@ mod view_tests {
         }
     }
 }
+
+/// DA results stored into an untyped array (`Vec<RosyValue>`): element by
+/// element like `store_da_vec`, a "no result" (DADIU's 0) as the real 0,
+/// the rest of the array left alone. (COSY itself retypes the whole
+/// variable; Rosy keeps the array.)
+#[cfg(test)]
+mod da_store_tests {
+    use super::*;
+    use serial_test::serial;
+
+    #[test]
+    #[serial]
+    fn store_da_results_into_untyped_array() {
+        crate::taylor::cleanup_taylor();
+        crate::taylor::init_taylor(2, 1).unwrap();
+        let x = DA::variable(1).unwrap();
+        let mut arr = vec![RosyValue::RE(-7.0), RosyValue::RE(5.0), RosyValue::RE(9.0)];
+        arr.store_da_results(vec![None, Some(x.clone())]);
+        assert!(matches!(arr[0], RosyValue::RE(v) if v == 0.0));
+        assert!(matches!(&arr[1], RosyValue::DA(d) if *d == x));
+        assert!(matches!(arr[2], RosyValue::RE(v) if v == 9.0));
+        assert_eq!(arr.len(), 3);
+        let mut short = vec![RosyValue::RE(1.0)];
+        short.store_da_results(vec![Some(x.clone()), None]);
+        assert_eq!(short.len(), 2);
+        assert!(matches!(short[1], RosyValue::RE(v) if v == 0.0));
+        crate::taylor::cleanup_taylor();
+    }
+
+    // A plain DA variable as an in/out argument hands its value in.
+    #[test]
+    #[serial]
+    fn da_as_output_loads_its_value() {
+        crate::taylor::cleanup_taylor();
+        crate::taylor::init_taylor(2, 1).unwrap();
+        let x = DA::variable(1).unwrap();
+        let v = AsDaDst::load_da_vec(&x);
+        assert_eq!(v.len(), 1);
+        assert!(v[0] == x);
+        crate::taylor::cleanup_taylor();
+    }
+}

@@ -751,10 +751,14 @@ fn dacqlc_vec(
         }
     }
 
-    // Quadratic (Hessian) terms
-    hessian.resize_with(n, || vec![0.0; n]);
-    for row in hessian.iter_mut() {
-        row.resize(n, 0.0);
+    // Quadratic (Hessian) terms. COSY 10.2 writes the whole n x n block,
+    // zeros where n is above the number of variables.
+    if hessian.len() < n {
+        hessian.resize_with(n, || vec![0.0; n]);
+    }
+    for row in hessian.iter_mut().take(n) {
+        row.resize(n.max(row.len()), 0.0);
+        row[..n].fill(0.0);
     }
 
     for i in 0..n.min(config.num_vars) {
