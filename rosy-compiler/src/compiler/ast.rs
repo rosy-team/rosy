@@ -20,7 +20,8 @@
 //! | 2 | `&` `=` `#` `<` `>` `<=` `>=` |
 //! | 3 | `+` `-` |
 //! | 4 | `*` `/` |
-//! | 5 | `^` (right-assoc) |
+//! | 4 | unary `-` (COSY syntax: the tokens `-1 *`; Rosy syntax: prefix, below `^`) |
+//! | 5 | `^` (left-assoc, like COSY) |
 //! | 6 | `\|` `%` |
 //!
 //! ## FromRule Trait
@@ -55,19 +56,18 @@ pub fn parse_include(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error
     CosyParser::parse(Rule::fragment, source)
 }
 
-// Create a static PrattParser for expressions
-pub static PRATT_PARSER: std::sync::LazyLock<PrattParser<Rule>> = std::sync::LazyLock::new(|| {
+/// Operator table. Unary minus is `neg_op` (see `neg_expr` in rosy.pest).
+/// COSY syntax: COSY reads `-` as the tokens `-1 *`, so `neg_op` is an
+/// infix `*` after the `neg_sign` primary (-1): `X/-Y` = `X/-1*Y` = -6 and
+/// `2^-2` = `2^-1*2` = 1 for X=3, Y=2 (Intel COSY 10.2).
+/// Rosy syntax: `neg_op` is a prefix operator between `*` and `^`, the
+/// usual rule (`X/-Y` = -1.5, `2^-2` = 0.25). In both, `-X^2` = -(X^2)
+/// and `^` groups left to right as in COSY (`2^3^2` = 64).
+fn build_pratt_parser(cosy_syntax: bool) -> PrattParser<Rule> {
     use Rule::*;
     use pest::pratt_parser::{Assoc::*, Op};
 
-    // Precedence is defined from lowest to highest priority
-    // Following COSY INFINITY priorities:
-    // - Priority 2: Concatenation (&), Equality (=), Not-Equals (#), Less/Greater, comparison
-    // - Priority 3: Addition (+), Subtraction (-)
-    // - Priority 4: Multiplication (*), Division (/)
-    // - Priority 5: Exponentiation (^) - right-associative
-    // - Priority 6: Extraction (|), Derivation (%)
-    PrattParser::new()
+    let parser = PrattParser::new()
         // Lowest precedence (Priority 0): logical OR
         .op(Op::infix(or_op, Left))
         // Priority 1: logical AND (binds tighter than OR)
@@ -81,14 +81,38 @@ pub static PRATT_PARSER: std::sync::LazyLock<PrattParser<Rule>> = std::sync::Laz
             | Op::infix(lte, Left)
             | Op::infix(gte, Left))
         // Priority 3: Addition and Subtraction
-        .op(Op::infix(add, Left) | Op::infix(sub, Left))
-        // Priority 4: Multiplication and Division
-        .op(Op::infix(mult, Left) | Op::infix(div, Left))
-        // Priority 5: Exponentiation (right-associative, like math convention)
-        .op(Op::infix(pow, Right))
+        .op(Op::infix(add, Left) | Op::infix(sub, Left));
+    // Priority 4: Multiplication and Division (and COSY's unary `-1 *`)
+    let parser = if cosy_syntax {
+        parser.op(Op::infix(mult, Left) | Op::infix(div, Left) | Op::infix(neg_op, Left))
+    } else {
+        parser
+            .op(Op::infix(mult, Left) | Op::infix(div, Left))
+            .op(Op::prefix(neg_op))
+    };
+    parser
+        // Priority 5: Exponentiation, left to right like COSY: 2^3^2 = 64
+        .op(Op::infix(pow, Left))
         // Priority 6: Extraction (|) and Derivation (%)
         .op(Op::infix(extract, Left) | Op::infix(derive, Left))
-});
+}
+
+/// Pratt parser for Rosy syntax (`.rosy`).
+pub static PRATT_PARSER: std::sync::LazyLock<PrattParser<Rule>> =
+    std::sync::LazyLock::new(|| build_pratt_parser(false));
+
+/// Pratt parser for COSY syntax (`.fox`).
+pub static PRATT_PARSER_COSY: std::sync::LazyLock<PrattParser<Rule>> =
+    std::sync::LazyLock::new(|| build_pratt_parser(true));
+
+/// The operator table for the current file's syntax.
+pub fn pratt_parser() -> &'static PrattParser<Rule> {
+    if syntax_config::is_cosy_syntax() {
+        &PRATT_PARSER_COSY
+    } else {
+        &PRATT_PARSER
+    }
+}
 
 pub trait FromRule: Sized {
     fn from_rule(pair: pest::iterators::Pair<Rule>) -> Result<Option<Self>>;

@@ -404,13 +404,15 @@ term = _{
     variable_identifier |
     "(" ~ WHITESPACE* ~ expr ~ WHITESPACE* ~ ")" }
 
-// Unary negation (prefix minus). Binds to a single term so that `-A*B + C`
-// parses as `(-A)*B + C`, matching standard math precedence and COSY
-// semantics. Expr::from_rule transparently handles both `expr` pairs
-// (with into_inner-yielded primaries+infixes) and bare primary pairs
-// (neg_expr's operand) by routing both through a single PRATT_PARSER call
-// — see expressions/mod.rs.
-neg_expr = { "-" ~ term }
+// Unary minus. COSY reads it as the two tokens `-1 *`, so it has the
+// priority of `*`: `-X^2` is -(X^2), and in COSY syntax `X/-Y` is
+// `X/-1*Y` and `2^-2` is `2^-1*2` (Intel COSY 10.2). `neg_sign` (empty,
+// standing for the -1) and `neg_op` (the `*`) are spliced into the
+// operator sequence by Expr::from_rule; in Rosy syntax `neg_op` is a
+// prefix operator between `*` and `^` instead (see ast.rs).
+neg_expr = { neg_sign ~ neg_op ~ term }
+neg_sign = { &"-" }
+neg_op = { "-" }
 
 // Boolean literals
 boolean = { ^"TRUE" | ^"FALSE" }
