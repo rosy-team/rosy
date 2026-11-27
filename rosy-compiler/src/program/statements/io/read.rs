@@ -162,4 +162,21 @@ impl Transpile for ReadStatement {
     }
 }
 
-impl TranspileableStatement for ReadStatement {}
+impl TranspileableStatement for ReadStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.identifier.name,
+            self.identifier.num_index_dimensions(),
+            rosy_lib::RosyType::ANY(),
+            "READ dest: a real or a string, by the text (COSY cell)",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

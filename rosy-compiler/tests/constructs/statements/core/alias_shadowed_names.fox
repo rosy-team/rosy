@@ -1,0 +1,114 @@
+{ By-reference aliasing where names are shadowed (rosy-team/rosy#123
+  finding 9), the cases where Rosy renames a variable internally:
+  - P A W: formal A shadows global A, which P reaches through INCA.
+    P X X: INCA makes global A 6, formal A (X) 2, W:=W*10 -> X 20.
+  - Q U B: formal B shadows global B, which Q reaches through INCB. Rosy
+    spells such a formal __loc_B and can't make it another name for X, so
+    this call keeps copy-in/copy-out; the body only reads B before INCB
+    and only writes B, so the copy gives COSY's values (X 10, B 6).
+  - PG G K: formal G shadows global G; K is passed the global G, which PG
+    also reaches through INCG and SHOWG. PG Z G: INCG -> G 2, SHOWG 2,
+    K:=K*10 -> G 20, SHOWG 20, formal G (Z) -> 101.
+  - RK, whose local H Rosy keeps apart from the global H (COSY's RK step
+    vs curvature): RK X X -> 60; RK X H writes the global H through V
+    (CURVH prints 2, then 20).
+  - PC U V, where U is untyped (ANY: PC S X passes a string) and V a
+    real: PC X X still shares X, so PC_U prints 10 after V:=V*10.
+  Formals are named apart from the globals except where shadowing is
+  the point: a formal that shadows any global is renamed by Rosy, and an
+  aliased one keeps copy-in/copy-out (as for Q).
+  Non-aliased controls after each. Expected values: Intel COSY 10.2 run of
+  this program (Metis, Nov 27 2026); layout is Rosy's (one leading blank
+  before a real, no trailing blanks). }
+BEGIN;
+VARIABLE A 1; VARIABLE B 1; VARIABLE G 1; VARIABLE H 1; VARIABLE S 80;
+VARIABLE X 1; VARIABLE Y 1; VARIABLE Z 1;
+PROCEDURE INCA; A := A+1; ENDPROCEDURE;
+PROCEDURE INCB; B := B+1; ENDPROCEDURE;
+PROCEDURE INCG; G := G+1; ENDPROCEDURE;
+PROCEDURE SHOWG; WRITE 6 'SHOWG' G; ENDPROCEDURE;
+PROCEDURE CURVH; WRITE 6 'CURVH' H; ENDPROCEDURE;
+PROCEDURE P A W; INCA; A := A+1; W := W*10; ENDPROCEDURE;
+PROCEDURE Q U B; WRITE 6 'Q_B_IN' B; INCB; B := B*10; ENDPROCEDURE;
+PROCEDURE PG G K; INCG; SHOWG; K := K*10; SHOWG; G := G+100; ENDPROCEDURE;
+PROCEDURE RK U V; VARIABLE H 1; H := 5; CURVH; U := U+H; V := V*10; CURVH;
+  ENDPROCEDURE;
+PROCEDURE PC U V; V := V*10; WRITE 6 'PC_U' U; ENDPROCEDURE;
+A := 5; X := 1; P X X; WRITE 6 'P_XX' X A;
+A := 5; X := 1; Y := 1; P X Y; WRITE 6 'P_XY' X Y A;
+B := 5; X := 1; Q X X; WRITE 6 'Q_XX' X B;
+B := 5; X := 1; Y := 1; Q X Y; WRITE 6 'Q_XY' X Y B;
+G := 1; Z := 1; PG Z G; WRITE 6 'PG_ZG' Z G;
+G := 1; Z := 1; Y := 1; PG Z Y; WRITE 6 'PG_ZY' Z Y G;
+H := 2; X := 1; RK X X; WRITE 6 'RK_XX' X H;
+H := 2; X := 1; Y := 1; RK X Y; WRITE 6 'RK_XY' X Y H;
+H := 2; X := 1; RK X H; WRITE 6 'RK_XH' X H;
+S := 'str'; X := 1; PC S X; WRITE 6 'PC_SX' S X;
+X := 1; PC X X; WRITE 6 'PC_XX' X;
+END;
+
+======= expect
+P_XX
+ 20.00000000000000
+ 6.000000000000000
+P_XY
+ 2.000000000000000
+ 10.00000000000000
+ 6.000000000000000
+Q_B_IN
+ 1.000000000000000
+Q_XX
+ 10.00000000000000
+ 6.000000000000000
+Q_B_IN
+ 1.000000000000000
+Q_XY
+ 1.000000000000000
+ 10.00000000000000
+ 6.000000000000000
+SHOWG
+ 2.000000000000000
+SHOWG
+ 20.00000000000000
+PG_ZG
+ 101.0000000000000
+ 20.00000000000000
+SHOWG
+ 2.000000000000000
+SHOWG
+ 2.000000000000000
+PG_ZY
+ 101.0000000000000
+ 10.00000000000000
+ 2.000000000000000
+CURVH
+ 2.000000000000000
+CURVH
+ 2.000000000000000
+RK_XX
+ 60.00000000000000
+ 2.000000000000000
+CURVH
+ 2.000000000000000
+CURVH
+ 2.000000000000000
+RK_XY
+ 6.000000000000000
+ 10.00000000000000
+ 2.000000000000000
+CURVH
+ 2.000000000000000
+CURVH
+ 20.00000000000000
+RK_XH
+ 6.000000000000000
+ 20.00000000000000
+PC_U
+str
+PC_SX
+str
+ 10.00000000000000
+PC_U
+ 10.00000000000000
+PC_XX
+ 10.00000000000000

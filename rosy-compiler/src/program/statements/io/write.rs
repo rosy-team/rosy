@@ -153,6 +153,10 @@ impl TranspileableStatement for WriteStatement {
                     "...while discovering function call dependencies in WRITE statement",
                 )));
             }
+            // `WRITE 6 TYPE(Y)` reads Y's runtime kind, and `WRITE 6 Y`
+            // prints it: a DA holding 7 is not printed as 7.
+            resolver.note_type_probes(expr, ctx);
+            resolver.note_observed(expr, ctx);
         }
         Some(Ok(()))
     }

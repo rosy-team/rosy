@@ -14,10 +14,8 @@
   file.
   Expected output: Intel COSY 10.2 running this program (fox section),
   written in Rosy's print layout; checked line by line against COSY's
-  output, every value agrees and the only differences are layout: the
-  leading blank of reals and LO (finding 16), the sign of a negative vector
-  element detached from its digits (finding 16), and one more blank before
-  the DA coefficient 0.5 in Rosy's DA table. }
+  output, every value agrees and the only difference is layout: the
+  leading blank of reals and LO (finding 16). }
 BEGIN;
 VARIABLE A 400; VARIABLE I 1;
 VARIABLE X 1; VARIABLE L 1; VARIABLE C 2; VARIABLE V 10; VARIABLE S 80;
@@ -69,7 +67,7 @@ TRUE
  4.000000000000000
  ( -1.50000000     , -2.00000000     )
  5.000000000000000
-   10.00000    -  20.00000      0.1250000    
+   10.00000      -20.00000      0.1250000
  2.000000000000000
 AbC d
  2.000000000000000
@@ -96,15 +94,15 @@ it's "q"
      1  1.500000000000000      0.000000000000000       0   0 0  0
      2  2.000000000000000      0.000000000000000       1   1 0  0
      3  0.000000000000000      3.000000000000000       1   0 1  0
-     4  0.5000000000000000     -1.000000000000000       2   1 0  1
-                                      
+     4 0.5000000000000000     -1.000000000000000       2   1 0  1
+
 part 2: typed cells
  1.500000000000000
 -.3333333333333333
 FALSE
 TRUE
  ( -1.50000000     , -2.00000000     )
-   10.00000    -  20.00000      0.1250000    
+   10.00000      -20.00000      0.1250000
 <AbC d>
 <>
 <it's "q">
@@ -124,8 +122,8 @@ TRUE
      1  1.500000000000000      0.000000000000000       0   0 0  0
      2  2.000000000000000      0.000000000000000       1   1 0  0
      3  0.000000000000000      3.000000000000000       1   0 1  0
-     4  0.5000000000000000     -1.000000000000000       2   1 0  1
-                                      
+     4 0.5000000000000000     -1.000000000000000       2   1 0  1
+
 part 3: writing
 1244
 same bytes as COSY
@@ -147,10 +145,8 @@ same bytes as COSY
   file.
   Expected output: Intel COSY 10.2 running this program (fox section),
   written in Rosy's print layout; checked line by line against COSY's
-  output, every value agrees and the only differences are layout: the
-  leading blank of reals and LO (finding 16), the sign of a negative vector
-  element detached from its digits (finding 16), and one more blank before
-  the DA coefficient 0.5 in Rosy's DA table. }
+  output, every value agrees and the only difference is layout: the
+  leading blank of reals and LO (finding 16). }
 BEGIN;
 VARIABLE A 400; VARIABLE I 1;
 VARIABLE X 1; VARIABLE L 1; VARIABLE C 2; VARIABLE V 10; VARIABLE S 80;

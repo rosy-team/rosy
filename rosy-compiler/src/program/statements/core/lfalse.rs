@@ -99,4 +99,21 @@ impl Transpile for LfalseStatement {
     }
 }
 
-impl TranspileableStatement for LfalseStatement {}
+impl TranspileableStatement for LfalseStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.identifier.name,
+            self.identifier.num_index_dimensions(),
+            rosy_lib::RosyType::LO(),
+            "LFALSE dest: a logical",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

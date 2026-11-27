@@ -149,13 +149,23 @@ impl Transpile for SubstrStatement {
     let __substr_last = rosy_as_usize(&({}));
     {}{} = __substr_src.get((__substr_first - 1)..__substr_last)
         .unwrap_or("")
-        .to_string();
+        .to_string(){};
 }}"#,
             source_output.as_ref(),
             first_output.as_value(),
             last_output.as_value(),
             dereference,
             dest_output.serialization,
+            // An ANY cell takes the string as a RosyValue.
+            if context
+                .variables
+                .get(&self.dest.name)
+                .is_some_and(|v| v.data.r#type.is_any())
+            {
+                ".into()"
+            } else {
+                ""
+            },
         );
 
         Ok(TranspilationOutput {
@@ -166,4 +176,21 @@ impl Transpile for SubstrStatement {
     }
 }
 
-impl TranspileableStatement for SubstrStatement {}
+impl TranspileableStatement for SubstrStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.dest.name,
+            self.dest.num_index_dimensions(),
+            rosy_lib::RosyType::ST(),
+            "SUBSTR dest: a string",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}
