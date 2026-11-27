@@ -63,6 +63,12 @@ fn parse_width_decimals(spec: &str) -> (usize, usize) {
 
 fn parse_f_format(spec: &str, value: f64) -> String {
     let (width, decimals) = parse_width_decimals(spec);
+    // Intel Fortran writes negative zero without its sign (`0.0000`), and a
+    // NaN or infinity as its name right-justified in the field.
+    let value = if value == 0.0 { 0.0 } else { value };
+    if let Some(text) = non_finite_text(value) {
+        return format!("{text:>width$}");
+    }
     if width > 0 {
         format!(
             "{:>width$.decimals$}",
@@ -91,29 +97,21 @@ fn parse_d_format(spec: &str, value: f64) -> String {
     }
 }
 
+// COSY's RECST hands E and G formats to Fortran (`WRITE(C,FORM) A`, in
+// REWSTO) and keeps the text up to its last non-blank (ILAST), so these follow
+// Intel Fortran's E and G editing, with trailing blanks dropped.
 fn parse_e_format(spec: &str, value: f64) -> String {
     let (width, decimals) = parse_width_decimals(spec);
-    if width > 0 {
-        format!(
-            "{:>width$.decimals$E}",
-            value,
-            width = width,
-            decimals = decimals
-        )
-    } else {
-        format!("{:.decimals$E}", value, decimals = decimals)
-    }
+    fortran_e(value, width, decimals, None)
+        .trim_end()
+        .to_string()
 }
 
 fn parse_g_format(spec: &str, value: f64) -> String {
-    let (_width, decimals) = parse_width_decimals(spec);
-    let abs_val = value.abs();
-    // Use fixed-point if the value is in a reasonable range, otherwise scientific
-    if abs_val == 0.0 || (abs_val >= 0.1 && abs_val < 10f64.powi(decimals as i32)) {
-        parse_f_format(spec, value)
-    } else {
-        parse_e_format(spec, value)
-    }
+    let (width, decimals) = parse_width_decimals(spec);
+    fortran_g(value, width, decimals, None)
+        .trim_end()
+        .to_string()
 }
 
 /// The text Intel Fortran writes for a value that is not a finite number.
