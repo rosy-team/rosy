@@ -545,11 +545,16 @@ impl Transpile for FunctionStatement {
 
         // Alias variants: see the matching block in procedure.rs.
         if let Some(variant_base) = variant_base.filter(|_| errors.is_empty()) {
+            let capture_types = context
+                .functions
+                .get(&self.name)
+                .map(|c| c.requested_types.clone())
+                .unwrap_or_default();
             for pattern in patterns {
                 let Some(mut vctx) = alias_variant_context(
                     &variant_base,
                     &resolved_arg_data,
-                    &requested_variables,
+                    &capture_types,
                     &pattern,
                 ) else {
                     continue;

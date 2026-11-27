@@ -479,11 +479,16 @@ impl Transpile for ProcedureStatement {
         // body, with each aliased formal spelled as the cell it shares, so
         // a write through one name is seen through the other at once.
         if let Some(variant_base) = variant_base.filter(|_| errors.is_empty()) {
+            let capture_types = context
+                .procedures
+                .get(&self.name)
+                .map(|c| c.requested_types.clone())
+                .unwrap_or_default();
             for pattern in patterns {
                 let Some(mut vctx) = alias_variant_context(
                     &variant_base,
                     &resolved_arg_data,
-                    &requested_variables,
+                    &capture_types,
                     &pattern,
                 ) else {
                     continue;
