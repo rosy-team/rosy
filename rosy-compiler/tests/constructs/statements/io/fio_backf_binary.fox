@@ -1,0 +1,77 @@
+{ REWF and BACKF on binary units (rosy-team/rosy#123 findings 18, 19).
+  COSY writes a real with WRITEB as three Fortran records (magic, header,
+  value: 48 bytes).  WRITEB; REWF; CLOSEF must keep the 144 bytes (Rosy
+  left 0); a WRITEB after one READB replaces the rest.  BACKF steps back
+  one Fortran record, not one COSY value, as COSY does: after WRITEB 1,
+  WRITEB 2, BACKF, WRITEB 4 the file holds 1, the first two records of 2
+  and then 4 (124 bytes; Rosy searched for newline bytes instead).  BACKF
+  after a single WRITEB, three times, keeps the record.
+  (COSY's READB after such a BACKF stops with "COSY BINARY DATA IS
+  INCOMPATIBLE"; that error path is a unit test in rosy-lib.)
+  Expected output: Intel COSY 10.2 running this program (fox section);
+  od's spacing differs between GNU and BSD, so runs of blanks are squeezed. }
+BEGIN;
+VARIABLE X 10; VARIABLE Y 10; VARIABLE A 10; VARIABLE B 10; VARIABLE C 10; VARIABLE D 10;
+A := 1; B := 2; C := 3; D := 4;
+OPENFB 21 'test_fio_b.bin' 'UNKNOWN'; WRITEB 21 A; WRITEB 21 B; WRITEB 21 C; REWF 21; CLOSEF 21;
+OS 'wc -c < test_fio_b.bin | tr -d " "';
+OPENFB 21 'test_fio_b.bin' 'UNKNOWN'; READB 21 X; WRITEB 21 D; CLOSEF 21;
+OS 'wc -c < test_fio_b.bin | tr -d " "';
+OPENFB 21 'test_fio_b.bin' 'OLD'; READB 21 X; READB 21 Y; CLOSEF 21;
+IF X=1; WRITE 6 'first is 1'; ENDIF;
+IF Y=4; WRITE 6 'second is 4'; ENDIF;
+OPENFB 21 'test_fio_b.bin' 'REPLACE'; WRITEB 21 A; WRITEB 21 B; BACKF 21; WRITEB 21 D; CLOSEF 21;
+OS 'od -A d -t x1 test_fio_b.bin | sed "s/  */ /g"';
+OPENFB 21 'test_fio_b.bin' 'REPLACE'; WRITEB 21 A; BACKF 21; BACKF 21; BACKF 21; CLOSEF 21;
+OS 'od -A d -t x1 test_fio_b.bin | sed "s/  */ /g"';
+OS 'rm -f test_fio_b.bin';
+END;
+
+======= expect
+144
+96
+first is 1
+second is 4
+0000000 04 00 00 00 cb 10 03 00 04 00 00 00 08 00 00 00
+0000016 01 00 00 00 01 00 00 00 08 00 00 00 0c 00 00 00
+0000032 00 00 00 00 00 00 00 00 00 00 f0 3f 0c 00 00 00
+0000048 04 00 00 00 cb 10 03 00 04 00 00 00 08 00 00 00
+0000064 01 00 00 00 01 00 00 00 08 00 00 00 04 00 00 00
+0000080 cb 10 03 00 04 00 00 00 08 00 00 00 01 00 00 00
+0000096 01 00 00 00 08 00 00 00 0c 00 00 00 00 00 00 00
+0000112 00 00 00 00 00 00 10 40 0c 00 00 00
+0000124
+0000000 04 00 00 00 cb 10 03 00 04 00 00 00 08 00 00 00
+0000016 01 00 00 00 01 00 00 00 08 00 00 00 0c 00 00 00
+0000032 00 00 00 00 00 00 00 00 00 00 f0 3f 0c 00 00 00
+0000048
+
+======= fox
+{ REWF and BACKF on binary units (rosy-team/rosy#123 findings 18, 19).
+  COSY writes a real with WRITEB as three Fortran records (magic, header,
+  value: 48 bytes).  WRITEB; REWF; CLOSEF must keep the 144 bytes (Rosy
+  left 0); a WRITEB after one READB replaces the rest.  BACKF steps back
+  one Fortran record, not one COSY value, as COSY does: after WRITEB 1,
+  WRITEB 2, BACKF, WRITEB 4 the file holds 1, the first two records of 2
+  and then 4 (124 bytes; Rosy searched for newline bytes instead).  BACKF
+  after a single WRITEB, three times, keeps the record.
+  (COSY's READB after such a BACKF stops with "COSY BINARY DATA IS
+  INCOMPATIBLE"; that error path is a unit test in rosy-lib.)
+  Expected output: Intel COSY 10.2 running this program (fox section);
+  od's spacing differs between GNU and BSD, so runs of blanks are squeezed. }
+BEGIN;
+VARIABLE X 10; VARIABLE Y 10; VARIABLE A 10; VARIABLE B 10; VARIABLE C 10; VARIABLE D 10;
+A := 1; B := 2; C := 3; D := 4;
+OPENFB 21 'test_fio_b.bin' 'UNKNOWN'; WRITEB 21 A; WRITEB 21 B; WRITEB 21 C; REWF 21; CLOSEF 21;
+OS 'wc -c < test_fio_b.bin | tr -d " "';
+OPENFB 21 'test_fio_b.bin' 'UNKNOWN'; READB 21 X; WRITEB 21 D; CLOSEF 21;
+OS 'wc -c < test_fio_b.bin | tr -d " "';
+OPENFB 21 'test_fio_b.bin' 'OLD'; READB 21 X; READB 21 Y; CLOSEF 21;
+IF X=1; WRITE 6 'first is 1'; ENDIF;
+IF Y=4; WRITE 6 'second is 4'; ENDIF;
+OPENFB 21 'test_fio_b.bin' 'REPLACE'; WRITEB 21 A; WRITEB 21 B; BACKF 21; WRITEB 21 D; CLOSEF 21;
+OS 'od -A d -t x1 test_fio_b.bin | sed "s/  */ /g"';
+OPENFB 21 'test_fio_b.bin' 'REPLACE'; WRITEB 21 A; BACKF 21; BACKF 21; BACKF 21; CLOSEF 21;
+OS 'od -A d -t x1 test_fio_b.bin | sed "s/  */ /g"';
+OS 'rm -f test_fio_b.bin';
+END;

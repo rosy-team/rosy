@@ -1,0 +1,106 @@
+{ REWF and the end of a written file (rosy-team/rosy#123 finding 18).
+  A Fortran sequential file ends after the last record WRITTEN: REWF or
+  CLOSEF after writing keeps every record; a write after REWF or after a
+  READ replaces everything from there on.  Rosy used to cut the file at the
+  descriptor's position at close, so WRITE; REWF; CLOSEF emptied the file.
+  Covers REWF after 0, 1 and 3 writes on an 'UNKNOWN' unit over an existing
+  5-record file, REWF on a 'REPLACE' unit, and write/rewind/read/write
+  (the file ends after C: the next read finds the end, not old data).
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1; VARIABLE K 1;
+PROCEDURE MK5; { a fresh file holding L1..L5 }
+  OPENF 22 'test_fio_rw.txt' 'REPLACE';
+  WRITE 22 'L1'; WRITE 22 'L2'; WRITE 22 'L3'; WRITE 22 'L4'; WRITE 22 'L5';
+  CLOSEF 22;
+ENDPROCEDURE;
+PROCEDURE SHOW T;
+  WRITE 6 T;
+  OS 'wc -c < test_fio_rw.txt | tr -d " "; tr "\n" " " < test_fio_rw.txt; echo';
+ENDPROCEDURE;
+S := '';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN'; REWF 21; CLOSEF 21;
+SHOW 'unknown: rewf after 0 writes';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN'; WRITE 21 'W1'; REWF 21; CLOSEF 21;
+SHOW 'unknown: rewf after 1 write';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN'; WRITE 21 'W1'; WRITE 21 'W2'; WRITE 21 'W3'; REWF 21; CLOSEF 21;
+SHOW 'unknown: rewf after 3 writes';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN'; WRITE 21 'W1'; WRITE 21 'W2'; WRITE 21 'W3'; REWF 21;
+SHOW 'unknown: 3 writes, rewf, still open';
+CLOSEF 21;
+OPENF 21 'test_fio_rw.txt' 'REPLACE'; WRITE 21 'R1'; WRITE 21 'R2'; REWF 21; CLOSEF 21;
+SHOW 'replace: 2 writes, rewf';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN';
+WRITE 21 'A'; WRITE 21 'B'; REWF 21; READ 21 S; WRITE 6 'read '&S;
+WRITE 21 'C'; REWF 21; READ 21 S; WRITE 6 'read '&S; READ 21 S; WRITE 6 'read '&S;
+READS 21 S; WRITE 6 'then <'&S&'>';
+CLOSEF 21;
+SHOW 'unknown: A B rewf read C rewf read read';
+OS 'rm -f test_fio_rw.txt';
+END;
+
+======= expect
+unknown: rewf after 0 writes
+15
+L1 L2 L3 L4 L5 
+unknown: rewf after 1 write
+3
+W1 
+unknown: rewf after 3 writes
+9
+W1 W2 W3 
+unknown: 3 writes, rewf, still open
+9
+W1 W2 W3 
+replace: 2 writes, rewf
+6
+R1 R2 
+read A
+read A
+read C
+then <>
+unknown: A B rewf read C rewf read read
+4
+A C 
+
+======= fox
+{ REWF and the end of a written file (rosy-team/rosy#123 finding 18).
+  A Fortran sequential file ends after the last record WRITTEN: REWF or
+  CLOSEF after writing keeps every record; a write after REWF or after a
+  READ replaces everything from there on.  Rosy used to cut the file at the
+  descriptor's position at close, so WRITE; REWF; CLOSEF emptied the file.
+  Covers REWF after 0, 1 and 3 writes on an 'UNKNOWN' unit over an existing
+  5-record file, REWF on a 'REPLACE' unit, and write/rewind/read/write
+  (the file ends after C: the next read finds the end, not old data).
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1; VARIABLE K 1;
+PROCEDURE MK5; { a fresh file holding L1..L5 }
+  OPENF 22 'test_fio_rw.txt' 'REPLACE';
+  WRITE 22 'L1'; WRITE 22 'L2'; WRITE 22 'L3'; WRITE 22 'L4'; WRITE 22 'L5';
+  CLOSEF 22;
+ENDPROCEDURE;
+PROCEDURE SHOW T;
+  WRITE 6 T;
+  OS 'wc -c < test_fio_rw.txt | tr -d " "; tr "\n" " " < test_fio_rw.txt; echo';
+ENDPROCEDURE;
+S := '';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN'; REWF 21; CLOSEF 21;
+SHOW 'unknown: rewf after 0 writes';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN'; WRITE 21 'W1'; REWF 21; CLOSEF 21;
+SHOW 'unknown: rewf after 1 write';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN'; WRITE 21 'W1'; WRITE 21 'W2'; WRITE 21 'W3'; REWF 21; CLOSEF 21;
+SHOW 'unknown: rewf after 3 writes';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN'; WRITE 21 'W1'; WRITE 21 'W2'; WRITE 21 'W3'; REWF 21;
+SHOW 'unknown: 3 writes, rewf, still open';
+CLOSEF 21;
+OPENF 21 'test_fio_rw.txt' 'REPLACE'; WRITE 21 'R1'; WRITE 21 'R2'; REWF 21; CLOSEF 21;
+SHOW 'replace: 2 writes, rewf';
+MK5; OPENF 21 'test_fio_rw.txt' 'UNKNOWN';
+WRITE 21 'A'; WRITE 21 'B'; REWF 21; READ 21 S; WRITE 6 'read '&S;
+WRITE 21 'C'; REWF 21; READ 21 S; WRITE 6 'read '&S; READ 21 S; WRITE 6 'read '&S;
+READS 21 S; WRITE 6 'then <'&S&'>';
+CLOSEF 21;
+SHOW 'unknown: A B rewf read C rewf read read';
+OS 'rm -f test_fio_rw.txt';
+END;

@@ -1,0 +1,99 @@
+{ BACKF on text files (rosy-team/rosy#123 finding 19).
+  BACKF steps back one record; a WRITE after it replaces that record and
+  everything after.  Rosy ignored BACKF on units opened only for writing
+  ('REPLACE', 'NEW'): A B C BACKF D gave A B C D, COSY gives A B D.
+  Covers BACKF once and twice after writes, BACKF then CLOSEF (records
+  stay), BACKF at the first record, twice in a row after reads, after a
+  read that met the end of the file (steps back over the end mark only),
+  more BACKFs than records, and BACKF then WRITE on an 'UNKNOWN' unit.
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1;
+PROCEDURE SHOW T; WRITE 6 T; OS 'tr "\n" " " < test_fio_bf.txt; echo'; ENDPROCEDURE;
+S := '';
+OPENF 21 'test_fio_bf.txt' 'REPLACE'; WRITE 21 'A'; WRITE 21 'B'; WRITE 21 'C'; BACKF 21; WRITE 21 'D'; CLOSEF 21;
+SHOW 'replace: A B C backf D';
+OPENF 21 'test_fio_bf.txt' 'REPLACE'; WRITE 21 'A'; WRITE 21 'B'; WRITE 21 'C'; BACKF 21; BACKF 21; WRITE 21 'D'; CLOSEF 21;
+SHOW 'replace: A B C backf backf D';
+OS 'rm -f test_fio_bf.txt';
+OPENF 21 'test_fio_bf.txt' 'NEW'; WRITE 21 'A'; WRITE 21 'B'; BACKF 21; WRITE 21 'D'; CLOSEF 21;
+SHOW 'new: A B backf D';
+OPENF 21 'test_fio_bf.txt' 'UNKNOWN'; WRITE 21 'A'; WRITE 21 'B'; WRITE 21 'C'; BACKF 21; CLOSEF 21;
+SHOW 'unknown: A B C backf close';
+OPENF 21 'test_fio_bf.txt' 'REPLACE'; WRITE 21 'A'; BACKF 21; BACKF 21; WRITE 21 'E'; CLOSEF 21;
+SHOW 'replace: A backf backf E';
+OPENF 21 'test_fio_bf.txt' 'REPLACE'; WRITE 21 'r1'; WRITE 21 'r2'; WRITE 21 'r3'; WRITE 21 'r4'; CLOSEF 21;
+OPENF 21 'test_fio_bf.txt' 'OLD';
+BACKF 21; READ 21 S; WRITE 6 'backf at the start: '&S;
+BACKF 21; READ 21 S; WRITE 6 'backf after 1: '&S;
+READ 21 S; READ 21 S; BACKF 21; BACKF 21; READ 21 S; WRITE 6 'after 3, backf twice: '&S;
+READ 21 S; READ 21 S; READS 21 S; WRITE 6 'at the end: <'&S&'>';
+BACKF 21; READS 21 S; WRITE 6 'backf at the end: <'&S&'>';
+BACKF 21; BACKF 21; READ 21 S; WRITE 6 'then backf twice: '&S;
+BACKF 21; BACKF 21; BACKF 21; BACKF 21; BACKF 21; READ 21 S; WRITE 6 'many backf: '&S;
+CLOSEF 21;
+OPENF 21 'test_fio_bf.txt' 'UNKNOWN'; READ 21 S; READ 21 S; BACKF 21; WRITE 21 'Z'; CLOSEF 21;
+SHOW 'unknown: read read backf Z';
+OS 'rm -f test_fio_bf.txt';
+END;
+
+======= expect
+replace: A B C backf D
+A B D 
+replace: A B C backf backf D
+A D 
+new: A B backf D
+A D 
+unknown: A B C backf close
+A B C 
+replace: A backf backf E
+E 
+backf at the start: r1
+backf after 1: r1
+after 3, backf twice: r2
+at the end: <>
+backf at the end: <>
+then backf twice: r4
+many backf: r1
+unknown: read read backf Z
+r1 Z 
+
+======= fox
+{ BACKF on text files (rosy-team/rosy#123 finding 19).
+  BACKF steps back one record; a WRITE after it replaces that record and
+  everything after.  Rosy ignored BACKF on units opened only for writing
+  ('REPLACE', 'NEW'): A B C BACKF D gave A B C D, COSY gives A B D.
+  Covers BACKF once and twice after writes, BACKF then CLOSEF (records
+  stay), BACKF at the first record, twice in a row after reads, after a
+  read that met the end of the file (steps back over the end mark only),
+  more BACKFs than records, and BACKF then WRITE on an 'UNKNOWN' unit.
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1;
+PROCEDURE SHOW T; WRITE 6 T; OS 'tr "\n" " " < test_fio_bf.txt; echo'; ENDPROCEDURE;
+S := '';
+OPENF 21 'test_fio_bf.txt' 'REPLACE'; WRITE 21 'A'; WRITE 21 'B'; WRITE 21 'C'; BACKF 21; WRITE 21 'D'; CLOSEF 21;
+SHOW 'replace: A B C backf D';
+OPENF 21 'test_fio_bf.txt' 'REPLACE'; WRITE 21 'A'; WRITE 21 'B'; WRITE 21 'C'; BACKF 21; BACKF 21; WRITE 21 'D'; CLOSEF 21;
+SHOW 'replace: A B C backf backf D';
+OS 'rm -f test_fio_bf.txt';
+OPENF 21 'test_fio_bf.txt' 'NEW'; WRITE 21 'A'; WRITE 21 'B'; BACKF 21; WRITE 21 'D'; CLOSEF 21;
+SHOW 'new: A B backf D';
+OPENF 21 'test_fio_bf.txt' 'UNKNOWN'; WRITE 21 'A'; WRITE 21 'B'; WRITE 21 'C'; BACKF 21; CLOSEF 21;
+SHOW 'unknown: A B C backf close';
+OPENF 21 'test_fio_bf.txt' 'REPLACE'; WRITE 21 'A'; BACKF 21; BACKF 21; WRITE 21 'E'; CLOSEF 21;
+SHOW 'replace: A backf backf E';
+OPENF 21 'test_fio_bf.txt' 'REPLACE'; WRITE 21 'r1'; WRITE 21 'r2'; WRITE 21 'r3'; WRITE 21 'r4'; CLOSEF 21;
+OPENF 21 'test_fio_bf.txt' 'OLD';
+BACKF 21; READ 21 S; WRITE 6 'backf at the start: '&S;
+BACKF 21; READ 21 S; WRITE 6 'backf after 1: '&S;
+READ 21 S; READ 21 S; BACKF 21; BACKF 21; READ 21 S; WRITE 6 'after 3, backf twice: '&S;
+READ 21 S; READ 21 S; READS 21 S; WRITE 6 'at the end: <'&S&'>';
+BACKF 21; READS 21 S; WRITE 6 'backf at the end: <'&S&'>';
+BACKF 21; BACKF 21; READ 21 S; WRITE 6 'then backf twice: '&S;
+BACKF 21; BACKF 21; BACKF 21; BACKF 21; BACKF 21; READ 21 S; WRITE 6 'many backf: '&S;
+CLOSEF 21;
+OPENF 21 'test_fio_bf.txt' 'UNKNOWN'; READ 21 S; READ 21 S; BACKF 21; WRITE 21 'Z'; CLOSEF 21;
+SHOW 'unknown: read read backf Z';
+OS 'rm -f test_fio_bf.txt';
+END;

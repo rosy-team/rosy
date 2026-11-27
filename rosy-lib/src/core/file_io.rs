@@ -6,13 +6,14 @@
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Mutex;
 
 /// Global file handle registry, mapping unit numbers to open file handles.
 static FILE_REGISTRY: Mutex<Option<HashMap<u64, FileHandle>>> = Mutex::new(None);
 
-/// Bytes a file's writer holds before it writes them out.
+/// Bytes a file's writer holds before it writes them out, and bytes read
+/// ahead at a time.
 ///
 /// Writes are buffered, as Fortran's are: one line is not one system call.
 /// A file's data reaches it when it is closed, before anything reads or
@@ -21,57 +22,315 @@ static FILE_REGISTRY: Mutex<Option<HashMap<u64, FileHandle>>> = Mutex::new(None)
 /// it: PLOOP entry and exit, OS, QUIT and program exit (see
 /// [`rosy_flush_all_files`]).
 const WRITE_BUFFER: usize = 1 << 16;
+const READ_BUFFER: usize = 1 << 16;
 
 /// Write out every open file's buffered data.
 pub fn rosy_flush_all_files() -> Result<()> {
     let mut reg = FILE_REGISTRY.lock().unwrap();
     if let Some(registry) = reg.as_mut() {
         for (unit, handle) in registry.iter_mut() {
-            if let Some(writer) = handle.writer.as_mut() {
-                writer.flush().with_context(|| format!("Failed to flush file on unit {}", unit))?;
-            }
+            handle
+                .flush()
+                .with_context(|| format!("Failed to flush file on unit {}", unit))?;
         }
     }
     Ok(())
 }
 
-/// Write out one handle's buffered data before it is read or repositioned.
-fn flush_before_read(handle: &mut FileHandle, unit: u64) -> Result<()> {
-    if let Some(writer) = handle.writer.as_mut() {
-        writer.flush().with_context(|| format!("Failed to flush file on unit {} before reading it", unit))?;
-    }
-    Ok(())
+/// An open unit: a Fortran sequential file.
+///
+/// One descriptor serves both reads and writes, with the unit's logical
+/// position (the record boundary the program is at) tracked here, not taken
+/// from the descriptor: read-ahead and buffered writes both move the
+/// descriptor away from it.  The logical position is
+/// `os_pos - unread read-ahead + pending writes`.
+///
+/// Fortran's rule for a sequential file: a WRITE makes its record the last
+/// one in the file.  A write after REWF, BACKF or a READ replaces everything
+/// after the current position, so the file is cut there before the first
+/// write that follows any positioning; a REWF or BACKF after writing, or
+/// closing the unit, keeps every record written.
+struct FileHandle {
+    file: File,
+    _path: String,
+    is_binary: bool,
+    can_read: bool,
+    can_write: bool,
+    /// 'APPEND' (not in COSY): every write goes to the end of the file, so
+    /// ranks can write the parts of one file in turn.  Nothing is cut.
+    append: bool,
+    /// Where the descriptor is.
+    os_pos: u64,
+    /// Read-ahead; `rbuf[rpos..]` is not yet consumed and ends at `os_pos`.
+    rbuf: Vec<u8>,
+    rpos: usize,
+    /// Written data not yet out; it starts at `os_pos`.  Empty whenever
+    /// `rbuf` holds unread data.
+    wbuf: Vec<u8>,
+    /// The last transfer was a write: the file already ends at the end of
+    /// the last record written, so later writes just continue.
+    writing: bool,
+    /// A READ found the end of the file.  Fortran is then past the end-of-file
+    /// mark, and one BACKF steps back over that mark only.
+    past_end: bool,
 }
 
-/// Represents an open file with its mode information.
-struct FileHandle {
-    reader: Option<BufReader<File>>,
-    writer: Option<BufWriter<File>>,
-    _path: String,
-    _is_binary: bool,
-    /// Something was written since the unit was opened.
-    wrote: bool,
+impl FileHandle {
+    fn new(file: File, path: &str, is_binary: bool, can_read: bool, can_write: bool) -> Self {
+        Self {
+            file,
+            _path: path.to_string(),
+            is_binary,
+            can_read,
+            can_write,
+            append: false,
+            os_pos: 0,
+            rbuf: Vec::new(),
+            rpos: 0,
+            wbuf: Vec::new(),
+            writing: false,
+            past_end: false,
+        }
+    }
+
+    fn logical_pos(&self) -> u64 {
+        self.os_pos - (self.rbuf.len() - self.rpos) as u64 + self.wbuf.len() as u64
+    }
+
+    /// Write out pending data.
+    fn flush(&mut self) -> std::io::Result<()> {
+        if !self.wbuf.is_empty() {
+            self.file.write_all(&self.wbuf)?;
+            self.os_pos = if self.append {
+                self.file.stream_position()?
+            } else {
+                self.os_pos + self.wbuf.len() as u64
+            };
+            self.wbuf.clear();
+        }
+        Ok(())
+    }
+
+    /// Put the descriptor at `pos`, dropping read-ahead and writing out
+    /// pending data first.
+    fn seek_to(&mut self, pos: u64) -> std::io::Result<()> {
+        self.flush()?;
+        self.file.seek(SeekFrom::Start(pos))?;
+        self.os_pos = pos;
+        self.rbuf.clear();
+        self.rpos = 0;
+        Ok(())
+    }
+
+    /// REWF.
+    fn rewind(&mut self) -> std::io::Result<()> {
+        self.seek_to(0)?;
+        self.writing = false;
+        self.past_end = false;
+        Ok(())
+    }
+
+    fn write_bytes(&mut self, unit: u64, bytes: &[u8]) -> Result<()> {
+        if !self.can_write {
+            bail!(
+                "File on unit {} is not open for writing (opened as 'old'?)",
+                unit
+            );
+        }
+        if !self.writing {
+            // First write since the unit was opened or positioned: the file
+            // ends here from now on.
+            let pos = self.logical_pos();
+            self.seek_to(pos)
+                .with_context(|| format!("Failed to position file on unit {}", unit))?;
+            if !self.append {
+                self.file
+                    .set_len(pos)
+                    .with_context(|| format!("Failed to cut file on unit {}", unit))?;
+            }
+            self.writing = true;
+            self.past_end = false;
+        }
+        self.wbuf.extend_from_slice(bytes);
+        if self.wbuf.len() >= WRITE_BUFFER {
+            self.flush()
+                .with_context(|| format!("Failed to write to file on unit {}", unit))?;
+        }
+        Ok(())
+    }
+
+    /// Get ready to read: pending writes go out first.
+    fn begin_read(&mut self, unit: u64) -> Result<()> {
+        if !self.can_read {
+            bail!(
+                "File on unit {} is not open for reading (opened as 'unknown'?)",
+                unit
+            );
+        }
+        self.flush()
+            .with_context(|| format!("Failed to flush file on unit {} before reading it", unit))?;
+        self.writing = false;
+        Ok(())
+    }
+
+    /// Make read-ahead available; false at the end of the file.
+    fn fill(&mut self) -> std::io::Result<bool> {
+        if self.rpos < self.rbuf.len() {
+            return Ok(true);
+        }
+        self.rbuf.resize(READ_BUFFER, 0);
+        self.rpos = 0;
+        let n = loop {
+            match self.file.read(&mut self.rbuf) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    self.rbuf.clear();
+                    return Err(e);
+                }
+            }
+        };
+        self.rbuf.truncate(n);
+        self.os_pos += n as u64;
+        Ok(n > 0)
+    }
+
+    /// One text record without its line end, or `None` at the end of the
+    /// file.  A last line without a newline is still a record.
+    fn read_line(&mut self, unit: u64) -> Result<Option<Vec<u8>>> {
+        self.begin_read(unit)?;
+        let mut line = Vec::new();
+        loop {
+            if !self
+                .fill()
+                .with_context(|| format!("Failed to read from file on unit {}", unit))?
+            {
+                if line.is_empty() {
+                    self.past_end = true;
+                    return Ok(None);
+                }
+                break;
+            }
+            let avail = &self.rbuf[self.rpos..];
+            if let Some(i) = avail.iter().position(|&b| b == b'\n') {
+                line.extend_from_slice(&avail[..i]);
+                self.rpos += i + 1;
+                break;
+            }
+            line.extend_from_slice(avail);
+            self.rpos = self.rbuf.len();
+        }
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        Ok(Some(line))
+    }
+
+    /// Exactly `n` bytes; `None` if the file ends first (then nothing is
+    /// consumed).
+    fn read_exact_bytes(&mut self, unit: u64, n: usize) -> Result<Option<Vec<u8>>> {
+        self.begin_read(unit)?;
+        let start = self.logical_pos();
+        let mut out = Vec::with_capacity(n);
+        while out.len() < n {
+            if !self
+                .fill()
+                .with_context(|| format!("Failed to read from file on unit {}", unit))?
+            {
+                self.seek_to(start)
+                    .with_context(|| format!("Failed to position file on unit {}", unit))?;
+                self.past_end = true;
+                return Ok(None);
+            }
+            let take = (n - out.len()).min(self.rbuf.len() - self.rpos);
+            out.extend_from_slice(&self.rbuf[self.rpos..self.rpos + take]);
+            self.rpos += take;
+        }
+        Ok(Some(out))
+    }
+
+    /// `len` bytes of the file at `at`, read directly (the caller
+    /// repositions afterwards).
+    fn read_at(&mut self, at: u64, len: usize) -> std::io::Result<Vec<u8>> {
+        self.file.seek(SeekFrom::Start(at))?;
+        let mut buf = vec![0u8; len];
+        self.file.read_exact(&mut buf)?;
+        Ok(buf)
+    }
+
+    /// BACKF: step back one record.  After a write, the records written stay
+    /// (the file was cut before the first of them); after a READ that found
+    /// the end of the file, this steps back over the end-of-file mark only.
+    /// At the first record it does nothing.
+    fn backspace(&mut self, unit: u64) -> Result<()> {
+        let pos = self.logical_pos();
+        self.seek_to(pos)
+            .with_context(|| format!("Failed to position file on unit {}", unit))?;
+        self.writing = false;
+        if self.past_end {
+            self.past_end = false;
+            return Ok(());
+        }
+        if pos == 0 {
+            return Ok(());
+        }
+        let start = if self.is_binary {
+            // A Fortran unformatted record: length, data, length.  This steps
+            // back one such record, as COSY does; a COSY value is several of
+            // them (finding 22), so a READB after BACKF meets the middle of a
+            // value and fails, in COSY too.
+            if pos < 8 {
+                0
+            } else {
+                let tail = self
+                    .read_at(pos - 4, 4)
+                    .with_context(|| format!("Failed to read record length on unit {}", unit))?;
+                let len = u32::from_le_bytes(tail.try_into().unwrap()) as u64;
+                pos.saturating_sub(len + 8)
+            }
+        } else {
+            // A text record ends with '\n'; skip the one ending the record
+            // just before `pos`, then find the one before that.
+            let mut end = pos;
+            if self
+                .read_at(pos - 1, 1)
+                .with_context(|| format!("Failed to read file on unit {}", unit))?[0]
+                == b'\n'
+            {
+                end -= 1;
+            }
+            let mut start = 0;
+            const CHUNK: u64 = 4096;
+            while end > 0 {
+                let from = end.saturating_sub(CHUNK);
+                let chunk = self
+                    .read_at(from, (end - from) as usize)
+                    .with_context(|| format!("Failed to read file on unit {}", unit))?;
+                if let Some(i) = chunk.iter().rposition(|&b| b == b'\n') {
+                    start = from + i as u64 + 1;
+                    break;
+                }
+                end = from;
+            }
+            start
+        };
+        self.seek_to(start)
+            .with_context(|| format!("Failed to step back on unit {}", unit))?;
+        Ok(())
+    }
 }
 
 impl Drop for FileHandle {
-    /// COSY (Fortran sequential files) ends a written file at the last record
-    /// written: rewriting an 'UNKNOWN' file with less data leaves no stale
-    /// tail.  Truncate at the write position when the unit is closed, reopened,
-    /// or dropped at exit.
+    /// Closing a unit (CLOSEF, reopening it, or the end of the program)
+    /// writes out what is still buffered.  The file already ends at the last
+    /// record written (see `write_bytes`).
     fn drop(&mut self) {
-        if let Some(ref mut writer) = self.writer {
-            if writer.flush().is_ok() && self.wrote {
-                let f = writer.get_mut();
-                if let Ok(pos) = f.stream_position() {
-                    let _ = f.set_len(pos);
-                }
-            }
-        }
+        let _ = self.flush();
     }
 }
 
 /// Close every open unit, as the end of a COSY program does: written files
-/// are flushed and end at the last record written (see `FileHandle`'s Drop).
+/// are flushed and end at the last record written (see `FileHandle`).
 /// Called when the program finishes and before `QUIT`; the registry is a
 /// static, so without this its handles would never be dropped.
 pub fn rosy_close_all_files() {
@@ -86,6 +345,36 @@ fn ensure_registry() {
     let mut reg = FILE_REGISTRY.lock().unwrap();
     if reg.is_none() {
         *reg = Some(HashMap::new());
+    }
+}
+
+/// Run `f` on the handle of `unit`, or fail if nothing is open there.
+fn with_unit<T>(
+    unit: u64,
+    opener: &str,
+    f: impl FnOnce(&mut FileHandle) -> Result<T>,
+) -> Result<T> {
+    ensure_registry();
+    let mut reg = FILE_REGISTRY.lock().unwrap();
+    let registry = reg.as_mut().unwrap();
+    let handle = registry.get_mut(&unit).with_context(|| {
+        format!(
+            "No file open on unit {}. Use {} to open a file first.",
+            unit, opener
+        )
+    })?;
+    f(handle)
+}
+
+/// Run `f` on the handle of `unit` if one is open; COSY ignores REWF, BACKF
+/// and CLOSEF on a unit that isn't.
+fn with_unit_if_open(unit: u64, f: impl FnOnce(&mut FileHandle) -> Result<()>) -> Result<()> {
+    ensure_registry();
+    let mut reg = FILE_REGISTRY.lock().unwrap();
+    let registry = reg.as_mut().unwrap();
+    match registry.get_mut(&unit) {
+        Some(handle) => f(handle),
+        None => Ok(()),
     }
 }
 
@@ -139,9 +428,9 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
 
     // Another unit may be about to read what an open one has written.
     for (unit, handle) in registry.iter_mut() {
-        if let Some(writer) = handle.writer.as_mut() {
-            writer.flush().with_context(|| format!("Failed to flush file on unit {}", unit))?;
-        }
+        handle
+            .flush()
+            .with_context(|| format!("Failed to flush file on unit {}", unit))?;
     }
 
     // Close any existing file on this unit
@@ -149,12 +438,11 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
         registry.remove(&unit_num);
     }
 
-    match status_lower.as_str() {
+    let handle = match status_lower.as_str() {
         "unknown" => {
             // Fortran-style 'UNKNOWN': open for read+write. Existing file
-            // contents are preserved (no truncation); a new file is created
-            // empty if needed. The reader and writer share the same OS file
-            // offset via `try_clone`.
+            // contents are preserved until the first write; a new file is
+            // created empty if needed.
             let file = OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -163,24 +451,7 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
                 .with_context(|| {
                     format!("Failed to open file '{}' (unit {})", filename, unit_num)
                 })?;
-
-            let read_handle = file.try_clone().with_context(|| {
-                format!(
-                    "Failed to clone file handle for '{}' (unit {})",
-                    filename, unit_num
-                )
-            })?;
-
-            registry.insert(
-                unit_num,
-                FileHandle {
-                    reader: Some(BufReader::new(read_handle)),
-                    writer: Some(BufWriter::with_capacity(WRITE_BUFFER, file)),
-                    _path: filename.to_string(),
-                    _is_binary: is_binary,
-                    wrote: false,
-                },
-            );
+            FileHandle::new(file, filename, is_binary, true, true)
         }
         "append" => {
             let file = OpenOptions::new()
@@ -193,21 +464,20 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
                         filename, unit_num
                     )
                 })?;
-
-            registry.insert(
-                unit_num,
-                FileHandle {
-                    reader: None,
-                    writer: Some(BufWriter::with_capacity(WRITE_BUFFER, file)),
-                    _path: filename.to_string(),
-                    _is_binary: is_binary,
-                    wrote: false,
-                },
-            );
+            let mut h = FileHandle::new(file, filename, is_binary, false, true);
+            h.append = true;
+            h.os_pos = h.file.seek(SeekFrom::End(0)).with_context(|| {
+                format!(
+                    "Failed to open file '{}' for appending (unit {})",
+                    filename, unit_num
+                )
+            })?;
+            h
         }
         "replace" => {
             // Always create or truncate, then open for writing.
             let file = OpenOptions::new()
+                .read(true)
                 .write(true)
                 .create(true)
                 .truncate(true)
@@ -218,17 +488,7 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
                         filename, unit_num
                     )
                 })?;
-
-            registry.insert(
-                unit_num,
-                FileHandle {
-                    reader: None,
-                    writer: Some(BufWriter::with_capacity(WRITE_BUFFER, file)),
-                    _path: filename.to_string(),
-                    _is_binary: is_binary,
-                    wrote: false,
-                },
-            );
+            FileHandle::new(file, filename, is_binary, false, true)
         }
         "old" => {
             // Open existing for reading
@@ -238,20 +498,11 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
                     filename, unit_num
                 )
             })?;
-
-            registry.insert(
-                unit_num,
-                FileHandle {
-                    reader: Some(BufReader::new(file)),
-                    writer: None,
-                    _path: filename.to_string(),
-                    _is_binary: is_binary,
-                    wrote: false,
-                },
-            );
+            FileHandle::new(file, filename, is_binary, true, false)
         }
         "new" => {
             let file = OpenOptions::new()
+                .read(true)
                 .write(true)
                 .create_new(true)
                 .open(filename)
@@ -261,124 +512,32 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
                         filename, unit_num
                     )
                 })?;
-
-            registry.insert(
-                unit_num,
-                FileHandle {
-                    reader: None,
-                    writer: Some(BufWriter::with_capacity(WRITE_BUFFER, file)),
-                    _path: filename.to_string(),
-                    _is_binary: is_binary,
-                    wrote: false,
-                },
-            );
+            FileHandle::new(file, filename, is_binary, false, true)
         }
         _ => bail!(
             "Unknown file status '{}' for OPENF/OPENFB. Expected 'unknown', 'old', 'new', 'replace', or 'append'.",
             status
         ),
-    }
+    };
+    registry.insert(unit_num, handle);
 
     Ok(())
 }
 
 /// Rewind a file to the beginning (REWF).
 pub fn rosy_rewf(unit: f64) -> Result<()> {
-    ensure_registry();
     let unit_num = unit as u64;
-
-    let mut reg = FILE_REGISTRY.lock().unwrap();
-    let registry = reg.as_mut().unwrap();
-
-    if let Some(handle) = registry.get_mut(&unit_num) {
-        // Buffered writes land where they were made, before the rewind.
-        flush_before_read(handle, unit_num)?;
-        if let Some(ref mut reader) = handle.reader {
-            reader
-                .seek(SeekFrom::Start(0))
-                .with_context(|| format!("Failed to rewind file on unit {}", unit_num))?;
-        } else if let Some(ref mut writer) = handle.writer {
-            writer
-                .flush()
-                .with_context(|| format!("Failed to flush before rewind on unit {}", unit_num))?;
-            writer
-                .get_mut()
-                .seek(SeekFrom::Start(0))
-                .with_context(|| format!("Failed to rewind writer on unit {}", unit_num))?;
-        }
-        Ok(())
-    } else {
-        // COSY silently ignores rewind on an unopened unit
-        Ok(())
-    }
+    with_unit_if_open(unit_num, |handle| {
+        handle
+            .rewind()
+            .with_context(|| format!("Failed to rewind file on unit {}", unit_num))
+    })
 }
 
-/// Backspace a file by one record (BACKF).
-///
-/// Seeks the BufReader back to the start of the previous line.
-/// All seeks go through the BufReader (not get_mut()) so its internal
-/// buffer is flushed and the logical position stays consistent.
+/// Step a file back by one record (BACKF); see [`FileHandle::backspace`].
 pub fn rosy_backf(unit: impl crate::IntoF64) -> Result<()> {
-    let unit = unit.into_f64();
-    ensure_registry();
-    let unit_num = unit as u64;
-
-    let mut reg = FILE_REGISTRY.lock().unwrap();
-    let registry = reg.as_mut().unwrap();
-
-    if let Some(handle) = registry.get_mut(&unit_num) {
-        flush_before_read(handle, unit_num)?;
-        if let Some(ref mut reader) = handle.reader {
-            // stream_position() goes through BufReader and reflects the
-            // logical read position (i.e. after any prior read_line calls).
-            let current_pos = reader
-                .stream_position()
-                .with_context(|| format!("Failed to get stream position on unit {}", unit_num))?;
-
-            if current_pos == 0 {
-                return Ok(()); // Already at start
-            }
-
-            // Seek to the beginning through BufReader so its buffer is flushed.
-            reader.seek(SeekFrom::Start(0)).with_context(|| {
-                format!(
-                    "Failed to seek to start for backf scan on unit {}",
-                    unit_num
-                )
-            })?;
-
-            // Read all bytes up to current_pos through BufReader.
-            let mut buf = vec![0u8; current_pos as usize];
-            reader.read_exact(&mut buf).with_context(|| {
-                format!("Failed to read bytes for backf scan on unit {}", unit_num)
-            })?;
-
-            // The buffer ends exactly at current_pos, which is just after the
-            // newline that terminated the last record we read.  We must skip
-            // that trailing newline when searching backwards, otherwise we'd
-            // land at the start of the record we just read rather than the one
-            // before it.  Trim one trailing newline (and optional \r) before
-            // searching.
-            let search_end = buf.iter().rposition(|&b| b == b'\n').unwrap_or(buf.len());
-            let newline_pos = buf[..search_end]
-                .iter()
-                .rposition(|&b| b == b'\n')
-                .map(|p| p as u64 + 1)
-                .unwrap_or(0);
-
-            // Seek to that position through BufReader.
-            reader.seek(SeekFrom::Start(newline_pos)).with_context(|| {
-                format!("Failed to seek to previous record on unit {}", unit_num)
-            })?;
-
-            Ok(())
-        } else {
-            // For write units, BACKF is a no-op in Rosy
-            Ok(())
-        }
-    } else {
-        Ok(())
-    }
+    let unit_num = unit.into_f64() as u64;
+    with_unit_if_open(unit_num, |handle| handle.backspace(unit_num))
 }
 
 /// Close a file (CLOSEF).
@@ -390,17 +549,12 @@ pub fn rosy_closef(unit: f64) -> Result<()> {
     let registry = reg.as_mut().unwrap();
 
     if let Some(mut handle) = registry.remove(&unit_num) {
-        // Flush the writer if present
-        if let Some(ref mut writer) = handle.writer {
-            writer.flush().with_context(|| {
-                format!("Failed to flush file on unit {} before closing", unit_num)
-            })?;
-        }
-        Ok(())
-    } else {
-        // COSY doesn't error on closing an unopened unit
-        Ok(())
+        handle
+            .flush()
+            .with_context(|| format!("Failed to flush file on unit {} before closing", unit_num))?;
     }
+    // COSY doesn't error on closing an unopened unit
+    Ok(())
 }
 
 /// Write a string to a file unit (ASCII WRITE to file).
@@ -411,89 +565,29 @@ pub fn rosy_write_to_unit(unit: impl crate::AsF64, content: impl crate::RecstFmt
 }
 
 fn rosy_write_to_unit_str(unit: u64, content: &str) -> Result<()> {
-    ensure_registry();
-
-    let mut reg = FILE_REGISTRY.lock().unwrap();
-    let registry = reg.as_mut().unwrap();
-
-    let handle = registry.get_mut(&unit).with_context(|| {
-        format!(
-            "No file open on unit {}. Use OPENF to open a file first.",
-            unit
-        )
-    })?;
-
-    let writer = handle.writer.as_mut().with_context(|| {
-        format!(
-            "File on unit {} is not open for writing (opened as 'old'?)",
-            unit
-        )
-    })?;
-
-    writeln!(writer, "{}", content)
-        .with_context(|| format!("Failed to write to file on unit {}", unit))?;
-    // Buffered: the data goes out at the next flush, read, seek or close.
-    handle.wrote = true;
-
-    Ok(())
+    with_unit(unit, "OPENF", |handle| {
+        let mut line = Vec::with_capacity(content.len() + 1);
+        line.extend_from_slice(content.as_bytes());
+        line.push(b'\n');
+        // Buffered: the data goes out at the next flush, read, seek or close.
+        handle.write_bytes(unit, &line)
+    })
 }
 
 /// Write bytes already laid out as lines to a file unit.
 /// For output gathered from many ranks (`PSWRITE`).
 pub fn rosy_write_bytes_to_unit(unit: u64, bytes: &[u8]) -> Result<()> {
-    ensure_registry();
-    let mut reg = FILE_REGISTRY.lock().unwrap();
-    let registry = reg.as_mut().unwrap();
-    let handle = registry
-        .get_mut(&unit)
-        .with_context(|| format!("No file open on unit {}. Use OPENF to open a file first.", unit))?;
-    let writer = handle
-        .writer
-        .as_mut()
-        .with_context(|| format!("File on unit {} is not open for writing (opened as 'old'?)", unit))?;
-    writer.write_all(bytes).with_context(|| format!("Failed to write to file on unit {}", unit))?;
-    handle.wrote = true;
-    Ok(())
+    with_unit(unit, "OPENF", |handle| handle.write_bytes(unit, bytes))
 }
 
 /// Read a line from a file unit (ASCII READ from file).
-/// Returns the trimmed line as a string. Bails on EOF — used by READ
-/// (numerical / DA reads) and DAREA / DAPRV header parsing where missing
-/// data is genuinely an error.
+/// Returns the line without its line end. Bails on EOF — used by DAREA /
+/// DAPRV header parsing where missing data is genuinely an error.
 pub fn rosy_read_from_unit(unit: u64) -> Result<String> {
-    ensure_registry();
-
-    let mut reg = FILE_REGISTRY.lock().unwrap();
-    let registry = reg.as_mut().unwrap();
-
-    let handle = registry.get_mut(&unit).with_context(|| {
-        format!(
-            "No file open on unit {}. Use OPENF to open a file first.",
-            unit
-        )
-    })?;
-
-    flush_before_read(handle, unit)?;
-    let reader = handle.reader.as_mut().with_context(|| {
-        format!(
-            "File on unit {} is not open for reading (opened as 'unknown'?)",
-            unit
-        )
-    })?;
-
-    let mut line = String::new();
-    let bytes_read = reader
-        .read_line(&mut line)
-        .with_context(|| format!("Failed to read from file on unit {}", unit))?;
-
-    if bytes_read == 0 {
-        bail!("End of file reached on unit {}", unit);
-    }
-
-    Ok(line
-        .trim_end_matches('\n')
-        .trim_end_matches('\r')
-        .to_string())
+    with_unit(unit, "OPENF", |handle| match handle.read_line(unit)? {
+        Some(line) => Ok(String::from_utf8_lossy(&line).into_owned()),
+        None => bail!("End of file reached on unit {}", unit),
+    })
 }
 
 /// READS variant: returns empty string on EOF instead of bailing.
@@ -505,39 +599,12 @@ pub fn rosy_read_from_unit(unit: u64) -> Result<String> {
 /// EOF, breaking that idiom; libcosy's COPYF / FILE2VE / RFILT / FGDATIN
 /// all assume the empty-on-EOF semantic.
 pub fn rosy_reads_string_from_unit(unit: u64) -> Result<String> {
-    ensure_registry();
-
-    let mut reg = FILE_REGISTRY.lock().unwrap();
-    let registry = reg.as_mut().unwrap();
-
-    let handle = registry.get_mut(&unit).with_context(|| {
-        format!(
-            "No file open on unit {}. Use OPENF to open a file first.",
-            unit
-        )
-    })?;
-
-    flush_before_read(handle, unit)?;
-    let reader = handle.reader.as_mut().with_context(|| {
-        format!(
-            "File on unit {} is not open for reading (opened as 'unknown'?)",
-            unit
-        )
-    })?;
-
-    let mut line = String::new();
-    let bytes_read = reader
-        .read_line(&mut line)
-        .with_context(|| format!("Failed to read from file on unit {}", unit))?;
-
-    if bytes_read == 0 {
-        return Ok(String::new());
-    }
-
-    Ok(line
-        .trim_end_matches('\n')
-        .trim_end_matches('\r')
-        .to_string())
+    with_unit(unit, "OPENF", |handle| {
+        Ok(match handle.read_line(unit)? {
+            Some(line) => String::from_utf8_lossy(&line).into_owned(),
+            None => String::new(),
+        })
+    })
 }
 
 /// COSY Infinity real record. 48 bytes, little-endian f64 at offset 36.
@@ -565,86 +632,44 @@ fn is_cosy_re_record(data: &[u8]) -> bool {
 
 /// Write binary data to a file unit (WRITEB).
 pub fn rosy_writeb_to_unit(unit: u64, data: &[u8]) -> Result<()> {
-    ensure_registry();
-
-    let mut reg = FILE_REGISTRY.lock().unwrap();
-    let registry = reg.as_mut().unwrap();
-
-    let handle = registry.get_mut(&unit).with_context(|| {
-        format!(
-            "No file open on unit {}. Use OPENFB to open a file first.",
-            unit
-        )
-    })?;
-
-    let writer = handle
-        .writer
-        .as_mut()
-        .with_context(|| format!("File on unit {} is not open for writing", unit))?;
-
-    // A COSY real is the 48-byte record by itself. A length prefix in front
-    // makes fmmcpp reject the file. Strings, vectors, bools, and complexes
-    // still get the 8-byte little-endian length.
-    if !is_cosy_re_record(data) {
-        let len = data.len() as u64;
-        writer
-            .write_all(&len.to_le_bytes())
-            .with_context(|| format!("Failed to write length prefix to file on unit {}", unit))?;
-    }
-
-    writer
-        .write_all(data)
-        .with_context(|| format!("Failed to write binary data to file on unit {}", unit))?;
-    handle.wrote = true;
-
-    Ok(())
+    with_unit(unit, "OPENFB", |handle| {
+        // A COSY real is the 48-byte record by itself. A length prefix in front
+        // makes fmmcpp reject the file. Strings, vectors, bools, and complexes
+        // still get the 8-byte little-endian length.
+        if is_cosy_re_record(data) {
+            handle.write_bytes(unit, data)
+        } else {
+            let mut rec = (data.len() as u64).to_le_bytes().to_vec();
+            rec.extend_from_slice(data);
+            handle.write_bytes(unit, &rec)
+        }
+    })
 }
 
 /// Read binary data from a file unit (READB).
 /// Returns the raw bytes.
 pub fn rosy_readb_from_unit(unit: u64) -> Result<Vec<u8>> {
-    ensure_registry();
+    with_unit(unit, "OPENFB", |handle| {
+        let head = handle
+            .read_exact_bytes(unit, 8)?
+            .with_context(|| format!("Failed to read binary header from file on unit {}", unit))?;
 
-    let mut reg = FILE_REGISTRY.lock().unwrap();
-    let registry = reg.as_mut().unwrap();
+        // COSY real: 48-byte record, value at offset 36. Return the whole record
+        // so from_binary can pick the double out. Anything else is a length prefix.
+        if head == COSY_RE_HEADER[..8] {
+            let rest = handle
+                .read_exact_bytes(unit, 40)?
+                .with_context(|| format!("Failed to read COSY real from file on unit {}", unit))?;
+            let mut rec = head;
+            rec.extend_from_slice(&rest);
+            return Ok(rec);
+        }
 
-    let handle = registry.get_mut(&unit).with_context(|| {
-        format!(
-            "No file open on unit {}. Use OPENFB to open a file first.",
-            unit
-        )
-    })?;
-
-    flush_before_read(handle, unit)?;
-    let reader = handle
-        .reader
-        .as_mut()
-        .with_context(|| format!("File on unit {} is not open for reading", unit))?;
-
-    let mut head = [0u8; 8];
-    reader
-        .read_exact(&mut head)
-        .with_context(|| format!("Failed to read binary header from file on unit {}", unit))?;
-
-    // COSY real: 48-byte record, value at offset 36. Return the whole record
-    // so from_binary can pick the double out. Anything else is a length prefix.
-    if head == COSY_RE_HEADER[..8] {
-        let mut rec = Vec::with_capacity(48);
-        rec.extend_from_slice(&head);
-        rec.resize(48, 0);
-        reader
-            .read_exact(&mut rec[8..])
-            .with_context(|| format!("Failed to read COSY real from file on unit {}", unit))?;
-        return Ok(rec);
-    }
-
-    let len = u64::from_le_bytes(head) as usize;
-    let mut data = vec![0u8; len];
-    reader
-        .read_exact(&mut data)
-        .with_context(|| format!("Failed to read binary data from file on unit {}", unit))?;
-
-    Ok(data)
+        let len = u64::from_le_bytes(head.try_into().unwrap()) as usize;
+        handle
+            .read_exact_bytes(unit, len)?
+            .with_context(|| format!("Failed to read binary data from file on unit {}", unit))
+    })
 }
 
 /// Trait for serializing Rosy types to binary.
@@ -841,7 +866,11 @@ mod tests {
         rosy_openfb(192.0, &p, "unknown").unwrap();
         rosy_writeb_to_unit(192, &4.0f64.to_binary()).unwrap();
         rosy_closef(192.0).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().len(), 48, "one record left");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            48,
+            "one record left"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -866,6 +895,55 @@ mod tests {
         // Program ends (or QUITs) with the unit still open.
         rosy_close_all_files();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\n");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Rosy's own buffers are 64 KiB (read-ahead and writes) and BACKF
+    /// scans back 4 KiB at a time: files and records across those sizes.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn positions_across_buffer_sizes() {
+        let (path, p) = temp("big.txt");
+        let line = |i: usize| format!("{:031}", i); // 32 bytes with '\n'
+        rosy_openf(195.0, &p, "unknown").unwrap();
+        for i in 0..3000 {
+            rosy_write_to_unit(195.0, line(i)).unwrap();
+        }
+        rosy_rewf(195.0).unwrap();
+        assert_eq!(rosy_read_from_unit(195).unwrap(), line(0));
+        rosy_closef(195.0).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 96000);
+
+        // Read past the 64 KiB read-ahead (line 2048 starts at 65536), then
+        // write: the file ends right after the new record.
+        rosy_openf(195.0, &p, "unknown").unwrap();
+        for i in 0..2100 {
+            assert_eq!(rosy_read_from_unit(195).unwrap(), line(i));
+        }
+        rosy_write_to_unit(195.0, "end".to_string()).unwrap();
+        rosy_closef(195.0).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.len(), 2100 * 32 + 4);
+        assert!(text.ends_with(&format!("{}\nend\n", line(2099))));
+
+        // A record longer than BACKF's 4 KiB scan, between two short ones.
+        let long = "x".repeat(10000);
+        rosy_openf(195.0, &p, "replace").unwrap();
+        for l in ["a", long.as_str(), "b"] {
+            rosy_write_to_unit(195.0, l.to_string()).unwrap();
+        }
+        rosy_closef(195.0).unwrap();
+        rosy_openf(195.0, &p, "old").unwrap();
+        for _ in 0..3 {
+            rosy_read_from_unit(195).unwrap();
+        }
+        rosy_backf(195.0).unwrap();
+        rosy_backf(195.0).unwrap();
+        assert_eq!(rosy_read_from_unit(195).unwrap(), long);
+        rosy_backf(195.0).unwrap();
+        rosy_backf(195.0).unwrap();
+        assert_eq!(rosy_read_from_unit(195).unwrap(), "a");
+        rosy_closef(195.0).unwrap();
         let _ = std::fs::remove_file(&path);
     }
 
