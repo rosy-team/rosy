@@ -1,15 +1,20 @@
 {
-  DA and CD output with 9, 10 and 100 terms (rosy-team/rosy#123 finding
-  56): COSY's DAPRI writes the term number as I6, so from 10 terms on it is
-  one column further left than Rosy had it, and the dash line starts under
-  the last term's number (5 - INT(LOG10(terms)) blanks, then dashes up to
-  column 35 + INT(2.5*variables + 0.5)). CDPRI also uses I6.
+  DA and CD output with 9, 10, 13 and 100 terms (rosy-team/rosy#123
+  finding 56): COSY's DAPRI writes the term number as I6, so from 10 terms
+  on it is one column further left than Rosy had it, and the dash line
+  starts under the last term's number (5 - INT(LOG10(terms)) blanks, then
+  dashes up to column 35 + INT(2.5*variables + 0.5)). CDPRI also uses I6.
+  The third DA has coefficients in exponent form and below 1 (-1E100, 2E16,
+  -0.5, 1E-5): COSY writes DA and CD coefficients as G22.16, so the exponent
+  has two digits (0.2000000000000000E+17), three without the letter E
+  (-.1000000000000000+101), and a positive value below 1 has no leading
+  blank.
   Expected: Intel COSY 10.2, this program run as is (probe
-  fx_format_c_da2), byte for byte.
+  fx_format_c_da), byte for byte.
 }
 BEGIN;
 PROCEDURE RUN;
-    VARIABLE Y 400; VARIABLE Y9 400; VARIABLE Y10 400; VARIABLE T 400;
+    VARIABLE Y 400; VARIABLE Y9 400; VARIABLE Y10 400; VARIABLE W 400; VARIABLE T 400;
     VARIABLE I 1; VARIABLE J 1; VARIABLE K 1; VARIABLE N 1; VARIABLE C 800;
     DAINI 13 2 0 I;
     Y := 0; N := 0;
@@ -21,6 +26,7 @@ PROCEDURE RUN;
     ENDLOOP; ENDLOOP;
     WRITE 6 Y9;
     WRITE 6 Y10;
+    W := Y9 - 1E100*DA(1) + 2E16*DA(1)*DA(1) - 0.5*DA(1)*DA(2) + 1E-5*DA(1)*DA(1)*DA(1); WRITE 6 W;
     C := Y10*CM(1&-0.5); WRITE 6 C;
     WRITE 6 Y;
 ENDPROCEDURE;
@@ -50,6 +56,21 @@ END;
      8   8.000000000000000       7   0 7
      9   9.000000000000000       8   0 8
     10   10.00000000000000       9   0 9
+    ------------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2  -.1000000000000000+101   1   1 0
+     3   2.000000000000000       1   0 1
+     4  0.2000000000000000E+17   2   2 0
+     5  -.5000000000000000       2   1 1
+     6   3.000000000000000       2   0 2
+     7  0.1000000000000000E-04   3   3 0
+     8   4.000000000000000       3   0 3
+     9   5.000000000000000       4   0 4
+    10   6.000000000000000       5   0 5
+    11   7.000000000000000       6   0 6
+    12   8.000000000000000       7   0 7
+    13   9.000000000000000       8   0 8
     ------------------------------------
      I  COEFFICIENTS                           ORDER EXPONENTS
      1  1.000000000000000     -.5000000000000000       0   0 0

@@ -198,7 +198,7 @@ impl RosyDisplay for &DA {
             output.push_str(&format!(
                 "{:>6}  {}{:>4}  {}\n",
                 idx + 1,
-                coeff.rosy_display(),
+                display_da_coeff(*coeff),
                 monomial.total_order,
                 exp_str.trim_end()
             ));
@@ -206,6 +206,11 @@ impl RosyDisplay for &DA {
         output.push_str(&da_dash_line(sorted.len(), num_vars.unwrap_or(MAX_VARS)));
         output
     }
+}
+
+/// A DA or CD coefficient as COSY writes it: Fortran `G22.16`.
+fn display_da_coeff(c: f64) -> String {
+    fortran_g(c, 22, 16, None)
 }
 
 /// The dash line COSY's DAPRI writes under the last of `terms` terms:
@@ -272,10 +277,10 @@ impl RosyDisplay for &CD {
             };
             // COSY (CDPRI): '(I6,2(1X,G22.16),I4,2X,5(2I2,1X))'.
             output.push_str(&format!(
-                "{:>6} {} {} {:>3}  {}\n",
+                "{:>6} {} {}{:>4}  {}\n",
                 idx + 1,
-                real_coeff.rosy_display(),
-                imag_coeff.rosy_display(),
+                display_da_coeff(real_coeff),
+                display_da_coeff(imag_coeff),
                 order,
                 exp_str.trim_end()
             ));

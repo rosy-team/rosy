@@ -1,25 +1,26 @@
 {
   Reals from 1E16 up switch to COSY's exponent form, in WRITE, ST, an array
-  element and a procedure argument, and negative zero prints as 0
-  (rosy-team/rosy#123 finding 16, parts a and c; CM: write_cm_format.fox).
-  Thresholds: 9.999999999999998E15 (the largest double
+  element, a procedure argument and DA coefficients, and negative zero
+  prints as 0 (rosy-team/rosy#123 finding 16, parts a and c; CM:
+  write_cm_format.fox). Thresholds: 9.999999999999998E15 (the largest double
   below 1E16, fixed form), 9.999999999999999E15 (the same double as 1E16),
   1E16, 1.000000000000001E16, and their negatives; 0.1 and the doubles just
   below it (unchanged, control). Negative zero comes from -1E-200*1E-200 and
   0*(-1); WRITE 6 1/Z shows -Infinity, so it really is -0.
   Expected: Intel COSY 10.2 (this program, run as is, probe
-  fx_format_c_large2). Digits and exponents are COSY's on every line, in
-  Rosy's current layout, which differs from COSY only by the known
-  leading-blank convention (COSY writes 1X,G23.16E3: one more blank before
-  a fixed-form value and before a negative sign), left for a separate
-  decision (finding 16).
+  fx_format_c_large). Digits and exponents are COSY's on every line. The DA
+  block is COSY's byte for byte (coefficients are G22.16, so the exponent
+  has two digits there). The real lines are in Rosy's current layout, which
+  differs from COSY only by the known leading-blank convention (COSY writes
+  1X,G23.16E3: one more blank before a fixed-form value and before a
+  negative sign), left for a separate decision (finding 16).
 }
 BEGIN;
 PROCEDURE SHOW A;
     WRITE 6 A; WRITE 6 '|'&ST(A)&'|';
 ENDPROCEDURE;
 PROCEDURE RUN;
-    VARIABLE X 1; VARIABLE Z 1; VARIABLE R 1 2;
+    VARIABLE X 1; VARIABLE Z 1; VARIABLE R 1 2; VARIABLE D 100; VARIABLE I 1;
     WRITE 6 9.999999999999998E15;
     WRITE 6 9.999999999999999E15;
     WRITE 6 1E16;
@@ -44,6 +45,8 @@ PROCEDURE RUN;
     WRITE 6 '|'&ST(-9.999999999999998E15)&'|'&ST(1E100)&'|';
     R(1) := 1E16; WRITE 6 R(1);
     SHOW -1.5E16;
+    DAINI 2 1 0 I;
+    D := 1E16 + 2.5E16*DA(1) - 3*DA(1)*DA(1); WRITE 6 D;
     Z := -1E-200*1E-200;
     WRITE 6 1/Z;
     WRITE 6 Z;
@@ -82,6 +85,11 @@ END;
  0.1000000000000000E+017
 -.1500000000000000E+017
 |-.1500000000000000E+017|
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.1000000000000000E+17   0   0
+     2  0.2500000000000000E+17   1   1
+     3  -3.000000000000000       2   2
+     ---------------------------------
                -Infinity
  0.000000000000000
  0.000000000000000
