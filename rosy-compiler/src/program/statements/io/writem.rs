@@ -288,3 +288,47 @@ impl TranspileableStatement for WritemStatement {
         Some(Ok(()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::api::{TranspileOptions, transpile_source};
+
+    /// rosy-team/rosy#123 finding 23: only a whole variable named as VI,
+    /// DPAR or READM's destination becomes an ANY cell; an array element
+    /// there leaves the array's own type alone (a RE array stays
+    /// `Vec<f64>`).
+    #[test]
+    fn element_outputs_keep_the_array_type() {
+        // Procedure locals: there COSY arrays of reals are typed `Vec<f64>`.
+        let src = "PROCEDURE RUN;\n\
+                   VARIABLE X 1; VARIABLE Y 1 3; VARIABLE P 1 2; VARIABLE C 1 2;\n\
+                   VARIABLE VI 10; VARIABLE DP 1 20; VARIABLE IN 1 20; VARIABLE DPAR 10;\n\
+                   X := 2.5; Y(1) := 9; P(2) := 1; C(1) := 1;\n\
+                   WRITEM X VI 20 DP IN DPAR;\n\
+                   WRITEM X C(2) 20 DP IN P(1);\n\
+                   READM Y(3) VI 20 DP IN DPAR;\n\
+                   ENDPROCEDURE;\nRUN;\n";
+        let body = transpile_source(
+            src,
+            None,
+            TranspileOptions {
+                cosy_syntax: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .body;
+        for array in ["Y", "P", "C"] {
+            assert!(
+                body.contains(&format!("mut {array}: Vec<f64>")),
+                "{array} should stay a RE array:\n{body}"
+            );
+        }
+        for cell in ["VI", "DPAR"] {
+            assert!(
+                body.contains(&format!("mut {cell}: RosyValue")),
+                "{cell} should be an ANY cell:\n{body}"
+            );
+        }
+    }
+}

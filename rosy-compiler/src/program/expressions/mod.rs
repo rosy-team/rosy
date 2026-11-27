@@ -158,7 +158,7 @@ fn push_operand<'a>(
     for g in pair.into_inner() {
         match g.as_rule() {
             Rule::neg_sign if !cosy => {}
-            Rule::neg_sign | Rule::neg_op => out.push(g),
+            // neg_sign, neg_op and the operand (itself maybe a neg_expr).
             _ => push_operand(g, out),
         }
     }
@@ -358,12 +358,17 @@ impl FromRule for Expr {
                     // own (nothing of higher priority took it, as in `-X^2`
                     // or `A+-B`), it is plain negation; otherwise (`X/-Y` =
                     // `X/-1*Y`) it is a product with what came before.
+                    // The left operand is exactly a bare `-(1)` only then: a
+                    // neg_sign always follows an operator or starts the
+                    // sequence, so if an operator of higher or equal
+                    // priority took the -1 the left is that operator's node
+                    // (`(X/-1)`, `(A*-1)`). A written `-1` or `(-1)` cannot
+                    // stand right before a neg_op either: the grammar puts
+                    // an infix operator between two terms.
                     let left = left.context("...while parsing left of unary minus")?;
                     let right = right.context("...while parsing operand of unary minus")?;
                     let own_sign = matches!(&left.inner, ExprKind::Neg(n)
-                        if matches!(n.operand.inner, ExprKind::Number(v) if v == 1.0))
-                        && left.source_location.line == op_loc.line
-                        && left.source_location.col == op_loc.col;
+                        if matches!(n.operand.inner, ExprKind::Number(v) if v == 1.0));
                     let inner = if own_sign {
                         NegExpr {
                             operand: Box::new(right),

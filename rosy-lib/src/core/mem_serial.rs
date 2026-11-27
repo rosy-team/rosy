@@ -567,11 +567,10 @@ impl RosyWritem for crate::RosyValue {
 }
 
 impl RosyReadm for crate::RosyValue {
+    /// Not used: `readm` below picks the type from the stored code and
+    /// never checks it against an expected one.
     fn expected_type_code() -> f64 {
         0.0
-    }
-    fn accepts_type_code(_code: f64) -> bool {
-        true
     }
 
     fn readm(
@@ -824,6 +823,138 @@ mod tests {
         let err =
             writem_store(&vec![1.0, 2.0, 3.0], &mut vi, &mut dp, &mut int, &mut dpar).unwrap_err();
         assert!(err.to_string().contains("2 elements but 3"), "{err}");
+    }
+
+    #[test]
+    fn string_reads_exactly_n_codes() {
+        let vi = [2.0, 5.0, WRITEM_VERSION];
+        let codes = [72.0, 69.0, 76.0, 76.0, 79.0];
+        // IN exactly n long is enough; one short is an error.
+        let s = String::readm(&vi, 20.0, &[], &codes, &[]).unwrap();
+        assert_eq!(s, "HELLO");
+        let err = String::readm(&vi, 20.0, &[], &codes[..4], &[]).unwrap_err();
+        assert!(
+            err.to_string().contains("4 elements but ST length is 5"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn arrays_exactly_n_long_are_enough() {
+        let mut vi = vec![];
+        let mut dp = vec![0.0; 3];
+        let mut int = vec![0.0; 3];
+        let mut dpar = 0.0;
+        writem_store(&vec![1.0, 2.0, 3.0], &mut vi, &mut dp, &mut int, &mut dpar).unwrap();
+        assert_eq!(dp, [1.0, 2.0, 3.0]);
+        assert_eq!(int, [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "must be one variable")]
+    fn writem_of_an_array_of_non_reals_panics() {
+        let x = RosyValue::Arr(vec![RosyValue::RE(1.0), RosyValue::ST("A".into())]);
+        let _ = x.writem();
+    }
+
+    #[test]
+    fn cells_of_each_type() {
+        // A VE cell as DPAR of a non-DA: COSY stores RE 0, a VE holds [0].
+        let mut vi = vec![];
+        let mut dp = vec![0.0; 2];
+        let mut int = vec![0.0; 2];
+        let mut dpar = vec![9.0, 9.0];
+        writem_store(&2.5, &mut vi, &mut dp, &mut int, &mut dpar).unwrap();
+        assert_eq!(dpar, [0.0]);
+        // A RE cell cannot take VI's three numbers.
+        let mut vi_re = 7.0;
+        let mut dpar_re = 9.0;
+        let err = writem_store(&2.5, &mut vi_re, &mut dp, &mut int, &mut dpar_re).unwrap_err();
+        assert!(
+            err.to_string().contains("cannot hold the 3 numbers"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn any_cells_as_arrays() {
+        let mut vi = RosyValue::RE(0.0);
+        let mut dpar = RosyValue::RE(0.0);
+        let mut dp = RosyValue::Arr(vec![RosyValue::RE(9.0); 3]);
+        let mut int = RosyValue::VE(vec![9.0; 3]);
+        writem_store(&vec![1.0, 2.0], &mut vi, &mut dp, &mut int, &mut dpar).unwrap();
+        assert_eq!(
+            format!("{dp:?}"),
+            format!(
+                "{:?}",
+                RosyValue::Arr(vec![
+                    RosyValue::RE(1.0),
+                    RosyValue::RE(2.0),
+                    RosyValue::RE(9.0)
+                ])
+            )
+        );
+        assert_eq!(
+            format!("{int:?}"),
+            format!("{:?}", RosyValue::VE(vec![0.0, 0.0, 9.0]))
+        );
+        let mut not_array = RosyValue::RE(0.0);
+        let err = writem_store(&2.5, &mut vi, &mut not_array, &mut int, &mut dpar).unwrap_err();
+        assert!(err.to_string().contains("expected an array"), "{err}");
+    }
+
+    #[test]
+    fn scalar_sources() {
+        // READM's inputs may be scalars: a RE DP holds the one number.
+        let mut y = 0.0;
+        readm_load(
+            &mut y,
+            &vec![1.0, 1.0, WRITEM_VERSION],
+            20.0,
+            &2.5,
+            &0.0,
+            &0.0,
+        )
+        .unwrap();
+        assert_eq!(y, 2.5);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn da_and_cd_round_trip_through_any() {
+        use crate::taylor::{CD, DA, Monomial, cleanup_taylor, init_taylor};
+        cleanup_taylor();
+        init_taylor(2, 2).unwrap();
+        let mut d = DA::variable(1).unwrap();
+        d.set_coeff(Monomial::constant(), 1.5);
+        let mut c = CD::variable(2).unwrap();
+        c.set_coeff(Monomial::constant(), num_complex::Complex64::new(0.5, -1.0));
+        for (x, legacy) in [
+            (RosyValue::DA(d.clone()), 6.0),
+            (RosyValue::CD(c.clone()), 7.0),
+        ] {
+            let mut vi = RosyValue::RE(0.0);
+            let mut dp = vec![0.0; 40];
+            let mut int = vec![0.0; 40];
+            let mut dpar = RosyValue::RE(0.0);
+            writem_store(&x, &mut vi, &mut dp, &mut int, &mut dpar).unwrap();
+            assert_eq!(
+                format!("{dpar:?}"),
+                format!("{:?}", RosyValue::VE(vec![2.0, 2.0]))
+            );
+            let mut y = RosyValue::RE(0.0);
+            readm_load(&mut y, &vi, 20.0, &dp, &int, &dpar).unwrap();
+            assert_eq!(format!("{y:?}"), format!("{x:?}"));
+            // Rosy before 1.15.6 wrote 6 (DA) and 7 (CD).
+            let RosyValue::VE(mut old) = vi else {
+                panic!("VI is a vector")
+            };
+            old[0] = legacy;
+            let mut z = RosyValue::RE(0.0);
+            readm_load(&mut z, &old, 20.0, &dp, &int, &dpar).unwrap();
+            assert_eq!(format!("{z:?}"), format!("{x:?}"));
+        }
+        cleanup_taylor();
     }
 
     #[test]
