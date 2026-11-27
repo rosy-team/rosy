@@ -1,3 +1,4 @@
+use crate::core::recst::non_finite_text;
 use crate::taylor::{MAX_VARS, cosy_display_rank, get_config, get_runtime};
 use crate::{CD, CM, DA, LO, RE, ST, VE};
 
@@ -61,23 +62,38 @@ fn display_ve_element(x: f64) -> String {
         format!("{}{:>10}    ", sign, value_str)
     }
 }
+/// Text of a real that is not a finite number, right-justified in `width`
+/// columns, as Intel Fortran writes it in COSY's `G23.16E3`/`G17.9E3` fields.
+/// `None` for a finite number.
+pub(crate) fn display_non_finite(x: f64, width: usize) -> Option<String> {
+    non_finite_text(x).map(|text| format!("{text:>width$}"))
+}
+
 pub(crate) fn display_re(
     num: RE,
     precision: usize,
     exponent_precision: usize,
     spaces: usize,
 ) -> String {
-    if num.abs() < 1f64 && num != 0f64 {
+    if let Some(text) = non_finite_text(num) {
+        // Callers pad this to their field; never let it reach the digit code,
+        // which would print it as `0.`.
+        return text.to_string();
+    }
+    // COSY's G format switches to the exponent form once the value has more
+    // than `precision` integer digits: 1E16 is 0.1000000000000000E+017.
+    let large = num.abs() >= 10f64.powi(precision as i32);
+    if large || (num.abs() < 1f64 && num != 0f64) {
         // A value just under 0.1 still prints as `0.1000...` with no exponent
         // once it rounds at `precision` decimal places. COSY does that for the
         // beamlet radius ratio.
         let fixed = format!("{:.*}", precision, num.abs());
-        if fixed.as_bytes().get(2).copied() == Some(b'1')
+        let rounds_to_fixed = fixed.as_bytes().get(2).copied() == Some(b'1')
             || fixed
                 .as_bytes()
                 .get(2)
-                .is_some_and(|c| *c != b'0' && fixed.starts_with("0."))
-        {
+                .is_some_and(|c| *c != b'0' && fixed.starts_with("0."));
+        if !large && rounds_to_fixed {
             let digits: String = fixed.chars().skip(2).take(precision).collect();
             let pad = " ".repeat(spaces);
             return if num.is_sign_positive() {
@@ -132,7 +148,8 @@ pub(crate) fn display_re(
         };
         format!(
             "{}{body}{}",
-            if num.is_sign_negative() { "-" } else { " " },
+            // `num < 0.0`, not the sign bit: COSY prints negative zero as 0.
+            if num < 0.0 { "-" } else { " " },
             " ".repeat(spaces),
         )
     }
@@ -155,7 +172,8 @@ pub trait RosyDisplay {
 }
 impl RosyDisplay for &RE {
     fn rosy_display(self) -> String {
-        display_re(*self, 16, 4, 4)
+        // COSY writes a real as 1X,G23.16E3: NaN fills 24 columns.
+        display_non_finite(*self, 24).unwrap_or_else(|| display_re(*self, 16, 4, 4))
     }
 }
 
@@ -174,11 +192,10 @@ impl RosyDisplay for &LO {
 impl RosyDisplay for &CM {
     fn rosy_display(self) -> String {
         // COSY format: (  real     ,  imag     )
-        format!(
-            " ( {}, {})",
-            display_re(self.re, 9, 4, 5),
-            display_re(self.im, 9, 4, 5)
-        )
+        // A NaN or infinity is right-justified in COSY's G17.9E3 field; the
+        // blank after `(` and `,` is that field's first column.
+        let part = |x: f64| display_non_finite(x, 16).unwrap_or_else(|| display_re(x, 9, 4, 5));
+        format!(" ( {}, {})", part(self.re), part(self.im))
     }
 }
 

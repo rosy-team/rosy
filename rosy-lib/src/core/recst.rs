@@ -116,6 +116,17 @@ fn parse_g_format(spec: &str, value: f64) -> String {
     }
 }
 
+/// The text Intel Fortran writes for a value that is not a finite number.
+pub(crate) fn non_finite_text(x: f64) -> Option<&'static str> {
+    if x.is_nan() {
+        Some("NaN")
+    } else if x.is_infinite() {
+        Some(if x > 0.0 { "Infinity" } else { "-Infinity" })
+    } else {
+        None
+    }
+}
+
 fn parse_i_format(spec: &str, value: f64) -> String {
     let width = spec.trim().parse::<usize>().unwrap_or(0);
     let int_val = value as i64;
