@@ -339,11 +339,11 @@ impl Drop for FileHandle {
 /// A new, empty temporary file for a 'SCRATCH' unit.  On Unix its name is
 /// removed at once (the open descriptor keeps the data); elsewhere the path
 /// is returned so the unit removes it at close.
-fn scratch_file() -> std::io::Result<(File, Option<std::path::PathBuf>)> {
+fn scratch_file(dir: &std::path::Path) -> std::io::Result<(File, Option<std::path::PathBuf>)> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
-        let path = std::env::temp_dir().join(format!(
+        let path = dir.join(format!(
             "rosy-scratch-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -558,7 +558,7 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
             FileHandle::new(file, filename, is_binary, true, true)
         }
         "scratch" => {
-            let (file, path) = scratch_file()
+            let (file, path) = scratch_file(&std::env::temp_dir())
                 .with_context(|| format!("Failed to create a scratch file (unit {})", unit_num))?;
             let mut h = FileHandle::new(file, filename, is_binary, true, true);
             h.scratch = path;
@@ -791,7 +791,7 @@ impl CosyRecord {
     /// Decode the bytes of one value (as `rosy_readb_from_unit` returns them).
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
         let mut at = 0usize;
-        let mut next = |want: Option<usize>| -> Result<&[u8]> {
+        let mut next = |want: usize| -> Result<&[u8]> {
             let len = data
                 .get(at..at + 4)
                 .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
@@ -800,37 +800,35 @@ impl CosyRecord {
             let tail = data
                 .get(at + 4 + len..at + 8 + len)
                 .ok_or_else(incompatible)?;
-            if u32::from_le_bytes(tail.try_into().unwrap()) as usize != len
-                || want.is_some_and(|w| w != len)
-            {
+            if len != want || u32::from_le_bytes(tail.try_into().unwrap()) as usize != len {
                 return Err(incompatible());
             }
             at += 8 + len;
             Ok(body)
         };
         let i4 = |b: &[u8], k: usize| i32::from_le_bytes(b[4 * k..4 * k + 4].try_into().unwrap());
-        if i4(next(Some(4))?, 0) != COSY_MAGIC {
+        if i4(next(4)?, 0) != COSY_MAGIC {
             return Err(incompatible());
         }
-        let head = next(Some(8))?;
+        let head = next(8)?;
         let (kind, n) = (i4(head, 0), i4(head, 1));
         if n < 0 {
             return Err(incompatible());
         }
         let mut rec = CosyRecord::new(kind, Vec::with_capacity((n as usize).min(MAX_RECORD)));
         for _ in 0..n {
-            let b = next(Some(12))?;
+            let b = next(12)?;
             rec.items
                 .push((i4(b, 0), f64::from_le_bytes(b[4..12].try_into().unwrap())));
         }
         if Self::has_da_trailer(kind) {
-            let b = next(Some(12))?;
+            let b = next(12)?;
             rec.da_order = i4(b, 0);
             rec.da_vars = i4(b, 1);
             if rec.da_order < 0 || rec.da_vars < 1 {
                 return Err(incompatible());
             }
-            next(Some(4 * rec.da_vars as usize))?;
+            next(4 * rec.da_vars as usize)?;
         }
         Ok(rec)
     }
@@ -854,19 +852,20 @@ pub fn rosy_writeb_to_unit(unit: u64, data: &[u8]) -> Result<()> {
     with_unit(unit, "OPENFB", |handle| handle.write_bytes(unit, data))
 }
 
-/// Read one Fortran record's bytes, framing included; `None` at the end of
-/// the file.
+/// Read one Fortran record of `want` bytes, framing included; `None` at the
+/// end of the file.  Every record of a COSY value has a known length, so a
+/// different length is not COSY data (and nothing is allocated for it).
 fn read_frecord(
     handle: &mut FileHandle,
     unit: u64,
     out: &mut Vec<u8>,
-    want: Option<usize>,
+    want: usize,
 ) -> Result<bool> {
     let Some(head) = handle.read_exact_bytes(unit, 4)? else {
         return Ok(false);
     };
     let len = u32::from_le_bytes(head.clone().try_into().unwrap()) as usize;
-    if len > MAX_RECORD || want.is_some_and(|w| w != len) {
+    if len != want {
         return Err(incompatible()).with_context(|| format!("unit {}", unit));
     }
     let body = handle
@@ -886,7 +885,7 @@ fn read_frecord(
 pub fn rosy_readb_from_unit(unit: u64) -> Result<Vec<u8>> {
     with_unit(unit, "OPENFB", |handle| {
         let mut out = Vec::new();
-        if !read_frecord(handle, unit, &mut out, Some(4))? {
+        if !read_frecord(handle, unit, &mut out, 4)? {
             bail!("End of file during READB on unit {}", unit);
         }
         if out[4..8] != COSY_MAGIC.to_le_bytes() {
@@ -894,7 +893,7 @@ pub fn rosy_readb_from_unit(unit: u64) -> Result<Vec<u8>> {
         }
         let ended =
             || incompatible().context(format!("unit {}: the file ends inside a value", unit));
-        if !read_frecord(handle, unit, &mut out, Some(8))? {
+        if !read_frecord(handle, unit, &mut out, 8)? {
             return Err(ended());
         }
         let kind = i32::from_le_bytes(out[16..20].try_into().unwrap());
@@ -903,20 +902,20 @@ pub fn rosy_readb_from_unit(unit: u64) -> Result<Vec<u8>> {
             return Err(incompatible()).with_context(|| format!("unit {}", unit));
         }
         for _ in 0..n {
-            if !read_frecord(handle, unit, &mut out, Some(12))? {
+            if !read_frecord(handle, unit, &mut out, 12)? {
                 return Err(ended());
             }
         }
         if CosyRecord::has_da_trailer(kind) {
             let at = out.len();
-            if !read_frecord(handle, unit, &mut out, Some(12))? {
+            if !read_frecord(handle, unit, &mut out, 12)? {
                 return Err(ended());
             }
             let nv = i32::from_le_bytes(out[at + 8..at + 12].try_into().unwrap());
             if !(1..=(MAX_RECORD / 4) as i32).contains(&nv) {
                 return Err(incompatible()).with_context(|| format!("unit {}", unit));
             }
-            if !read_frecord(handle, unit, &mut out, Some(4 * nv as usize))? {
+            if !read_frecord(handle, unit, &mut out, 4 * nv as usize)? {
                 return Err(ended());
             }
         }
@@ -1578,5 +1577,365 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), 330);
+    }
+
+    // ---- Checks added after a mutation review of this file -------------
+
+    /// An explicit flush (OS, PLOOP, opening a file) moves the descriptor;
+    /// a BACKF after more writes must still find the right record.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn backf_after_a_flush_between_writes() {
+        let (path, p) = temp("flushbf.txt");
+        rosy_openf(199.0, &p, "replace").unwrap();
+        rosy_write_to_unit(199.0, "A".to_string()).unwrap();
+        rosy_flush_all_files().unwrap();
+        rosy_write_to_unit(199.0, "B".to_string()).unwrap();
+        rosy_backf(199.0).unwrap();
+        rosy_write_to_unit(199.0, "D".to_string()).unwrap();
+        rosy_closef(199.0).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "A\nD\n");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Writes are buffered (one line is not one system call) up to 64 KiB.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn writes_are_buffered_up_to_64_kib() {
+        let (path, p) = temp("buffered.txt");
+        rosy_openf(199.0, &p, "replace").unwrap();
+        rosy_write_to_unit(199.0, "x".to_string()).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0, "still buffered");
+        rosy_write_to_unit(199.0, "y".repeat(70000)).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            70003,
+            "written out"
+        );
+        rosy_closef(199.0).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 'APPEND' (not in COSY) writes after what is there and can't be read.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn append_writes_at_the_end_and_is_write_only() {
+        let (path, p) = temp("append.txt");
+        std::fs::write(&path, "x\n").unwrap();
+        rosy_openf(199.0, &p, "APPEND").unwrap();
+        rosy_write_to_unit(199.0, "y".to_string()).unwrap();
+        let err = rosy_read_from_unit(199).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("not open for reading"),
+            "{err:#}"
+        );
+        rosy_closef(199.0).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\ny\n");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// PSWRITE's already-formatted lines land in order with WRITE's.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn write_bytes_to_unit_writes_them() {
+        let (path, p) = temp("bytes.txt");
+        rosy_openf(199.0, &p, "replace").unwrap();
+        rosy_write_bytes_to_unit(199, b"p\nq\n").unwrap();
+        rosy_write_to_unit(199.0, "r".to_string()).unwrap();
+        rosy_rewf(199.0).unwrap();
+        assert_eq!(rosy_read_from_unit(199).unwrap(), "p");
+        rosy_closef(199.0).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "p\nq\nr\n");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A value whose records straddle the 64 KiB read-ahead (the ST of 68
+    /// bytes in front puts a 16-byte read of value 1363 across byte 65536).
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn binary_values_across_the_read_buffer() {
+        let (path, p) = temp("many.bin");
+        rosy_openfb(199.0, &p, "replace").unwrap();
+        rosy_writeb_to_unit(199, &"ab".to_string().to_binary().unwrap()).unwrap();
+        for i in 0..1400 {
+            rosy_writeb_to_unit(199, &(i as f64 + 0.25).to_binary().unwrap()).unwrap();
+        }
+        rosy_closef(199.0).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 68 + 1400 * 48);
+        rosy_openfb(199.0, &p, "old").unwrap();
+        assert_eq!(
+            String::from_binary(&rosy_readb_from_unit(199).unwrap()).unwrap(),
+            "ab"
+        );
+        for i in 0..1400 {
+            let x = f64::from_binary(&rosy_readb_from_unit(199).unwrap()).unwrap();
+            assert_eq!(x, i as f64 + 0.25, "value {i}");
+        }
+        assert!(rosy_readb_from_unit(199).is_err());
+        rosy_closef(199.0).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// BACKF on a binary unit less than one record in (here after a text
+    /// READ of 3 bytes) goes to the start.  (`pos <= 8` instead of `pos < 8`
+    /// is the same: 8 bytes in means one empty record, whose start is 0.)
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn binary_backf_near_the_start() {
+        let (path, p) = temp("short.bin");
+        std::fs::write(&path, "ab\ncd\n").unwrap();
+        rosy_openfb(199.0, &p, "old").unwrap();
+        assert_eq!(rosy_read_from_unit(199).unwrap(), "ab");
+        rosy_backf(199.0).unwrap();
+        assert_eq!(rosy_read_from_unit(199).unwrap(), "ab");
+        rosy_closef(199.0).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// SCRATCH: names already taken are skipped, the file leaves no name
+    /// behind (Unix), and a folder that can't hold it is an error.
+    #[test]
+    fn scratch_file_names() {
+        let (dir, _) = temp("scratchdir");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let pid = std::process::id();
+        for n in 0..200 {
+            std::fs::write(dir.join(format!("rosy-scratch-{pid}-{n}")), "taken").unwrap();
+        }
+        let (mut f, kept) = scratch_file(&dir).unwrap();
+        f.write_all(b"data").unwrap();
+        let names = std::fs::read_dir(&dir).unwrap().count();
+        if cfg!(unix) {
+            assert!(kept.is_none());
+            assert_eq!(names, 200, "the scratch file's name is gone");
+        }
+        for e in std::fs::read_dir(&dir).unwrap() {
+            assert_eq!(std::fs::read(e.unwrap().path()).unwrap(), b"taken");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(scratch_file(&dir).is_err(), "folder no longer exists");
+    }
+
+    /// 'OLD' falls back to read-only only for a permission error: a folder
+    /// is not a file.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn openf_old_refuses_a_folder() {
+        let (dir, d) = temp("olddir");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        assert!(rosy_openf(199.0, &d, "OLD").is_err());
+        std::fs::remove_dir(&dir).unwrap();
+    }
+
+    fn da_record(kind: i32, items: Vec<(i32, f64)>, order: i32, vars: i32) -> Vec<u8> {
+        let mut r = CosyRecord::new(kind, items);
+        r.da_order = order;
+        r.da_vars = vars;
+        r.to_bytes()
+    }
+
+    /// A typed READB names both types when they differ.
+    #[test]
+    fn type_mismatch_names_both_types() {
+        let cases: Vec<(Vec<u8>, &str)> = vec![
+            ("s".to_string().to_binary().unwrap(), "ST"),
+            (true.to_binary().unwrap(), "LO"),
+            (
+                num_complex::Complex64::new(1.0, 2.0).to_binary().unwrap(),
+                "CM",
+            ),
+            (vec![1.0].to_binary().unwrap(), "VE"),
+            (da_record(COSY_DA, vec![], 2, 2), "DA"),
+            (da_record(COSY_CD, vec![], 2, 2), "CD"),
+            (CosyRecord::new(77, vec![]).to_bytes(), "unknown type"),
+        ];
+        for (bytes, name) in cases {
+            let err = f64::from_binary(&bytes).unwrap_err();
+            assert_eq!(
+                format!("{err:#}"),
+                format!("READB: the file holds a {name} value, but the variable is RE")
+            );
+        }
+        let err = Vec::<f64>::from_binary(&COSY_RE_1_5).unwrap_err();
+        assert!(format!("{err:#}").contains("holds a RE value, but the variable is VE"));
+        assert!(crate::RosyValue::from_binary(&CosyRecord::new(77, vec![]).to_bytes()).is_err());
+    }
+
+    /// Malformed records: a trailing length that doesn't match, a record of
+    /// the wrong length, DA trailers out of range.
+    #[test]
+    fn malformed_records_are_refused() {
+        let mut bad_tail = COSY_RE_1_5.to_vec();
+        bad_tail[44] = 0x0d;
+        assert!(f64::from_binary(&bad_tail).is_err());
+        let mut wrong_len = Vec::new();
+        push_frecord(&mut wrong_len, &COSY_MAGIC.to_le_bytes());
+        push_frecord(&mut wrong_len, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(CosyRecord::from_bytes(&wrong_len).is_err());
+        assert!(CosyRecord::from_bytes(&COSY_RE_1_5[..40]).is_err());
+        assert!(CosyRecord::from_bytes(&da_record(COSY_DA, vec![], -1, 2)).is_err());
+        assert!(CosyRecord::from_bytes(&da_record(COSY_DA, vec![], 0, 2)).is_ok());
+        assert!(CosyRecord::from_bytes(&da_record(COSY_DA, vec![], 2, 0)).is_err());
+        let one = CosyRecord::from_bytes(&da_record(COSY_DA, vec![(1, 2.5)], 2, 1)).unwrap();
+        assert_eq!(
+            (one.da_order, one.da_vars, one.items),
+            (2, 1, vec![(1, 2.5)])
+        );
+    }
+
+    /// READB on a file: a record of another length than COSY's, and a DA
+    /// claiming more variables than any COSY build has (20000 > 16384).
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn readb_refuses_bad_lengths() {
+        let (path, p) = temp("lens.bin");
+        let mut wrong = Vec::new();
+        push_frecord(&mut wrong, &COSY_MAGIC.to_le_bytes());
+        push_frecord(&mut wrong, &[1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        std::fs::write(&path, &wrong).unwrap();
+        rosy_openfb(199.0, &p, "old").unwrap();
+        assert!(rosy_readb_from_unit(199).is_err());
+        rosy_closef(199.0).unwrap();
+
+        let mut huge = Vec::new();
+        push_frecord(&mut huge, &COSY_MAGIC.to_le_bytes());
+        push_frecord(&mut huge, &[8, 0, 0, 0, 0, 0, 0, 0]);
+        let mut trailer = 3i32.to_le_bytes().to_vec();
+        trailer.extend(20000i32.to_le_bytes());
+        trailer.extend(0i32.to_le_bytes());
+        push_frecord(&mut huge, &trailer);
+        push_frecord(&mut huge, &vec![1u8; 80000]);
+        std::fs::write(&path, &huge).unwrap();
+        rosy_openfb(199.0, &p, "old").unwrap();
+        assert!(rosy_readb_from_unit(199).is_err());
+        rosy_closef(199.0).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Run `f` with DAINI order/nvars on this thread.
+    fn with_daini(order: u32, nvars: usize, f: impl FnOnce()) {
+        if crate::taylor::config::is_initialized() {
+            crate::taylor::cleanup_taylor();
+        }
+        crate::taylor::init_taylor(order, nvars).unwrap();
+        f();
+        crate::taylor::cleanup_taylor();
+    }
+
+    fn mono(e: &[u8]) -> crate::taylor::Monomial {
+        let mut a = [0u8; crate::taylor::MAX_VARS];
+        a[..e.len()].copy_from_slice(e);
+        crate::taylor::Monomial::new(a)
+    }
+
+    /// COSY's own file of every type (statements/io/cosy_bin/values.bin,
+    /// written by Intel COSY 10.2): READB decodes each value, and WRITEB of
+    /// the decoded values gives the file again, byte for byte.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn cosy_values_file_reads_and_writes_back_identically() {
+        const COSY: &[u8] = include_bytes!(
+            "../../../rosy-compiler/tests/constructs/statements/io/cosy_bin/values.bin"
+        );
+        with_daini(3, 3, || {
+            use crate::RosyValue as V;
+            let (path, p) = temp("cosyvalues.bin");
+            std::fs::write(&path, COSY).unwrap();
+            rosy_openfb(199.0, &p, "old").unwrap();
+            let values: Vec<V> = (0..13)
+                .map(|_| V::from_binary(&rosy_readb_from_unit(199).unwrap()).unwrap())
+                .collect();
+            assert!(
+                rosy_readb_from_unit(199).is_err(),
+                "13 values, then the end"
+            );
+            rosy_closef(199.0).unwrap();
+            assert!(matches!(values[0], V::RE(x) if x == 1.5));
+            assert!(matches!(values[1], V::RE(x) if x == -1.0 / 3.0));
+            assert!(matches!(values[2], V::LO(false)));
+            assert!(matches!(values[3], V::LO(true)));
+            assert!(matches!(values[4], V::CM(c) if c == num_complex::Complex64::new(-1.5, -2.0)));
+            assert!(matches!(&values[5], V::VE(v) if *v == vec![10.0, -20.0, 0.125]));
+            assert!(matches!(&values[6], V::ST(s) if s == "AbC d"));
+            assert!(matches!(&values[7], V::ST(s) if s.is_empty()));
+            assert!(matches!(&values[8], V::ST(s) if s == "it's \"q\""));
+            let V::DA(d) = &values[9] else {
+                panic!("DA expected")
+            };
+            assert_eq!(d.num_terms(), 5);
+            for (e, c) in [
+                ([0, 0, 0], 1.5),
+                ([1, 0, 0], 2.0),
+                ([1, 1, 0], 3.0),
+                ([0, 1, 1], 7.0),
+                ([0, 0, 3], -0.25),
+            ] {
+                assert_eq!(d.get_coeff(&mono(&e)), c, "{e:?}");
+            }
+            assert!(matches!(&values[10], V::DA(z) if z.is_zero()));
+            assert!(
+                matches!(&values[11], V::DA(k) if k.num_terms() == 1 && k.constant_part() == 4.0)
+            );
+            let V::CD(q) = &values[12] else {
+                panic!("CD expected")
+            };
+            assert_eq!(
+                q.get_coeff(&mono(&[1, 0, 1])),
+                num_complex::Complex64::new(0.5, -1.0)
+            );
+            assert_eq!(
+                q.get_coeff(&mono(&[0, 1, 0])),
+                num_complex::Complex64::new(0.0, 3.0)
+            );
+
+            // Back through WRITEB, into a file.
+            rosy_openfb(199.0, &p, "replace").unwrap();
+            for v in &values {
+                rosy_writeb_to_unit(199, &v.to_binary().unwrap()).unwrap();
+            }
+            rosy_closef(199.0).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), COSY);
+            let _ = std::fs::remove_file(&path);
+        });
+    }
+
+    /// All 84 monomials of 6 variables at order 3 (cosy_bin/da6.bin, from
+    /// COSY): decoded and encoded again to the same bytes.
+    #[test]
+    fn cosy_da6_file_round_trip() {
+        const COSY: &[u8] = include_bytes!(
+            "../../../rosy-compiler/tests/constructs/statements/io/cosy_bin/da6.bin"
+        );
+        with_daini(3, 6, || {
+            let d = crate::taylor::DA::from_binary(COSY).unwrap();
+            assert_eq!(d.num_terms(), 84);
+            // Coefficient 1 + e1 + 10 e2 + ... + 100000 e6.
+            assert_eq!(d.get_coeff(&mono(&[0, 0, 0, 0, 0, 0])), 1.0);
+            assert_eq!(d.get_coeff(&mono(&[1, 0, 2, 0, 0, 0])), 202.0);
+            assert_eq!(d.get_coeff(&mono(&[0, 0, 0, 1, 1, 1])), 111001.0);
+            assert_eq!(d.to_binary().unwrap(), COSY);
+        });
+    }
+
+    /// A DA written with more variables or a higher order than this
+    /// program's DAINI: terms within its variables and order are kept,
+    /// higher orders dropped, a term in a missing variable is an error.
+    #[test]
+    fn da_from_a_larger_daini() {
+        with_daini(2, 2, || {
+            // DAINI 3 3 numbers: 1 = 1, 2 = x1, 5 = x1 x2, 7 = x1^3, 13 = x2 x3.
+            let ok = da_record(COSY_DA, vec![(1, 1.5), (2, 2.0), (5, 3.0), (7, 9.0)], 3, 3);
+            let d = crate::taylor::DA::from_binary(&ok).unwrap();
+            assert_eq!(d.num_terms(), 3);
+            assert_eq!(d.get_coeff(&mono(&[1, 1])), 3.0);
+            assert_eq!(d.get_coeff(&mono(&[1, 0])), 2.0);
+            let bad = da_record(COSY_DA, vec![(1, 1.5), (13, 7.0)], 3, 3);
+            let err = crate::taylor::DA::from_binary(&bad).unwrap_err();
+            assert!(format!("{err:#}").contains("uses 3 variables, this program has 2"));
+            let out_of_range = da_record(COSY_DA, vec![(21, 1.0)], 3, 3);
+            assert!(crate::taylor::DA::from_binary(&out_of_range).is_err());
+        });
     }
 }
