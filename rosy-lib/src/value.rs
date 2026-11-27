@@ -1257,6 +1257,27 @@ pub fn rosy_dyn_binary(op: BinaryOp, lhs: &impl ToRosy, rhs: &impl ToRosy) -> Re
 mod tests {
     use super::*;
 
+    /// rosy-team/rosy#123 finding 47: an ANY cell holding a vector is a list
+    /// of reals and prints as that vector. A list holding anything else (an
+    /// ANY array of strings or of DAs, or a mix) keeps the list layout.
+    #[test]
+    fn arr_of_reals_prints_as_a_vector_and_other_lists_do_not() {
+        let reals = RosyValue::Arr(vec![RosyValue::RE(9.0), RosyValue::RE(2.0)]);
+        assert_eq!(reals.rosy_display(), vec![9.0, 2.0].rosy_display());
+        let strings = RosyValue::Arr(vec![
+            RosyValue::ST("5".to_string()),
+            RosyValue::ST("x".to_string()),
+        ]);
+        assert_eq!(strings.rosy_display(), "[5,x]");
+        let mixed = RosyValue::Arr(vec![RosyValue::RE(1.0), RosyValue::ST("x".to_string())]);
+        assert_eq!(
+            mixed.rosy_display(),
+            format!("[{},x]", RosyValue::RE(1.0).rosy_display())
+        );
+        let logicals = RosyValue::Arr(vec![RosyValue::LO(true)]);
+        assert_eq!(logicals.rosy_display(), "[TRUE]");
+    }
+
     #[test]
     fn add_and_st_roundtrip() {
         let a = RosyValue::RE(2.0);

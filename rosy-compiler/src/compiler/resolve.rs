@@ -747,14 +747,11 @@ impl TypeResolver {
                 _ => None,
             }
         };
+        // `next` is only ever ANY: this store and another of a different kind.
         if let Some(next_ty) = next {
             node.rule = ResolutionRule::InferredFrom {
                 recipe: ExprRecipe::Literal(next_ty),
-                reason: if next_ty == ty {
-                    reason.to_string()
-                } else {
-                    "reused as multiple types".to_string()
-                },
+                reason: "reused as multiple types".to_string(),
             };
             node.resolved = Some(next_ty);
             node.depends_on.clear();
@@ -2151,5 +2148,89 @@ impl TypeResolver {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn loc() -> SourceLocation {
+        SourceLocation {
+            line: 1,
+            col: 1,
+            snippet: String::new(),
+            file: None,
+        }
+    }
+
+    /// A store of kind `ty` (READS, LTRUE, ...) into a cell that is already
+    /// resolved to `resolved` when the store is wired. In a COSY program
+    /// that is a cell stamped earlier; the resolver only gets there with
+    /// ANY today, so the other kinds are checked on the function directly.
+    fn store_into(resolved: RosyType, ty: RosyType, path: &str) -> RosyType {
+        syntax_config::with_path(Some(Path::new(path)), || {
+            let mut resolver = TypeResolver::new();
+            let slot = TypeSlot::Variable(vec![], "X".to_string());
+            resolver.insert_slot(slot.clone(), None, None);
+            resolver.nodes.get_mut(&slot).unwrap().resolved = Some(resolved);
+            let mut ctx = ScopeContext::default();
+            ctx.variables.insert("X".to_string(), slot.clone());
+            resolver.note_dest_store("X", 0, ty, "test store", &ctx, loc());
+            resolver.nodes[&slot].resolved.unwrap()
+        })
+    }
+
+    #[test]
+    fn dest_store_into_an_already_resolved_cell() {
+        // COSY: a real cell that also gets a string is ANY.
+        assert_eq!(
+            store_into(RosyType::RE(), RosyType::ST(), "t.fox"),
+            RosyType::ANY()
+        );
+        // The same kind again changes nothing.
+        assert_eq!(
+            store_into(RosyType::ST(), RosyType::ST(), "t.fox"),
+            RosyType::ST()
+        );
+        // An ANY cell stays ANY.
+        assert_eq!(
+            store_into(RosyType::ANY(), RosyType::LO(), "t.fox"),
+            RosyType::ANY()
+        );
+        // Rosy syntax has no fallback to ANY: the declared kind stays and
+        // the transpiler reports the mismatch.
+        assert_eq!(
+            store_into(RosyType::RE(), RosyType::ST(), "t.rosy"),
+            RosyType::RE()
+        );
+    }
+
+    /// The pass retypes only inferred DA, CD and VE cells. An explicit type
+    /// is never replaced, even with a real store and a WRITE of the cell.
+    #[test]
+    fn kind_changes_leave_explicit_cells_alone() {
+        let mut resolver = TypeResolver::new();
+        let explicit = TypeSlot::Variable(vec![], "E".to_string());
+        let inferred = TypeSlot::Variable(vec![], "I".to_string());
+        let quiet = TypeSlot::Variable(vec![], "Q".to_string());
+        resolver.insert_slot(explicit.clone(), Some(&RosyType::DA()), None);
+        for slot in [&inferred, &quiet] {
+            resolver.insert_slot(slot.clone(), None, None);
+            resolver.nodes.get_mut(slot).unwrap().resolved = Some(RosyType::DA());
+        }
+        for slot in [&explicit, &inferred, &quiet] {
+            let node = resolver.nodes.get_mut(slot).unwrap();
+            node.assign_recipes
+                .push(ExprRecipe::Literal(RosyType::RE()));
+            node.assign_recipes
+                .push(ExprRecipe::Literal(RosyType::DA()));
+            node.kind_observed = slot != &quiet;
+        }
+        resolver.keep_kind_changes_untyped();
+        assert_eq!(resolver.nodes[&explicit].resolved, Some(RosyType::DA()));
+        assert_eq!(resolver.nodes[&inferred].resolved, Some(RosyType::ANY()));
+        assert_eq!(resolver.nodes[&quiet].resolved, Some(RosyType::DA()));
     }
 }
