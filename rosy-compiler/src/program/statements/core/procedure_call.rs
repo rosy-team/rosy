@@ -30,6 +30,25 @@ use crate::{
 use pest::Parser;
 use rosy_lib::{RosyBaseType, RosyType};
 
+/// COSY's graphics procedures (Programmer's Manual 10.2, Appendix A.4, CLEAR
+/// through GUISET) that Rosy compiles to nothing. Any other unknown procedure
+/// is an error, as in COSY (`### ERROR, UNKNOWN COMMAND`).
+///
+/// GRMIMA is the one with outputs (the six extreme coordinates of a graphics
+/// object), and skipping it leaves them unchanged. It stays on the list
+/// because cosy.fox's plotting procedure PG calls it, and Rosy never builds a
+/// graphics object for it to measure.
+const SKIPPABLE_GRAPHICS_PROCS: &[&str] = &[
+    "CLEAR", "GRMOVE", "GRDRAW", "GRDOT", "GRTRI", "GRPOLY", "GRCURV", "GRCHAR", "GRCOLR",
+    "GRWDTH", "GRPROJ", "GRZOOM", "GRMIMA", "GREPS", "GRSTYL", "GROUTF", "GUISET",
+];
+
+fn is_skippable_graphics_proc(name: &str) -> bool {
+    SKIPPABLE_GRAPHICS_PROCS
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(name))
+}
+
 /// AST node for a procedure call statement.
 #[derive(Debug)]
 pub struct ProcedureCallStatement {
@@ -209,10 +228,12 @@ impl Transpile for ProcedureCallStatement {
                 if let Some(why) = super::pstore::unknown_statement_error(&self.name) {
                     return Err(vec![anyhow!("{why}")]);
                 }
-                if crate::syntax_config::is_cosy_syntax() {
-                    // COSY graphics / system procs we don't have yet.
+                if crate::syntax_config::is_cosy_syntax() && is_skippable_graphics_proc(&self.name)
+                {
+                    // Graphics output Rosy doesn't draw. These only build or
+                    // configure a picture, so skipping them changes no number.
                     return Ok(TranspilationOutput {
-                        serialization: format!("/* unimplemented COSY proc {} */", self.name),
+                        serialization: format!("/* COSY graphics proc {} skipped */", self.name),
                         ..Default::default()
                     });
                 }
