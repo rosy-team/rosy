@@ -1,0 +1,128 @@
+BEGIN;
+{ READ into an untyped cell (rosy-team/rosy#123 findings 14, 21): a
+  legal format-free number is a real, anything else is the whole line as
+  a string (manual 3.5). The 20 lines cover the edges COSY showed: an
+  integer, 1D3, -.5, a padded number, 1 2, abc, 7,8 (7), an empty line
+  (0), "7, 8" (string), "7," and ",7" (7 and 0), 7/8 (string), 1+3
+  (1000), +3, 3., 1e3,
+  T, .5E-1 and a trailing blank. Each result is used by arithmetic or by
+  concatenation, chosen by TYPE. Then cells without TYPE: B used in
+  arithmetic (a real), C only concatenated (abc), E only printed (1 2),
+  K assigned a real first (6, doubled to 12).
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c3), written in Rosy's print layout (one leading blank
+  before a real, LO without COSY's blanks: finding 16); every value was
+  compared line by line. The -.5 line prints 0.5 with one blank
+  more than COSY's field (finding 16). }
+VARIABLE X 80; VARIABLE I 1; VARIABLE B 80; VARIABLE H 80; VARIABLE C 80; VARIABLE E 80; VARIABLE K 80;
+OPENF 21 'read_untyped_tmp.dat' 'UNKNOWN';
+WRITE 21 '3.25'; WRITE 21 '42'; WRITE 21 '1D3'; WRITE 21 '-.5'; WRITE 21 '  3.5  ';
+WRITE 21 '1 2'; WRITE 21 'abc'; WRITE 21 '7,8'; WRITE 21 ''; WRITE 21 '7, 8';
+WRITE 21 '7,'; WRITE 21 ',7'; WRITE 21 '7/8'; WRITE 21 '1+3'; WRITE 21 '+3';
+WRITE 21 '3.'; WRITE 21 '1e3'; WRITE 21 'T'; WRITE 21 '.5E-1'; WRITE 21 '2 ';
+CLOSEF 21;
+OPENF 21 'read_untyped_tmp.dat' 'OLD';
+LOOP I 1 20;
+  READ 21 X;
+  IF TYPE(X)=1; WRITE 6 'RE' X+1;
+  ELSEIF LO(1); WRITE 6 'ST' X&'!'; ENDIF;
+ENDLOOP;
+CLOSEF 21;
+OPENF 22 'read_untyped2_tmp.dat' 'UNKNOWN';
+WRITE 22 '2.5'; WRITE 22 'abc'; WRITE 22 '1 2'; WRITE 22 '6';
+CLOSEF 22;
+OPENF 22 'read_untyped2_tmp.dat' 'OLD';
+READ 22 B; H := B*2; WRITE 6 H;
+READ 22 C; WRITE 6 C&'!';
+READ 22 E; WRITE 6 E;
+K := 1; READ 22 K; WRITE 6 K+K;
+CLOSEF 22;
+END;
+
+======= expect
+RE
+ 4.250000000000000
+RE
+ 43.00000000000000
+RE
+ 1001.000000000000
+RE
+ 0.5000000000000000
+RE
+ 4.500000000000000
+ST
+1 2!
+ST
+abc!
+RE
+ 8.000000000000000
+RE
+ 1.000000000000000
+ST
+7, 8!
+RE
+ 8.000000000000000
+RE
+ 1.000000000000000
+ST
+7/8!
+RE
+ 1001.000000000000
+RE
+ 4.000000000000000
+RE
+ 4.000000000000000
+RE
+ 1001.000000000000
+ST
+T!
+RE
+ 1.050000000000000
+RE
+ 3.000000000000000
+ 5.000000000000000
+abc!
+1 2
+ 12.00000000000000
+
+======= fox
+BEGIN;
+{ READ into an untyped cell (rosy-team/rosy#123 findings 14, 21): a
+  legal format-free number is a real, anything else is the whole line as
+  a string (manual 3.5). The 20 lines cover the edges COSY showed: an
+  integer, 1D3, -.5, a padded number, 1 2, abc, 7,8 (7), an empty line
+  (0), "7, 8" (string), "7," and ",7" (7 and 0), 7/8 (string), 1+3
+  (1000), +3, 3., 1e3,
+  T, .5E-1 and a trailing blank. Each result is used by arithmetic or by
+  concatenation, chosen by TYPE. Then cells without TYPE: B used in
+  arithmetic (a real), C only concatenated (abc), E only printed (1 2),
+  K assigned a real first (6, doubled to 12).
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c3), written in Rosy's print layout (one leading blank
+  before a real, LO without COSY's blanks: finding 16); every value was
+  compared line by line. The -.5 line prints 0.5 with one blank
+  more than COSY's field (finding 16). }
+VARIABLE X 80; VARIABLE I 1; VARIABLE B 80; VARIABLE H 80; VARIABLE C 80; VARIABLE E 80; VARIABLE K 80;
+OPENF 21 'read_untyped_tmp.dat' 'UNKNOWN';
+WRITE 21 '3.25'; WRITE 21 '42'; WRITE 21 '1D3'; WRITE 21 '-.5'; WRITE 21 '  3.5  ';
+WRITE 21 '1 2'; WRITE 21 'abc'; WRITE 21 '7,8'; WRITE 21 ''; WRITE 21 '7, 8';
+WRITE 21 '7,'; WRITE 21 ',7'; WRITE 21 '7/8'; WRITE 21 '1+3'; WRITE 21 '+3';
+WRITE 21 '3.'; WRITE 21 '1e3'; WRITE 21 'T'; WRITE 21 '.5E-1'; WRITE 21 '2 ';
+CLOSEF 21;
+OPENF 21 'read_untyped_tmp.dat' 'OLD';
+LOOP I 1 20;
+  READ 21 X;
+  IF TYPE(X)=1; WRITE 6 'RE' X+1;
+  ELSEIF LO(1); WRITE 6 'ST' X&'!'; ENDIF;
+ENDLOOP;
+CLOSEF 21;
+OPENF 22 'read_untyped2_tmp.dat' 'UNKNOWN';
+WRITE 22 '2.5'; WRITE 22 'abc'; WRITE 22 '1 2'; WRITE 22 '6';
+CLOSEF 22;
+OPENF 22 'read_untyped2_tmp.dat' 'OLD';
+READ 22 B; H := B*2; WRITE 6 H;
+READ 22 C; WRITE 6 C&'!';
+READ 22 E; WRITE 6 E;
+K := 1; READ 22 K; WRITE 6 K+K;
+CLOSEF 22;
+END;

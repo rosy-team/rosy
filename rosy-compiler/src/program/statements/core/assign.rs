@@ -1705,4 +1705,69 @@ END ;
         let bx_ty = bx.and_then(|(_, n)| n.resolved);
         assert_eq!(bx_ty, Some(RosyType::DA()), "BX was {bx_ty:?}");
     }
+
+    /// rosy-team/rosy#123 finding 14: a cell that holds a real at one time
+    /// and a DA or vector at another becomes ANY when its kind shows (it is
+    /// printed). A real start value that is never printed stays a static DA
+    /// (PHAD's `Y(I) := source_x(P)` before the Taylor step).
+    #[test]
+    fn fox_kind_change_is_any_only_when_printed() {
+        let resolver = resolve_fox(
+            r#"
+BEGIN ;
+PROCEDURE RUN ;
+VARIABLE NM 1 ; VARIABLE Y 100 ; VARIABLE V 100 ; VARIABLE S 100 ;
+VARIABLE A 100 3 ; VARIABLE B 100 3 ; VARIABLE I 1 ; VARIABLE C 100 ;
+DAINI 2 1 0 NM ;
+Y := 6 ; Y := DA(1) ; Y := 7 ; WRITE 6 Y ;
+V := 5 ; V := 1&2 ; V := 4 ; WRITE 6 V+1 ;
+S := 3 ; S := S*DA(1) ; WRITE 6 CONS(S) ;
+LOOP I 1 3 ; A(I) := I ; A(I) := A(I)+DA(1) ; B(I) := A(I) ; ENDLOOP ;
+WRITE 6 CONS(A(1)) ;
+C := DA(1) ; C := 'x' ;
+ENDPROCEDURE ;
+RUN ;
+END ;
+"#,
+        );
+        assert_eq!(slot_type(&resolver, "Y"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "V"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "S"), RosyType::DA());
+        assert_eq!(
+            slot_type(&resolver, "A"),
+            RosyType::new(RosyBaseType::DA, 1)
+        );
+        assert_eq!(slot_type(&resolver, "C"), RosyType::ANY());
+    }
+
+    /// rosy-team/rosy#123 findings 21 and 49: statements that store a value
+    /// of a known kind type an untyped destination. READ stores a real or a
+    /// string (ANY), except into a `VARIABLE name 1` cell or a cell used in
+    /// arithmetic: those stay reals so read parameters stay off the dynamic
+    /// path.
+    #[test]
+    fn fox_statement_destinations_take_their_kind() {
+        let resolver = resolve_fox(
+            r#"
+BEGIN ;
+VARIABLE P 1 ; VARIABLE Q 80 ; VARIABLE QQ 80 ; VARIABLE R 80 ;
+VARIABLE S 80 ; VARIABLE T 80 ; VARIABLE U 80 ; VARIABLE L 2 ; VARIABLE M 2 ;
+VARIABLE K 80 ;
+READ 5 P ; READ 5 Q ; QQ := Q*2 ; READ 5 R ; WRITE 6 R ;
+READS 5 S ; ARGGET 1 T ; SUBSTR 'abc' 1 2 U ;
+LTRUE L ; LFALSE M ;
+K := 1 ; READS 5 K ;
+END ;
+"#,
+        );
+        assert_eq!(slot_type(&resolver, "P"), RosyType::RE());
+        assert_eq!(slot_type(&resolver, "Q"), RosyType::RE());
+        assert_eq!(slot_type(&resolver, "R"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "S"), RosyType::ST());
+        assert_eq!(slot_type(&resolver, "T"), RosyType::ST());
+        assert_eq!(slot_type(&resolver, "U"), RosyType::ST());
+        assert_eq!(slot_type(&resolver, "L"), RosyType::LO());
+        assert_eq!(slot_type(&resolver, "M"), RosyType::LO());
+        assert_eq!(slot_type(&resolver, "K"), RosyType::ANY());
+    }
 }
