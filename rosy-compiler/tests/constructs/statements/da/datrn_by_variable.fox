@@ -1,0 +1,83 @@
+{
+  DATRN F A C m1 m2 G replaces x_i by a_i*x_i + c_i for i = m1..m2, with
+  a_i = A(i) and c_i = C(i) taken by the VARIABLE NUMBER i (manual A.4).
+  rosy-team/rosy#123 finding 28: Rosy read A(i-m1+1), C(i-m1+1), so for
+  m1 = 2 it used a_1, c_1 on x2.
+  Reference: Intel COSY 10.2 prints exactly this (probe fx_da_datrn.fox;
+  this file is that program). By hand, with A = (2,3,5),
+  C = (0.5,0.25,0.125) (dyadic, so every value is exact) and
+  F = x1 + x2 + x3 + x3^2:
+    m1..m2 = 2..3: x1 + (3x2+.25) + (5x3+.125) + (5x3+.125)^2
+                 = 0.390625 + x1 + 3x2 + 6.25x3 + 25x3^2
+    3..3 (last variable): 0.140625 + x1 + x2 + 6.25x3 + 25x3^2
+    1..1 (m1 = 1, the case that was right before; control):
+                 0.5 + 2x1 + x2 + x3 + x3^2
+    1..3 (all):  0.890625 + 2x1 + 3x2 + 6.25x3 + 25x3^2
+    array element x2*x3, 2..2: (3x2+.25) x3 = 0.25x3 + 3x2x3
+    3..2 (reversed range): COSY transforms x2..x3, same as 2..3.
+  The expect section is COSY's output in Rosy's current DA layout, checked
+  value by value against COSY: a coefficient below 1 gets one more leading
+  blank and the dashed line one more dash (layout differences of the
+  finding 16 kind).
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE A 1 3; VARIABLE C 1 3; VARIABLE FA 200 2;
+DAINI 2 3 0 NM;
+A(1) := 2; A(2) := 3; A(3) := 5;
+C(1) := 0.5; C(2) := 0.25; C(3) := 0.125;
+F := DA(1) + DA(2) + DA(3) + DA(3)*DA(3);
+DATRN F A C 2 3 G; WRITE 6 'M23' G;
+DATRN F A C 3 3 G; WRITE 6 'M33' G;
+DATRN F A C 1 1 G; WRITE 6 'M11' G;
+DATRN F A C 1 3 G; WRITE 6 'M13' G;
+FA(2) := DA(2)*DA(3);
+DATRN FA(2) A C 2 2 G; WRITE 6 'EL' G;
+DATRN F A C 3 2 G; WRITE 6 'M32' G;
+END;
+
+======= expect
+M23
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   0.3906250000000000       0   0 0  0
+     2   1.000000000000000       1   1 0  0
+     3   3.000000000000000       1   0 1  0
+     4   6.250000000000000       1   0 0  1
+     5   25.00000000000000       2   0 0  2
+     --------------------------------------
+M33
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   0.1406250000000000       0   0 0  0
+     2   1.000000000000000       1   1 0  0
+     3   1.000000000000000       1   0 1  0
+     4   6.250000000000000       1   0 0  1
+     5   25.00000000000000       2   0 0  2
+     --------------------------------------
+M11
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   0.5000000000000000       0   0 0  0
+     2   2.000000000000000       1   1 0  0
+     3   1.000000000000000       1   0 1  0
+     4   1.000000000000000       1   0 0  1
+     5   1.000000000000000       2   0 0  2
+     --------------------------------------
+M13
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   0.8906250000000000       0   0 0  0
+     2   2.000000000000000       1   1 0  0
+     3   3.000000000000000       1   0 1  0
+     4   6.250000000000000       1   0 0  1
+     5   25.00000000000000       2   0 0  2
+     --------------------------------------
+EL
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   0.2500000000000000       1   0 0  1
+     2   3.000000000000000       2   0 1  1
+     --------------------------------------
+M32
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   0.3906250000000000       0   0 0  0
+     2   1.000000000000000       1   1 0  0
+     3   3.000000000000000       1   0 1  0
+     4   6.250000000000000       1   0 0  1
+     5   25.00000000000000       2   0 0  2
+     --------------------------------------

@@ -163,20 +163,30 @@ impl Transpile for DatrnStatement {
     }
 }
 
-impl TranspileableStatement for DatrnStatement {}
-
-fn bind_read_da(out: &TranspilationOutput, ty: &RosyType, tmp: &str) -> (String, String) {
-    if ty.as_rust_type() == "Vec<DA>" {
-        (String::new(), out.as_ref())
-    } else {
-        (
-            format!(
-                "let {tmp}: Vec<DA> = rosy_lib::AsDaRef::as_da_vec({});",
-                out.as_ref()
-            ),
-            format!("&{tmp}"),
-        )
+impl TranspileableStatement for DatrnStatement {
+    // The output cell holds a DA (an ANY cell in COSY syntax), so an
+    // untyped destination is not left a real that silently drops it.
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::resolve::TypeResolver,
+        ctx: &mut crate::resolve::ScopeContext,
+        _source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        super::wire_da_result_cell(&self.output_expr, resolver, ctx, "DATRN");
+        Some(Ok(()))
     }
+}
+
+/// The input is always copied out first, so `DATRN F A C 1 2 F` (input and
+/// output the same variable) borrows cleanly.
+fn bind_read_da(out: &TranspilationOutput, _ty: &RosyType, tmp: &str) -> (String, String) {
+    (
+        format!(
+            "let {tmp}: Vec<DA> = rosy_lib::rosy_da_input({});",
+            out.as_ref()
+        ),
+        format!("&{tmp}"),
+    )
 }
 
 fn bind_read_re(out: &TranspilationOutput, ty: &RosyType, tmp: &str) -> (String, String) {

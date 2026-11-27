@@ -371,7 +371,7 @@ pub fn rosy_darev(
 ///
 /// Arguments:
 /// - `input`: the input DA vector array (`Vec<DA>`)
-/// - `scales`: array of scale factors a_i (one per variable; 1-based indexing used via m1/m2)
+/// - `scales`: array of scale factors a_i, indexed by variable number (a_i = `scales[i-1]`)
 /// - `shifts`: array of translation factors c_i
 /// - `m1`: start index (1-based)
 /// - `m2`: end index (1-based, inclusive)
@@ -392,11 +392,15 @@ pub fn rosy_datrn(
     // Build substitution DAs: for each variable i (1-based), build the DA for the new expression.
     // Variables outside [m1, m2] are identity: new_x_i = x_i.
     // Variables inside [m1, m2] become: new_x_i = a_i * x_i + c_i.
+    // COSY 10.2 transforms the same variables for m1..m2 = 3..2 as for 2..3.
+    let (lo, hi) = (m1.min(m2), m1.max(m2));
     let mut substitutions: Vec<DA> = Vec::with_capacity(num_vars);
     for var_idx in 1..=num_vars {
-        if var_idx >= m1 && var_idx <= m2 {
-            // Index into scales/shifts arrays (0-based offset from m1)
-            let arr_idx = var_idx - m1;
+        if var_idx >= lo && var_idx <= hi {
+            // a_i and c_i are indexed by the variable number i (COSY manual
+            // A.4: "transforms x_i with a_i x_i + c_i for i = m1..m2"), not
+            // by the position from m1.
+            let arr_idx = var_idx - 1;
             let a_i = if arr_idx < scales.len() {
                 scales[arr_idx]
             } else {
