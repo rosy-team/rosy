@@ -45,9 +45,21 @@ fn decode_transport_id(id: u64) -> [u8; MAX_VARS] {
 // DAREA
 // ============================================================================
 
-/// Read a single DA vector from a file unit (inverse of one-component DAPRV).
+/// Read a single DA vector from a file unit.
 ///
-/// The file must contain data in DAPRV format written by [`crate::core::daprv::rosy_daprv`].
+/// Reads the layout `WRITE` produces for a DA, as COSY's DAREA does:
+///
+/// ```text
+///      I  COEFFICIENT            ORDER EXPONENTS
+///      1  -.5000000000000000       0   0 0
+///      2   2.000000000000000       1   1 0
+///      -----------------------------------
+/// ```
+///
+/// (or `ALL COMPONENTS ZERO` for a zero DA). Each row is the term number,
+/// the coefficient, the order and one exponent per variable. A block in
+/// one-component DAPRV layout (coefficient, then the exponents as one run of
+/// digits) is still accepted.
 ///
 /// Arguments:
 /// - `unit`: unit number to read from
@@ -70,8 +82,21 @@ pub fn rosy_darea(
     out[0] = DA::zero();
 
     let nv = num_vars.min(MAX_VARS);
+    let parse_coeff = |tok: &str| -> f64 {
+        tok.parse().unwrap_or_else(|_| {
+            crate::strict::lossy(|| format!("DA coefficient {tok:?} read as 0"));
+            0.0
+        })
+    };
+    let parse_exp = |tok: &str| -> u8 {
+        tok.parse().unwrap_or_else(|_| {
+            crate::strict::lossy(|| format!("DA exponent {tok:?} read as 0"));
+            0
+        })
+    };
 
-    // Read COSY DAPRV format: coefficient lines until separator (all dashes)
+    // `None` until the first line tells which layout this is.
+    let mut write_layout: Option<bool> = None;
     loop {
         let line = rosy_read_from_unit(unit).context("Failed to read data line in DAREA")?;
         let trimmed = line.trim();
@@ -83,34 +108,47 @@ pub fn rosy_darea(
         if trimmed.is_empty() {
             continue;
         }
-
-        // COSY DAPRV format: `{coeff:17.12}     {concatenated_exps}`
+        if trimmed.contains("COEFFICIENT") {
+            write_layout = Some(true);
+            continue;
+        }
+        if trimmed.starts_with("ALL COMPONENTS ZERO") {
+            write_layout = Some(true);
+            continue;
+        }
         let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-        if tokens.len() < 2 {
+        let write = *write_layout.get_or_insert(false);
+
+        let (coeff, exponents) = if write {
+            // I, coefficient, order, exponents...
+            if tokens.len() < 3 {
+                continue;
+            }
+            let mut exponents = [0u8; MAX_VARS];
+            for (i, tok) in tokens[3..].iter().enumerate().take(nv) {
+                exponents[i] = parse_exp(tok);
+            }
+            (parse_coeff(tokens[1]), exponents)
+        } else {
+            // DAPRV layout: `{coeff:17.12}     {concatenated_exps}`
+            if tokens.len() < 2 {
+                continue;
+            }
+            let mut exponents = [0u8; MAX_VARS];
+            for (i, ch) in tokens[1].chars().enumerate().take(nv) {
+                exponents[i] = ch.to_digit(10).unwrap_or_else(|| {
+                    crate::strict::lossy(|| {
+                        format!("exponent digit {ch:?} in {:?} read as 0", tokens[1])
+                    });
+                    0
+                }) as u8;
+            }
+            (parse_coeff(tokens[0]), exponents)
+        };
+        if coeff == 0.0 {
             continue;
         }
-
-        let coeff: f64 = tokens[0].parse().unwrap_or_else(|_| {
-            crate::strict::lossy(|| format!("DA coefficient {:?} read as 0", tokens[0]));
-            0.0
-        });
-        if coeff.abs() <= 1e-15 {
-            continue;
-        }
-
-        // Exponents are concatenated single digits, e.g. "10" = x1=1, x2=0
-        let mut exponents = [0u8; MAX_VARS];
-        for (i, ch) in tokens[1].chars().enumerate().take(nv) {
-            exponents[i] = ch.to_digit(10).unwrap_or_else(|| {
-                crate::strict::lossy(|| {
-                    format!("exponent digit {ch:?} in {:?} read as 0", tokens[1])
-                });
-                0
-            }) as u8;
-        }
-
-        let monomial = Monomial::new(exponents);
-        out[0].set_coeff(monomial, coeff);
+        out[0].set_coeff(Monomial::new(exponents), coeff);
     }
     da.store_da_vec(out);
 

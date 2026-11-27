@@ -1,0 +1,70 @@
+{
+  DAREA reads the DA layout that WRITE produces (term number, coefficient,
+  order, exponents; ALL COMPONENTS ZERO for a zero DA), as COSY's DAREA
+  does. rosy-team/rosy#123 finding 33: Rosy expected DAPRV's layout and read
+  the term number as the coefficient (0.5 + 2x1 + 3x2 came back as
+  1 + 2x1^2).
+  Reference: Intel COSY 10.2 prints exactly this (probe fx_da_darea2.fox;
+  this file is that program without its last case). By hand each read-back
+  equals what was written: negative coefficients printed as -.5, an
+  E-notation coefficient (-.3250000000000000E-06), a 13-digit one, the
+  top-order terms, a constant-only DA, two DAs read one after another from
+  one file (the second is 3F = 0.3 + 0.6x1 in COSY's rounding), and the
+  zero DA (G held 5 + x1 before, and comes back zero).
+  The expect section is COSY's output in Rosy's current DA layout, checked
+  value by value against COSY: a coefficient below 1 gets one more leading
+  blank and the dashed line one more dash, the exponent of an
+  E-coefficient has 3 digits (E-006) (layout differences of the finding 16
+  kind).
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE H 200;
+DAINI 3 2 0 NM;
+F := -0.5 + 2*DA(1) - 3.25E-7*DA(2) + 1.5E12*DA(1)*DA(2)*DA(2) + DA(2)*DA(2)*DA(2);
+OPENF 20 'darea_write_format.dat' 'UNKNOWN'; WRITE 20 F; CLOSEF 20;
+OPENF 20 'darea_write_format.dat' 'OLD'; DAREA 20 G 2; CLOSEF 20;
+WRITE 6 'G' G;
+H := G - F; WRITE 6 'DIFF' H;
+F := 7 + 0*DA(1);
+OPENF 20 'darea_write_format.dat' 'UNKNOWN'; WRITE 20 F; CLOSEF 20;
+OPENF 20 'darea_write_format.dat' 'OLD'; DAREA 20 G 2; CLOSEF 20;
+WRITE 6 'CONST' G;
+F := 0.1 + 0.2*DA(1);
+OPENF 20 'darea_write_format.dat' 'UNKNOWN'; WRITE 20 F; WRITE 20 3*F; CLOSEF 20;
+OPENF 20 'darea_write_format.dat' 'OLD'; DAREA 20 G 2; DAREA 20 H 2; CLOSEF 20;
+WRITE 6 'FIRST' G 'SECOND' H;
+F := 0*DA(1); G := 5 + DA(1);
+OPENF 20 'darea_write_format.dat' 'UNKNOWN'; WRITE 20 F; CLOSEF 20;
+OPENF 20 'darea_write_format.dat' 'OLD'; DAREA 20 G 2; CLOSEF 20;
+WRITE 6 'ZERO' G;
+END;
+
+======= expect
+G
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  -.5000000000000000       0   0 0
+     2   2.000000000000000       1   1 0
+     3  -.3250000000000000E-006   1   0 1
+     4   1500000000000.000       3   1 2
+     5   1.000000000000000       3   0 3
+     -----------------------------------
+DIFF
+     ALL COMPONENTS ZERO
+     -------------------
+CONST
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   7.000000000000000       0   0 0
+     -----------------------------------
+FIRST
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   0.1000000000000000       0   0 0
+     2   0.2000000000000000       1   1 0
+     ------------------------------------
+SECOND
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   0.3000000000000000       0   0 0
+     2   0.6000000000000001       1   1 0
+     ------------------------------------
+ZERO
+     ALL COMPONENTS ZERO
+     -------------------
