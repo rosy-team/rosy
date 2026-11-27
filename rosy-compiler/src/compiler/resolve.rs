@@ -448,6 +448,9 @@ pub struct TypeResolver {
     pub call_arg_deps: Vec<(TypeSlot, Vec<TypeSlot>)>,
     /// (formal, cell) for arguments that are a bare cell: `RAD(OUTPUT(1),L)`.
     pub call_arg_cells: Vec<(TypeSlot, TypeSlot)>,
+    /// (formal, variable) for arguments that are a whole variable, `CS Y`:
+    /// if that variable is an array, the formal holds the array.
+    pub call_arg_whole: Vec<(TypeSlot, TypeSlot)>,
 }
 
 impl Default for TypeResolver {
@@ -462,6 +465,7 @@ impl TypeResolver {
             nodes: HashMap::new(),
             call_arg_deps: Vec::new(),
             call_arg_cells: Vec::new(),
+            call_arg_whole: Vec::new(),
         }
     }
 
@@ -791,6 +795,9 @@ impl TypeResolver {
                         &recipe
                     {
                         self.call_arg_cells.push((param_slot.clone(), cell.clone()));
+                    }
+                    if let ExprRecipe::Variable(cell) = &recipe {
+                        self.call_arg_whole.push((param_slot.clone(), cell.clone()));
                     }
                     self.call_arg_deps
                         .push((param_slot.clone(), flow.into_iter().collect()));
@@ -1370,9 +1377,20 @@ impl TypeResolver {
                     entry.1 += 1;
                 }
             }
+            // A whole array passed in (`CS Y` with `Y` a list of series)
+            // is not one series: the formal stays an untyped cell holding
+            // the array (rosy-team/rosy#123 finding 45).
+            let gets_array = |param: &TypeSlot| {
+                self.call_arg_whole.iter().any(|(p, cell)| {
+                    p == param
+                        && self.nodes.get(cell).is_some_and(|n| {
+                            n.extra_dims > 0 || n.resolved.is_some_and(|t| t.dimensions > 0)
+                        })
+                })
+            };
             let promote: Vec<TypeSlot> = calls
                 .into_iter()
-                .filter(|(_, (total, hits))| *total > 0 && hits == total)
+                .filter(|(param, (total, hits))| *total > 0 && hits == total && !gets_array(param))
                 .map(|(param, _)| param)
                 .collect();
             for param in promote {
