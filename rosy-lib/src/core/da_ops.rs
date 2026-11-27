@@ -11,7 +11,16 @@ use crate::taylor::{CD, DA, get_filter_da, get_runtime, set_filter_da};
 /// DASCL: Scale all coefficients of every DA element in the array by `scalar`.
 ///
 /// Equivalent to `da[i] *= scalar` for all terms i.
-pub fn rosy_dascl(da: &mut Vec<DA>, scalar: f64) -> Result<()> {
+/// DASCL (Rosy form): multiply every DA of the argument by `scalar`. The
+/// argument may be a DA, a DA array or an untyped cell.
+pub fn rosy_dascl(da: &mut impl crate::AsDaDst, scalar: f64) -> Result<()> {
+    let mut v = da.load_da_vec();
+    dascl_vec(&mut v, scalar)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn dascl_vec(da: &mut Vec<DA>, scalar: f64) -> Result<()> {
     for da_el in da.iter_mut() {
         *da_el = (&*da_el * scalar).context("DASCL: failed to scale DA element")?;
     }
@@ -21,7 +30,16 @@ pub fn rosy_dascl(da: &mut Vec<DA>, scalar: f64) -> Result<()> {
 /// DASGN: Negate all coefficients of every DA element in the array (sign flip).
 ///
 /// Equivalent to `da[i] *= -1` for all terms i.
-pub fn rosy_dasgn(da: &mut Vec<DA>) -> Result<()> {
+/// DASGN (Rosy form): negate every DA of the argument (DA, DA array or
+/// untyped cell).
+pub fn rosy_dasgn(da: &mut impl crate::AsDaDst) -> Result<()> {
+    let mut v = da.load_da_vec();
+    dasgn_vec(&mut v)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn dasgn_vec(da: &mut Vec<DA>) -> Result<()> {
     for da_el in da.iter_mut() {
         *da_el = -(&*da_el);
     }
@@ -32,7 +50,15 @@ pub fn rosy_dasgn(da: &mut Vec<DA>) -> Result<()> {
 ///
 /// For each monomial m_k with exponent e_v > 0 in variable v, the derivative contributes
 /// `coeff_k * e_v` to the monomial with exponent v decremented by 1.
-pub fn rosy_dader(da: &mut Vec<DA>, var_index: usize) -> Result<()> {
+/// DADER (Rosy form, in place) on a DA, a DA array or an untyped cell.
+pub fn rosy_dader(da: &mut impl crate::AsDaDst, var_index: usize) -> Result<()> {
+    let mut v = da.load_da_vec();
+    dader_vec(&mut v, var_index)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn dader_vec(da: &mut Vec<DA>, var_index: usize) -> Result<()> {
     // Acquire tables and release lock before building new DAs
     let (epsilon, _num_vars, deriv_target_v, deriv_exp_v) = {
         let rt = get_runtime().context("DADER requires DA to be initialized (call DAINI first)")?;
@@ -148,7 +174,15 @@ fn rosy_daint_inner(da: &mut Vec<DA>, var_index: usize) -> Result<()> {
 /// DANORO: Remove all odd-order terms from every DA element in the array.
 ///
 /// Keeps only terms whose total monomial order is even (0, 2, 4, …).
-pub fn rosy_danoro(da: &mut Vec<DA>) -> Result<()> {
+/// DANORO (Rosy form) on a DA, a DA array or an untyped cell.
+pub fn rosy_danoro(da: &mut impl crate::AsDaDst) -> Result<()> {
+    let mut v = da.load_da_vec();
+    danoro_vec(&mut v)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn danoro_vec(da: &mut Vec<DA>) -> Result<()> {
     let monomial_orders = {
         let rt =
             get_runtime().context("DANORO requires DA to be initialized (call DAINI first)")?;
@@ -174,7 +208,15 @@ pub fn rosy_danoro(da: &mut Vec<DA>) -> Result<()> {
 /// DANORS: Remove all coefficients whose absolute value is below `threshold`.
 ///
 /// Keeps only terms with |c| >= threshold.
-pub fn rosy_danors(da: &mut Vec<DA>, threshold: f64) -> Result<()> {
+/// DANORS (Rosy form) on a DA, a DA array or an untyped cell.
+pub fn rosy_danors(da: &mut impl crate::AsDaDst, threshold: f64) -> Result<()> {
+    let mut v = da.load_da_vec();
+    danors_vec(&mut v, threshold)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn danors_vec(da: &mut Vec<DA>, threshold: f64) -> Result<()> {
     for da_el in da.iter_mut() {
         let mut i = 0;
         while i < da_el.nonzero.len() {
@@ -245,7 +287,18 @@ pub fn rosy_dafilt(input: &Vec<DA>, result: &mut Vec<DA>) -> Result<()> {
 ///
 /// `sparsity` is the fraction of monomials that will be set nonzero
 /// (0.0 = all zero, 1.0 = all filled). Uses the global Rosy RNG.
-pub fn rosy_daran(da: &mut Vec<DA>, sparsity: f64) -> Result<()> {
+/// DARAN on a DA, a DA array or an untyped cell.
+pub fn rosy_daran(da: &mut impl crate::AsDaDst, sparsity: f64) -> Result<()> {
+    let mut v = da.load_da_vec();
+    if v.is_empty() {
+        v.push(DA::zero());
+    }
+    daran_vec(&mut v, sparsity)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn daran_vec(da: &mut Vec<DA>, sparsity: f64) -> Result<()> {
     let (num_monomials, epsilon) = {
         let rt = get_runtime().context("DARAN requires DA to be initialized (call DAINI first)")?;
         (rt.num_monomials, rt.config.epsilon)
@@ -277,7 +330,20 @@ pub fn rosy_daran(da: &mut Vec<DA>, sparsity: f64) -> Result<()> {
 /// - `f`: array of DAs (vector field, `dim` components)
 /// - `result`: single-component DA output
 /// - `dim`: number of components of f
-pub fn rosy_dagmd(g: &Vec<DA>, f: &Vec<DA>, result: &mut Vec<DA>, dim: usize) -> Result<()> {
+/// DAGMD with each argument a DA, a DA array or an untyped cell.
+pub fn rosy_dagmd(
+    g: &impl crate::AsDaRef,
+    f: &impl crate::AsDaRef,
+    result: &mut impl crate::AsDaDst,
+    dim: usize,
+) -> Result<()> {
+    let mut out = result.load_da_vec();
+    dagmd_vec(&g.as_da_vec(), &f.as_da_vec(), &mut out, dim)?;
+    result.store_da_vec(out);
+    Ok(())
+}
+
+fn dagmd_vec(g: &Vec<DA>, f: &Vec<DA>, result: &mut Vec<DA>, dim: usize) -> Result<()> {
     let (epsilon, num_vars, deriv_targets, deriv_exponents, n) = {
         let rt = get_runtime().context("DAGMD requires DA to be initialized (call DAINI first)")?;
         let num_vars = rt.config.num_vars;
@@ -351,7 +417,19 @@ pub fn rosy_dagmd(g: &Vec<DA>, f: &Vec<DA>, result: &mut Vec<DA>, dim: usize) ->
 /// `[order, num_vars]` for validation against the current DAINI setup.
 ///
 /// `result` is a 2D RE array: `result[m][v]` = exponent of variable v+1 in monomial m.
-pub fn rosy_dacode(params: &Vec<f64>, size: usize, result: &mut Vec<Vec<f64>>) -> Result<()> {
+/// DACODE with the parameter array and the result matrix typed or untyped.
+pub fn rosy_dacode(
+    params: &impl crate::PolvalReSrc,
+    size: usize,
+    result: &mut impl crate::ReMatDst,
+) -> Result<()> {
+    let mut out = result.load_re_mat();
+    dacode_vec(&params.to_re_vec(), size, &mut out)?;
+    result.store_re_mat(out);
+    Ok(())
+}
+
+fn dacode_vec(params: &Vec<f64>, size: usize, result: &mut Vec<Vec<f64>>) -> Result<()> {
     let (num_monomials, num_vars, monomial_list) = {
         let rt =
             get_runtime().context("DACODE requires DA to be initialized (call DAINI first)")?;
@@ -616,6 +694,25 @@ pub fn rosy_danow(
 /// multiplies the coefficient by exp(i * sum_k mu_k * (a_k - b_k))
 /// where mu_k are the phase advances (tunes).
 pub fn rosy_cdf2(
+    input: &impl crate::AsCdRef,
+    tune1: impl crate::IntoF64,
+    tune2: impl crate::IntoF64,
+    tune3: impl crate::IntoF64,
+    result: &mut impl crate::AsCdDst,
+) -> Result<()> {
+    let mut out = result.load_cd_vec();
+    cdf2_vec(
+        &input.as_cd_vec(),
+        tune1.into_f64(),
+        tune2.into_f64(),
+        tune3.into_f64(),
+        &mut out,
+    )?;
+    result.store_cd_vec(out);
+    Ok(())
+}
+
+fn cdf2_vec(
     input: &Vec<CD>,
     tune1: f64,
     tune2: f64,
@@ -664,6 +761,32 @@ pub fn rosy_cdf2(
 /// For each monomial, divides by the resonance denominator (1 - exp(i*net_phase)).
 /// Terms with small denominators (resonant terms) are zeroed out.
 pub fn rosy_cdnf(
+    input: &impl crate::AsCdRef,
+    tune1: impl crate::IntoF64,
+    tune2: impl crate::IntoF64,
+    tune3: impl crate::IntoF64,
+    resonances: &impl crate::PolvalReSrc,
+    res_dims: &impl crate::PolvalReSrc,
+    n_resonances: usize,
+    result: &mut impl crate::AsCdDst,
+) -> Result<()> {
+    let mut out = result.load_cd_vec();
+    cdnf_vec(
+        &input.as_cd_vec(),
+        tune1.into_f64(),
+        tune2.into_f64(),
+        tune3.into_f64(),
+        &resonances.to_re_vec(),
+        &res_dims.to_re_vec(),
+        n_resonances,
+        &mut out,
+    )?;
+    result.store_cd_vec(out);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cdnf_vec(
     input: &Vec<CD>,
     tune1: f64,
     tune2: f64,

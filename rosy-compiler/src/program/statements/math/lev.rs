@@ -28,7 +28,7 @@ use crate::{
     program::expressions::Expr,
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        ValueKind, add_context_to_all,
+        add_context_to_all,
     },
 };
 
@@ -134,34 +134,23 @@ impl Transpile for LevStatement {
         })?;
         requested_variables.extend(alloc_dim_output.requested_variables.iter().cloned());
 
-        fn make_lvalue(ser: &str, value_kind: ValueKind, rhs: &str) -> String {
-            if value_kind == ValueKind::Owned {
-                format!("{ser} = {rhs}")
-            } else if let Some(bare) = ser.strip_prefix('&') {
-                format!("{bare} = {rhs}")
-            } else {
-                format!("*{ser} = {rhs}")
-            }
-        }
-
-        let eig_real_assign = make_lvalue(
-            &eig_real_output.serialization,
-            eig_real_output.value_kind,
-            "rosy_lev_er",
+        // Outputs go through the store traits, so a typed VE / matrix and an
+        // untyped (ANY) COSY array both take them.
+        let eig_real_assign = format!(
+            "rosy_lib::PolvalReDst::store_re_vec({}, rosy_lev_er)",
+            eig_real_output.as_mut_ref()
         );
-        let eig_imag_assign = make_lvalue(
-            &eig_imag_output.serialization,
-            eig_imag_output.value_kind,
-            "rosy_lev_ei",
+        let eig_imag_assign = format!(
+            "rosy_lib::PolvalReDst::store_re_vec({}, rosy_lev_ei)",
+            eig_imag_output.as_mut_ref()
         );
-        let eigvecs_assign = make_lvalue(
-            &eigvecs_output.serialization,
-            eigvecs_output.value_kind,
-            "rosy_lev_v",
+        let eigvecs_assign = format!(
+            "rosy_lib::ReMatDst::store_re_mat({}, rosy_lev_v)",
+            eigvecs_output.as_mut_ref()
         );
 
         let serialization = format!(
-            "{{ let (rosy_lev_er, rosy_lev_ei, rosy_lev_v) = rosy_lib::core::lev::rosy_lev({matrix}, rosy_as_usize(&({n})), rosy_as_usize(&({alloc_dim})))?; {eig_real_assign}; {eig_imag_assign}; {eigvecs_assign}; }}",
+            "{{ let (rosy_lev_er, rosy_lev_ei, rosy_lev_v) = rosy_lib::core::lev::rosy_lev(&rosy_lib::rosy_re_mat({matrix}), rosy_as_usize(&({n})), rosy_as_usize(&({alloc_dim})))?; {eig_real_assign}; {eig_imag_assign}; {eigvecs_assign}; }}",
             matrix = matrix_output.as_ref(),
             n = n_output.as_value(),
             alloc_dim = alloc_dim_output.as_value(),

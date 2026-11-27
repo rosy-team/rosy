@@ -373,7 +373,20 @@ pub fn rosy_dapep(
 /// - `i`: variable index (1-based; 0 = aggregate over all variables at order j)
 /// - `j`: target order
 /// - `result`: written with the summation norm estimate
-pub fn rosy_daest(da: &Vec<DA>, i: usize, j: u32, result: &mut f64) -> Result<()> {
+/// DAEST with the DA and the result typed or untyped.
+pub fn rosy_daest(
+    da: &impl crate::AsDaRef,
+    i: usize,
+    j: u32,
+    result: &mut impl crate::SetF64,
+) -> Result<()> {
+    let mut r = 0.0;
+    daest_vec(&da.as_da_vec(), i, j, &mut r)?;
+    result.set_f64(r);
+    Ok(())
+}
+
+fn daest_vec(da: &Vec<DA>, i: usize, j: u32, result: &mut f64) -> Result<()> {
     *result = 0.0;
     if da.is_empty() {
         return Ok(());

@@ -29,7 +29,7 @@ use crate::{
     program::expressions::Expr,
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        ValueKind, add_context_to_all,
+        add_context_to_all,
     },
 };
 
@@ -153,44 +153,25 @@ impl Transpile for MtreeStatement {
         })?;
         requested_variables.extend(tree_length_output.requested_variables.clone());
 
-        fn make_lvalue(ser: &str, value_kind: ValueKind, rhs: &str) -> String {
-            if value_kind == ValueKind::Owned {
-                format!("{ser} = {rhs}")
-            } else if let Some(bare) = ser.strip_prefix('&') {
-                format!("{bare} = {rhs}")
-            } else {
-                format!("*{ser} = {rhs}")
-            }
-        }
-
-        let coeff_assign = make_lvalue(
-            &coeff_output.serialization,
-            coeff_output.value_kind,
-            "rosy_mtree_c",
-        );
-        let steer1_assign = make_lvalue(
-            &steer1_output.serialization,
-            steer1_output.value_kind,
-            "rosy_mtree_s1",
-        );
-        let steer2_assign = make_lvalue(
-            &steer2_output.serialization,
-            steer2_output.value_kind,
-            "rosy_mtree_s2",
-        );
-        let elements2_assign = make_lvalue(
-            &elements2_output.serialization,
-            elements2_output.value_kind,
-            "rosy_mtree_ne",
-        );
-        let tree_length_assign = make_lvalue(
-            &tree_length_output.serialization,
-            tree_length_output.value_kind,
-            "rosy_mtree_tl",
-        );
+        // Outputs go through the store traits, so typed VE / RE variables and
+        // untyped (ANY) COSY cells both take them.
+        let vec_store = |out: &TranspilationOutput, v: &str| {
+            format!(
+                "rosy_lib::PolvalReDst::store_re_vec({}, {v})",
+                out.as_mut_ref()
+            )
+        };
+        let re_store = |out: &TranspilationOutput, v: &str| {
+            format!("rosy_lib::SetF64::set_f64({}, {v})", out.as_mut_ref())
+        };
+        let coeff_assign = vec_store(&coeff_output, "rosy_mtree_c");
+        let steer1_assign = vec_store(&steer1_output, "rosy_mtree_s1");
+        let steer2_assign = vec_store(&steer2_output, "rosy_mtree_s2");
+        let elements2_assign = re_store(&elements2_output, "rosy_mtree_ne");
+        let tree_length_assign = re_store(&tree_length_output, "rosy_mtree_tl");
 
         let serialization = format!(
-            "{{ let (rosy_mtree_c, rosy_mtree_s1, rosy_mtree_s2, rosy_mtree_ne, rosy_mtree_tl) = rosy_lib::core::mtree::rosy_mtree({da_array}, rosy_as_usize(&({elements})))?; {coeff_assign}; {steer1_assign}; {steer2_assign}; {elements2_assign}; {tree_length_assign}; }}",
+            "{{ let (rosy_mtree_c, rosy_mtree_s1, rosy_mtree_s2, rosy_mtree_ne, rosy_mtree_tl) = rosy_lib::core::mtree::rosy_mtree(&rosy_lib::rosy_da_input({da_array}), rosy_as_usize(&({elements})))?; {coeff_assign}; {steer1_assign}; {steer2_assign}; {elements2_assign}; {tree_length_assign}; }}",
             da_array = da_array_output.as_ref(),
             elements = elements_output.as_value(),
         );

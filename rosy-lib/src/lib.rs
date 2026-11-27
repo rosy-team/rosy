@@ -414,6 +414,21 @@ impl AsDaDst for Vec<RosyValue> {
         }
     }
 }
+/// Store a DA procedure's result into its output argument.
+pub fn rosy_store_da(dst: &mut impl AsDaDst, v: Vec<DA>) {
+    dst.store_da_vec(v);
+}
+
+/// A single DA variable (`VARIABLE (DA) G`) as an output: it takes the
+/// first component.
+impl AsDaDst for DA {
+    fn load_da_vec(&self) -> Vec<DA> {
+        vec![self.clone()]
+    }
+    fn store_da_vec(&mut self, v: Vec<DA>) {
+        *self = v.into_iter().next().unwrap_or_else(DA::zero);
+    }
+}
 impl AsDaDst for f64 {
     fn load_da_vec(&self) -> Vec<DA> {
         Vec::new()
@@ -435,6 +450,11 @@ impl AsDaDst for RosyValue {
 
 pub trait AsDaRef {
     fn as_da_vec(&self) -> Vec<DA>;
+}
+/// Copy a DA procedure's input out before the call, so the same variable
+/// can also be the output (COSY's `DAFILT G G`) without a borrow conflict.
+pub fn rosy_da_input(x: &impl AsDaRef) -> Vec<DA> {
+    x.as_da_vec()
 }
 impl AsDaRef for Vec<DA> {
     fn as_da_vec(&self) -> Vec<DA> {
@@ -649,6 +669,49 @@ pub fn rosy_veunit(v: &impl PolvalReSrc) -> Vec<f64> {
         src.iter().map(|x| x / norm).collect()
     }
 }
+
+/// A 2-D real output array (DACODE, DACQLC), typed or untyped.
+pub trait ReMatDst {
+    fn load_re_mat(&self) -> Vec<Vec<f64>>;
+    fn store_re_mat(&mut self, m: Vec<Vec<f64>>);
+}
+impl ReMatDst for Vec<Vec<f64>> {
+    fn load_re_mat(&self) -> Vec<Vec<f64>> {
+        self.clone()
+    }
+    fn store_re_mat(&mut self, m: Vec<Vec<f64>>) {
+        *self = m;
+    }
+}
+impl ReMatDst for Vec<Vec<RosyValue>> {
+    fn load_re_mat(&self) -> Vec<Vec<f64>> {
+        self.to_re_mat()
+    }
+    fn store_re_mat(&mut self, m: Vec<Vec<f64>>) {
+        *self = m
+            .into_iter()
+            .map(|row| row.into_iter().map(RosyValue::RE).collect())
+            .collect();
+    }
+}
+impl ReMatDst for RosyValue {
+    fn load_re_mat(&self) -> Vec<Vec<f64>> {
+        self.to_re_mat()
+    }
+    fn store_re_mat(&mut self, m: Vec<Vec<f64>>) {
+        *self = RosyValue::Arr(
+            m.into_iter()
+                .map(|row| RosyValue::Arr(row.into_iter().map(RosyValue::RE).collect()))
+                .collect(),
+        );
+    }
+}
+
+/// Copy a matrix argument (typed or untyped) into `Vec<Vec<f64>>`.
+pub fn rosy_re_mat(x: &impl AsReMat) -> Vec<Vec<f64>> {
+    x.to_re_mat()
+}
+
 
 pub trait AsReMat {
     fn to_re_mat(&self) -> Vec<Vec<f64>>;

@@ -720,6 +720,21 @@ pub fn rosy_dacliw(
 /// - `linear`:   n-element output vector
 /// - `constant`: output scalar (constant term)
 pub fn rosy_dacqlc(
+    da: &impl crate::AsDaRef,
+    n: usize,
+    hessian: &mut impl crate::ReMatDst,
+    linear: &mut impl crate::PolvalReDst,
+    constant: &mut impl crate::SetF64,
+) -> Result<()> {
+    let (mut h, mut l, mut c) = (hessian.load_re_mat(), linear.load_re_vec(), 0.0);
+    dacqlc_vec(&da.as_da_vec(), n, &mut h, &mut l, &mut c)?;
+    hessian.store_re_mat(h);
+    linear.store_re_vec(l);
+    constant.set_f64(c);
+    Ok(())
+}
+
+fn dacqlc_vec(
     da: &Vec<DA>,
     n: usize,
     hessian: &mut Vec<Vec<f64>>,
