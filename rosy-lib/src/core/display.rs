@@ -187,34 +187,41 @@ impl RosyDisplay for &DA {
             )
         });
 
+        // COSY (DAPRI): '(I6,2X,G22.16,I4,2X,8(2I2,1X))' per term, so the
+        // term number is right-justified in 6 columns ("     9", "    10").
+        let num_vars = get_runtime().map(|rt| rt.config.num_vars).ok();
         let mut output = String::new();
-        output.push_str("I  COEFFICIENT            ORDER EXPONENTS\n");
+        output.push_str("     I  COEFFICIENT            ORDER EXPONENTS\n");
         for (idx, (monomial, coeff)) in sorted.iter().enumerate() {
-            let order = monomial.total_order;
-            let exp_str = {
-                let exps = &monomial.exponents;
-                let nv = get_runtime()
-                    .map(|rt| rt.config.num_vars)
-                    .unwrap_or(exps.len());
-                build_exp_str(exps, nv)
-            };
+            let exps = &monomial.exponents;
+            let exp_str = build_exp_str(exps, num_vars.unwrap_or(exps.len()));
             output.push_str(&format!(
-                "{}  {} {}  {}\n",
+                "{:>6}  {}{:>4}  {}\n",
                 idx + 1,
                 coeff.rosy_display(),
-                format!("{:>3}", order),
+                monomial.total_order,
                 exp_str.trim_end()
             ));
         }
-
-        let last_line_length = output.lines().last().unwrap_or("").len();
-        output.push_str(&"-".repeat(last_line_length));
+        output.push_str(&da_dash_line(sorted.len(), num_vars.unwrap_or(MAX_VARS)));
         output
-            .lines()
-            .map(|st| format!("     {}", st))
-            .collect::<Vec<String>>()
-            .join("\n")
     }
+}
+
+/// The dash line COSY's DAPRI writes under the last of `terms` terms:
+/// `5 - INT(LOG10(terms))` blanks, then dashes up to column
+/// `35 + INT(2.5 * min(variables, 16) + 0.5)`. So it starts under the last
+/// term's number and has the same length whatever the coefficients are.
+fn da_dash_line(terms: usize, num_vars: usize) -> String {
+    // COSY takes the logarithm in single precision: LOG(FLOAT(IOUT)).
+    let digits = ((terms.max(1) as f32).ln() as f64 / 10f64.ln()) as usize;
+    let blanks = 5usize.saturating_sub(digits);
+    let width = 35 + (num_vars.min(16) as f32 * 2.5 + 0.5) as usize;
+    format!(
+        "{}{}",
+        " ".repeat(blanks),
+        "-".repeat(width.saturating_sub(blanks))
+    )
 }
 
 impl RosyDisplay for &CD {
@@ -263,8 +270,9 @@ impl RosyDisplay for &CD {
                     .unwrap_or(exps.len());
                 build_exp_str(exps, nv)
             };
+            // COSY (CDPRI): '(I6,2(1X,G22.16),I4,2X,5(2I2,1X))'.
             output.push_str(&format!(
-                "     {} {} {} {:>3}  {}\n",
+                "{:>6} {} {} {:>3}  {}\n",
                 idx + 1,
                 real_coeff.rosy_display(),
                 imag_coeff.rosy_display(),
