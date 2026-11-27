@@ -100,6 +100,10 @@ impl Program {
         source_path: Option<&Path>,
         tracker: &mut IncludeTracker,
     ) -> Result<Option<Program>> {
+        // A fresh tracker means a top-level program (INCLUDEs reuse theirs).
+        if tracker.in_progress.is_empty() && tracker.completed.is_empty() {
+            crate::syntax_config::reset_declared_names();
+        }
         crate::syntax_config::with_path(source_path, || {
             Self::from_rule_with_includes_inner(pair, source_path, tracker)
         })

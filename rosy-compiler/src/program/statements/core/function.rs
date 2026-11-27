@@ -109,6 +109,11 @@ impl FromRule for FunctionStatement {
             (return_type, name, args)
         };
 
+        // Arguments and locals shadow intrinsics inside the body (finding 46).
+        let _names = crate::syntax_config::enter_name_scope();
+        for arg in &args {
+            crate::syntax_config::declare_name(&arg.name);
+        }
         let body = {
             let mut statements = vec![Statement {
                 inner: VarDeclStatement {

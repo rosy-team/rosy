@@ -43,6 +43,7 @@ use std::collections::HashSet;
 
 use crate::program::expressions::core::intrinsic_call::IntrinsicCallExpr;
 use crate::program::expressions::core::var_expr::VarExpr;
+use crate::program::expressions::core::variable_identifier::VariableIdentifier;
 
 use crate::program::expressions::operators::binary::BinaryExpr;
 use crate::program::expressions::operators::unary::neg::NegExpr;
@@ -69,13 +70,31 @@ fn dispatch_builtin_function(
     let name_pair = inner
         .next()
         .ok_or_else(|| anyhow::anyhow!("builtin_function missing name"))?;
-    let name = name_pair.as_str().trim().to_ascii_uppercase();
+    let spelled = name_pair.as_str().trim().to_string();
+    let name = spelled.to_ascii_uppercase();
     let mut args = Vec::new();
     for arg_pair in inner {
         let expr = Expr::from_rule(arg_pair)
             .with_context(|| format!("Failed to parse argument of `{name}`"))?
             .ok_or_else(|| anyhow::anyhow!("Expected argument expression for `{name}`"))?;
         args.push(expr);
+    }
+
+    // A declared variable of this name shadows the intrinsic, as in COSY:
+    // with `VARIABLE RE 1 3` in scope, `RE(2)` is an element
+    // (rosy-team/rosy#123 finding 46).
+    if crate::syntax_config::is_declared_name(&spelled) {
+        return Ok(Expr {
+            inner: VarExpr {
+                identifier: VariableIdentifier {
+                    name: spelled,
+                    paren_groups: vec![args],
+                    bracket_indices: Vec::new(),
+                },
+            }
+            .into(),
+            source_location: loc,
+        });
     }
 
     match name.as_str() {
