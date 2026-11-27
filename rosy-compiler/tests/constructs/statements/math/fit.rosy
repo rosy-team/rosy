@@ -1,3 +1,9 @@
+{ FIT with the simplex reaches the minimum X = 3 of (X-3)^2 (rosy-team/rosy#123
+  finding 17). The expected value was 2.999750000000001, where Rosy's old
+  stopping rule quit (OBJ 6.25E-8, tolerance 1E-10). The digits of X depend
+  on the algorithm (Intel COSY 10.2 ends at 2.999998290347424), so X is
+  printed to 4 decimals; COSY prints 3.000000000000000 for the fox
+  section. More cases: fit_tolerance.fox. }
 BEGIN;
     VARIABLE (RE) X;
     VARIABLE (RE) OBJ;
@@ -5,11 +11,11 @@ BEGIN;
     FIT X;
         OBJ := (X - 3) * (X - 3);
     ENDFIT 0.0000000001 1000 1 OBJ;
-    WRITE 6 X;
+    WRITE 6 NINT(X*10000)/10000;
 END;
 
 ======= expect
- 2.999750000000001
+ 3.000000000000000
 
 ======= fox
 BEGIN;
@@ -20,7 +26,7 @@ PROCEDURE RUN;
     FIT X;
         OBJ := (X - 3) * (X - 3);
     ENDFIT 0.0000000001 1000 1 OBJ;
-    WRITE 6 X;
+    WRITE 6 NINT(X*10000)/10000;
 ENDPROCEDURE;
 RUN;
 END;

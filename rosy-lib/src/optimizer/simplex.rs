@@ -16,6 +16,18 @@ fn merit(objectives: &[f64]) -> f64 {
 /// Run Nelder-Mead simplex optimization.
 ///
 /// Minimizes the sum of squares of the objective values returned by `body`.
+///
+/// Stopping rule (COSY manual 3.4): FIT runs "until the algorithm does not
+/// succeed in decreasing the objective quantity anymore by more than the
+/// tolerance". The objective quantity is the root of the merit, |OBJ| for
+/// a single objective, so the tolerance is compared with the objective
+/// itself, not its square. The fit stops when that quantity is below the
+/// tolerance (it can't decrease by more), or when the best vertex hasn't
+/// improved by more than the tolerance over the last `4 (n+1)` iterations.
+/// The old rule stopped when all vertices had nearly equal values, which
+/// happens as soon as two trial points sit symmetrically about the minimum
+/// (X = 2.99975 and 3.00025 for (X-3)^2: OBJ 6.25E-8 with tolerance 1E-10,
+/// rosy-team/rosy#123 finding 17).
 pub fn nelder_mead<F>(
     variables: &mut [f64],
     eps: f64,
@@ -59,6 +71,11 @@ where
     }
 
     let mut iteration = 0;
+    // Best objective at the last improvement by more than eps, and the
+    // iterations since.
+    let stall_limit = 4 * (n + 1);
+    let mut reference_best = f64::INFINITY;
+    let mut stalled = 0;
 
     loop {
         // Sort vertices by function value
@@ -81,17 +98,20 @@ where
             break;
         }
 
-        // Check termination: convergence
-        // Use range of values (max - min) relative to function scale
-        let range = values[n] - values[0];
-        let scale = (values[0].abs() + values[n].abs()) * 0.5 + 1e-30;
-        if range / scale < eps && range < eps {
+        // Check termination: the objective no longer decreases by more
+        // than eps.
+        let best = values[0].sqrt();
+        if best < eps {
             break;
         }
-
-        // Also check if best value is essentially zero
-        if values[0] < eps * eps {
-            break;
+        if reference_best - best > eps {
+            reference_best = best;
+            stalled = 0;
+        } else {
+            stalled += 1;
+            if stalled >= stall_limit {
+                break;
+            }
         }
 
         // Calculate centroid of all points except worst
