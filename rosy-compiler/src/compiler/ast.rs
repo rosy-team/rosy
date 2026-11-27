@@ -209,3 +209,65 @@ mod intrinsic_name_sync {
         );
     }
 }
+
+#[cfg(test)]
+mod keyword_raw_order {
+    use super::{CosyParser, Rule};
+    use pest::Parser as _;
+
+    fn keyword_words() -> Vec<String> {
+        let pest = include_str!("../../assets/rosy.pest");
+        let line = pest
+            .lines()
+            .find(|l| l.starts_with("keyword_raw"))
+            .expect("keyword_raw rule");
+        line.split('|')
+            .filter_map(|part| {
+                let start = part.find('"')? + 1;
+                let end = part[start..].find('"')? + start;
+                Some(part[start..end].to_ascii_uppercase())
+            })
+            .collect()
+    }
+
+    /// An earlier word that is a prefix of a later one hides the later one
+    /// (rosy-team/rosy#123 finding 23: WRITE hid WRITEM, READ hid READM).
+    #[test]
+    fn no_keyword_is_a_prefix_of_a_later_one() {
+        let words = keyword_words();
+        assert!(words.len() > 100, "parsed {} keywords", words.len());
+        for (i, a) in words.iter().enumerate() {
+            for b in &words[i + 1..] {
+                assert!(
+                    !b.starts_with(a.as_str()),
+                    "keyword_raw lists {a} before {b}, so {b} is never a keyword"
+                );
+            }
+        }
+    }
+
+    fn whole_keyword(word: &str) -> bool {
+        CosyParser::parse(Rule::keyword, word).is_ok_and(|p| p.as_str() == word)
+    }
+
+    #[test]
+    fn longer_keywords_are_keywords() {
+        for w in ["WRITEM", "READM", "TANH", "WRITE", "READ", "TAN", "writem"] {
+            assert!(whole_keyword(w), "{w} should be a keyword");
+        }
+        for w in ["WRITEMX", "WRITE_PART", "READMORE", "TANHX"] {
+            assert!(!whole_keyword(w), "{w} should not be a keyword");
+        }
+    }
+
+    #[test]
+    fn writem_and_readm_parse_as_their_statements() {
+        let src = "WRITEM X VI 20 DP IN DPAR; READM Y VI 20 DP IN DPAR;";
+        let frag = CosyParser::parse(Rule::plain_fragment, src)
+            .expect("parses")
+            .next()
+            .expect("fragment");
+        let rules: Vec<Rule> = frag.into_inner().map(|p| p.as_rule()).collect();
+        assert_eq!(rules, vec![Rule::writem, Rule::readm, Rule::EOI]);
+    }
+}
