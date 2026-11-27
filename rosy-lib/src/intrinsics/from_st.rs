@@ -27,6 +27,15 @@ pub trait RosyFromST {
     fn rosy_from_st(st: String) -> Result<Self>
     where
         Self: Sized;
+
+    /// What a READ at the end of a file gives. COSY gives the string '' and
+    /// goes on; a destination that can't hold a string stops the program.
+    fn rosy_at_end_of_file() -> Result<Self>
+    where
+        Self: Sized,
+    {
+        anyhow::bail!("End of file reached (COSY reads '' there, which this variable can't hold)")
+    }
 }
 
 /// Parse a single COSY-format float token.
@@ -104,6 +113,9 @@ impl RosyFromST for String {
     fn rosy_from_st(st: String) -> Result<Self> {
         Ok(st)
     }
+    fn rosy_at_end_of_file() -> Result<Self> {
+        Ok(String::new())
+    }
 }
 
 impl RosyFromST for bool {
@@ -117,6 +129,9 @@ impl RosyFromST for bool {
 }
 
 impl RosyFromST for crate::RosyValue {
+    fn rosy_at_end_of_file() -> Result<Self> {
+        Ok(crate::RosyValue::ST(String::new()))
+    }
     fn rosy_from_st(st: String) -> Result<Self> {
         // A legal number is a real; anything else, including a line of
         // several numbers (PARSETEXT splits a positions line later), is the

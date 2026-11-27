@@ -1,0 +1,76 @@
+{ Files around Rosy's old 8 KiB read-ahead (rosy-team/rosy#123 finding 18).
+  32-byte lines; files of 255, 256, 257 and 520 lines are 8160, 8192, 8224
+  and 16640 bytes (just under, at and over 8192, and over 16384).  Each is
+  written, rewound, its first line READ, and closed: the file must keep all
+  its bytes (Rosy cut it at 8192, where the read-ahead had left the shared
+  descriptor).  Then a WRITE after reading the first line must replace the
+  rest (Rosy wrote at byte 8192, in the middle of a record).
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1; VARIABLE N 1; VARIABLE K 1;
+S := '';
+LOOP K 1 4;
+  IF K=1; N := 255; ELSEIF K=2; N := 256; ELSEIF K=3; N := 257; ELSEIF LO(1); N := 520; ENDIF;
+  OPENF 21 'test_fio_size.txt' 'UNKNOWN';
+  WRITE 21 'FIRST abcdefghijklmnopqrstuvwxy';
+  LOOP I 2 N-1; WRITE 21 'line abcdefghijklmnopqrstuvwxyz'; ENDLOOP;
+  WRITE 21 'LAST abcdefghijklmnopqrstuvwxyz';
+  REWF 21; READ 21 S; CLOSEF 21;
+  WRITE 6 'read: '&S;
+  OS 'wc -c < test_fio_size.txt | tr -d " "; tail -n 1 test_fio_size.txt';
+  OPENF 21 'test_fio_size.txt' 'UNKNOWN';
+  READ 21 S; WRITE 21 'XX'; CLOSEF 21;
+  OS 'wc -c < test_fio_size.txt | tr -d " "; tr "\n" " " < test_fio_size.txt; echo';
+ENDLOOP;
+OS 'rm -f test_fio_size.txt';
+END;
+
+======= expect
+read: FIRST abcdefghijklmnopqrstuvwxy
+8160
+LAST abcdefghijklmnopqrstuvwxyz
+35
+FIRST abcdefghijklmnopqrstuvwxy XX 
+read: FIRST abcdefghijklmnopqrstuvwxy
+8192
+LAST abcdefghijklmnopqrstuvwxyz
+35
+FIRST abcdefghijklmnopqrstuvwxy XX 
+read: FIRST abcdefghijklmnopqrstuvwxy
+8224
+LAST abcdefghijklmnopqrstuvwxyz
+35
+FIRST abcdefghijklmnopqrstuvwxy XX 
+read: FIRST abcdefghijklmnopqrstuvwxy
+16640
+LAST abcdefghijklmnopqrstuvwxyz
+35
+FIRST abcdefghijklmnopqrstuvwxy XX 
+
+======= fox
+{ Files around Rosy's old 8 KiB read-ahead (rosy-team/rosy#123 finding 18).
+  32-byte lines; files of 255, 256, 257 and 520 lines are 8160, 8192, 8224
+  and 16640 bytes (just under, at and over 8192, and over 16384).  Each is
+  written, rewound, its first line READ, and closed: the file must keep all
+  its bytes (Rosy cut it at 8192, where the read-ahead had left the shared
+  descriptor).  Then a WRITE after reading the first line must replace the
+  rest (Rosy wrote at byte 8192, in the middle of a record).
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1; VARIABLE N 1; VARIABLE K 1;
+S := '';
+LOOP K 1 4;
+  IF K=1; N := 255; ELSEIF K=2; N := 256; ELSEIF K=3; N := 257; ELSEIF LO(1); N := 520; ENDIF;
+  OPENF 21 'test_fio_size.txt' 'UNKNOWN';
+  WRITE 21 'FIRST abcdefghijklmnopqrstuvwxy';
+  LOOP I 2 N-1; WRITE 21 'line abcdefghijklmnopqrstuvwxyz'; ENDLOOP;
+  WRITE 21 'LAST abcdefghijklmnopqrstuvwxyz';
+  REWF 21; READ 21 S; CLOSEF 21;
+  WRITE 6 'read: '&S;
+  OS 'wc -c < test_fio_size.txt | tr -d " "; tail -n 1 test_fio_size.txt';
+  OPENF 21 'test_fio_size.txt' 'UNKNOWN';
+  READ 21 S; WRITE 21 'XX'; CLOSEF 21;
+  OS 'wc -c < test_fio_size.txt | tr -d " "; tr "\n" " " < test_fio_size.txt; echo';
+ENDLOOP;
+OS 'rm -f test_fio_size.txt';
+END;

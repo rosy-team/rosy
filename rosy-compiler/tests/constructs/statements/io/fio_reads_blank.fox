@@ -1,0 +1,101 @@
+{ READS of blank lines and trailing blanks (rosy-team/rosy#123 finding 20).
+  COSY's READS returns a blank line as ' ' (one blank) and '' only at the
+  end of the file, and strips trailing blanks.  cosy.fox's COPYF, FILE2VE
+  and RFILT rely on that (' ' = blank line, '' = end).  Rosy returned ''
+  for a blank line, so WHILE LIN#'' loops stopped at the first one, and
+  kept trailing blanks.  Covers a blank first and last line, leading and
+  trailing blanks, a line of only blanks, a last line without a newline,
+  reading past the end twice, an empty file, and finding 20's counting loop
+  (4 lines, one of them blank).  Lengths are printed as strings via
+  repeated '*' to avoid real-number layout differences.
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1; VARIABLE N 1; VARIABLE LIN 80;
+PROCEDURE SHOWS T;
+  VARIABLE J 1; VARIABLE STARS 80;
+  STARS := '';
+  LOOP J 1 LENGTH(T); STARS := STARS&'*'; ENDLOOP;
+  WRITE 6 '<'&T&'> '&STARS;
+ENDPROCEDURE;
+OS 'printf "\nab\n  1.5  \n   \nx y \n\n" > test_fio_rs.txt';
+OPENF 21 'test_fio_rs.txt' 'OLD';
+LOOP I 1 8; READS 21 S; SHOWS S; ENDLOOP;
+CLOSEF 21;
+OS 'printf "p\nq" > test_fio_rs.txt';
+OPENF 21 'test_fio_rs.txt' 'OLD';
+LOOP I 1 3; READS 21 S; SHOWS S; ENDLOOP;
+CLOSEF 21;
+OS 'printf "" > test_fio_rs.txt';
+OPENF 21 'test_fio_rs.txt' 'OLD';
+READS 21 S; SHOWS S;
+CLOSEF 21;
+OPENF 21 'test_fio_rs.txt' 'UNKNOWN';
+WRITE 21 'one'; WRITE 21 ''; WRITE 21 'three'; WRITE 21 'four';
+CLOSEF 21;
+OPENF 21 'test_fio_rs.txt' 'OLD';
+LIN := 'X'; N := 0;
+WHILE LIN#''; READS 21 LIN; IF LIN#''; N := N+1; ENDIF; ENDWHILE;
+CLOSEF 21;
+IF N=4; WRITE 6 'counted 4 lines'; ENDIF;
+IF N#4; WRITE 6 'did not count 4 lines'; ENDIF;
+OS 'rm -f test_fio_rs.txt';
+END;
+
+======= expect
+< > *
+<ab> **
+<  1.5> *****
+< > *
+<x y> ***
+< > *
+<> 
+<> 
+<p> *
+<q> *
+<> 
+<> 
+counted 4 lines
+
+======= fox
+{ READS of blank lines and trailing blanks (rosy-team/rosy#123 finding 20).
+  COSY's READS returns a blank line as ' ' (one blank) and '' only at the
+  end of the file, and strips trailing blanks.  cosy.fox's COPYF, FILE2VE
+  and RFILT rely on that (' ' = blank line, '' = end).  Rosy returned ''
+  for a blank line, so WHILE LIN#'' loops stopped at the first one, and
+  kept trailing blanks.  Covers a blank first and last line, leading and
+  trailing blanks, a line of only blanks, a last line without a newline,
+  reading past the end twice, an empty file, and finding 20's counting loop
+  (4 lines, one of them blank).  Lengths are printed as strings via
+  repeated '*' to avoid real-number layout differences.
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1; VARIABLE N 1; VARIABLE LIN 80;
+PROCEDURE SHOWS T;
+  VARIABLE J 1; VARIABLE STARS 80;
+  STARS := '';
+  LOOP J 1 LENGTH(T); STARS := STARS&'*'; ENDLOOP;
+  WRITE 6 '<'&T&'> '&STARS;
+ENDPROCEDURE;
+OS 'printf "\nab\n  1.5  \n   \nx y \n\n" > test_fio_rs.txt';
+OPENF 21 'test_fio_rs.txt' 'OLD';
+LOOP I 1 8; READS 21 S; SHOWS S; ENDLOOP;
+CLOSEF 21;
+OS 'printf "p\nq" > test_fio_rs.txt';
+OPENF 21 'test_fio_rs.txt' 'OLD';
+LOOP I 1 3; READS 21 S; SHOWS S; ENDLOOP;
+CLOSEF 21;
+OS 'printf "" > test_fio_rs.txt';
+OPENF 21 'test_fio_rs.txt' 'OLD';
+READS 21 S; SHOWS S;
+CLOSEF 21;
+OPENF 21 'test_fio_rs.txt' 'UNKNOWN';
+WRITE 21 'one'; WRITE 21 ''; WRITE 21 'three'; WRITE 21 'four';
+CLOSEF 21;
+OPENF 21 'test_fio_rs.txt' 'OLD';
+LIN := 'X'; N := 0;
+WHILE LIN#''; READS 21 LIN; IF LIN#''; N := N+1; ENDIF; ENDWHILE;
+CLOSEF 21;
+IF N=4; WRITE 6 'counted 4 lines'; ENDIF;
+IF N#4; WRITE 6 'did not count 4 lines'; ENDIF;
+OS 'rm -f test_fio_rs.txt';
+END;
