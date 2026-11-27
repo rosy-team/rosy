@@ -676,220 +676,585 @@ pub fn rosy_reads_string_from_unit(unit: u64) -> Result<String> {
     })
 }
 
-/// COSY Infinity real record. 48 bytes, little-endian f64 at offset 36.
-/// Same bytes as fmmcpp `binaryOutput`. No length prefix in front.
-const COSY_RE_HEADER: [u8; 36] = [
-    0x04, 0x00, 0x00, 0x00, 0xCB, 0x10, 0x03, 0x00, 0x04, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00,
-];
-const COSY_RE_TRAILER: [u8; 4] = [0x0C, 0x00, 0x00, 0x00];
+// ============================================================================
+// COSY binary files (OPENFB, WRITEB, READB)
+// ============================================================================
+//
+// COSY writes every value with Fortran unformatted sequential records (each
+// record is a 4-byte length, the data, and the length again), decoded from
+// files written by Intel COSY 10.2:
+//
+//   record 1:  int4 200907                 (magic; every value starts so)
+//   record 2:  int4 type, int4 n
+//   n records: int4 i, real8 x              (12 bytes each)
+//   DA and CD only, two more records:
+//              int4 order, int4 nvars, int4 0   (the DAINI order and
+//                                                variable count)
+//              int4 w(1..nvars)              (all 1)
+//
+// Per type, the n (i, x) records hold:
+//   RE (1):  one record (0, value)
+//   ST (2):  one record per character (character code, 0)
+//   LO (3):  one record (1 for TRUE, 0 for FALSE; 0)
+//   CM (4):  (0, real part), (0, imaginary part)
+//   VE (5):  one record (0, component) per component
+//   DA (8):  one record (monomial number, coefficient) per nonzero term, by
+//            increasing number in COSY's numbering (see `cosy_monomials`)
+//   CD (9):  two records per nonzero term: (number, real part), (0, imag.)
+// A real is therefore 48 bytes, the same bytes as fmmcpp's `binaryOutput`.
 
-fn cosy_re_record(value: f64) -> Vec<u8> {
-    let mut rec = Vec::with_capacity(48);
-    rec.extend_from_slice(&COSY_RE_HEADER);
-    rec.extend_from_slice(&value.to_le_bytes());
-    rec.extend_from_slice(&COSY_RE_TRAILER);
-    rec
+/// First record of every COSY binary value.
+const COSY_MAGIC: i32 = 200_907;
+/// COSY's type codes in binary files.
+const COSY_RE: i32 = 1;
+const COSY_ST: i32 = 2;
+const COSY_LO: i32 = 3;
+const COSY_CM: i32 = 4;
+const COSY_VE: i32 = 5;
+const COSY_DA: i32 = 8;
+const COSY_CD: i32 = 9;
+/// Largest Fortran record READB accepts: anything bigger is not COSY data
+/// (the largest real record is a DA's weight list, 4 bytes per variable).
+const MAX_RECORD: usize = 1 << 16;
+
+fn cosy_type_name(kind: i32) -> &'static str {
+    match kind {
+        COSY_RE => "RE",
+        COSY_ST => "ST",
+        COSY_LO => "LO",
+        COSY_CM => "CM",
+        COSY_VE => "VE",
+        COSY_DA => "DA",
+        COSY_CD => "CD",
+        _ => "unknown type",
+    }
 }
 
-fn is_cosy_re_record(data: &[u8]) -> bool {
-    data.len() == 48
-        && data[..COSY_RE_HEADER.len()] == COSY_RE_HEADER
-        && data[44..] == COSY_RE_TRAILER
+/// One COSY binary value, decoded.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CosyRecord {
+    pub kind: i32,
+    pub items: Vec<(i32, f64)>,
+    /// DA and CD: the writer's DAINI order and number of variables.
+    pub da_order: i32,
+    pub da_vars: i32,
 }
 
-/// Write binary data to a file unit (WRITEB).
-pub fn rosy_writeb_to_unit(unit: u64, data: &[u8]) -> Result<()> {
-    with_unit(unit, "OPENFB", |handle| {
-        // A COSY real is the 48-byte record by itself. A length prefix in front
-        // makes fmmcpp reject the file. Strings, vectors, bools, and complexes
-        // still get the 8-byte little-endian length.
-        if is_cosy_re_record(data) {
-            handle.write_bytes(unit, data)
-        } else {
-            let mut rec = (data.len() as u64).to_le_bytes().to_vec();
-            rec.extend_from_slice(data);
-            handle.write_bytes(unit, &rec)
+fn push_frecord(out: &mut Vec<u8>, payload: &[u8]) {
+    let len = (payload.len() as u32).to_le_bytes();
+    out.extend_from_slice(&len);
+    out.extend_from_slice(payload);
+    out.extend_from_slice(&len);
+}
+
+fn incompatible() -> anyhow::Error {
+    anyhow::anyhow!("ERROR IN READB, COSY BINARY DATA IS INCOMPATIBLE")
+}
+
+impl CosyRecord {
+    fn new(kind: i32, items: Vec<(i32, f64)>) -> Self {
+        Self {
+            kind,
+            items,
+            da_order: 0,
+            da_vars: 0,
         }
-    })
+    }
+
+    fn has_da_trailer(kind: i32) -> bool {
+        kind == COSY_DA || kind == COSY_CD
+    }
+
+    /// The bytes COSY writes for this value.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(28 + 20 * self.items.len());
+        push_frecord(&mut out, &COSY_MAGIC.to_le_bytes());
+        let mut head = self.kind.to_le_bytes().to_vec();
+        head.extend_from_slice(&(self.items.len() as i32).to_le_bytes());
+        push_frecord(&mut out, &head);
+        for &(i, x) in &self.items {
+            let mut rec = i.to_le_bytes().to_vec();
+            rec.extend_from_slice(&x.to_le_bytes());
+            push_frecord(&mut out, &rec);
+        }
+        if Self::has_da_trailer(self.kind) {
+            let mut rec = self.da_order.to_le_bytes().to_vec();
+            rec.extend_from_slice(&self.da_vars.to_le_bytes());
+            rec.extend_from_slice(&0i32.to_le_bytes());
+            push_frecord(&mut out, &rec);
+            let weights: Vec<u8> = (0..self.da_vars).flat_map(|_| 1i32.to_le_bytes()).collect();
+            push_frecord(&mut out, &weights);
+        }
+        out
+    }
+
+    /// Decode the bytes of one value (as `rosy_readb_from_unit` returns them).
+    pub fn from_bytes(data: &[u8]) -> Result<Self> {
+        let mut at = 0usize;
+        let mut next = |want: Option<usize>| -> Result<&[u8]> {
+            let len = data
+                .get(at..at + 4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+                .ok_or_else(incompatible)?;
+            let body = data.get(at + 4..at + 4 + len).ok_or_else(incompatible)?;
+            let tail = data
+                .get(at + 4 + len..at + 8 + len)
+                .ok_or_else(incompatible)?;
+            if u32::from_le_bytes(tail.try_into().unwrap()) as usize != len
+                || want.is_some_and(|w| w != len)
+            {
+                return Err(incompatible());
+            }
+            at += 8 + len;
+            Ok(body)
+        };
+        let i4 = |b: &[u8], k: usize| i32::from_le_bytes(b[4 * k..4 * k + 4].try_into().unwrap());
+        if i4(next(Some(4))?, 0) != COSY_MAGIC {
+            return Err(incompatible());
+        }
+        let head = next(Some(8))?;
+        let (kind, n) = (i4(head, 0), i4(head, 1));
+        if n < 0 {
+            return Err(incompatible());
+        }
+        let mut rec = CosyRecord::new(kind, Vec::with_capacity((n as usize).min(MAX_RECORD)));
+        for _ in 0..n {
+            let b = next(Some(12))?;
+            rec.items
+                .push((i4(b, 0), f64::from_le_bytes(b[4..12].try_into().unwrap())));
+        }
+        if Self::has_da_trailer(kind) {
+            let b = next(Some(12))?;
+            rec.da_order = i4(b, 0);
+            rec.da_vars = i4(b, 1);
+            if rec.da_order < 0 || rec.da_vars < 1 {
+                return Err(incompatible());
+            }
+            next(Some(4 * rec.da_vars as usize))?;
+        }
+        Ok(rec)
+    }
+
+    /// Fail unless this value has type `kind` (READB into a typed variable).
+    fn expect(&self, kind: i32) -> Result<()> {
+        if self.kind != kind {
+            bail!(
+                "READB: the file holds a {} value, but the variable is {}",
+                cosy_type_name(self.kind),
+                cosy_type_name(kind)
+            );
+        }
+        Ok(())
+    }
 }
 
-/// Read binary data from a file unit (READB).
-/// Returns the raw bytes.
+/// Write one value to a binary unit (WRITEB). `data` is a whole COSY value
+/// (from `RosyToBinary`).
+pub fn rosy_writeb_to_unit(unit: u64, data: &[u8]) -> Result<()> {
+    with_unit(unit, "OPENFB", |handle| handle.write_bytes(unit, data))
+}
+
+/// Read one Fortran record's bytes, framing included; `None` at the end of
+/// the file.
+fn read_frecord(
+    handle: &mut FileHandle,
+    unit: u64,
+    out: &mut Vec<u8>,
+    want: Option<usize>,
+) -> Result<bool> {
+    let Some(head) = handle.read_exact_bytes(unit, 4)? else {
+        return Ok(false);
+    };
+    let len = u32::from_le_bytes(head.clone().try_into().unwrap()) as usize;
+    if len > MAX_RECORD || want.is_some_and(|w| w != len) {
+        return Err(incompatible()).with_context(|| format!("unit {}", unit));
+    }
+    let body = handle
+        .read_exact_bytes(unit, len + 4)?
+        .ok_or_else(incompatible)
+        .with_context(|| format!("unit {}: the file ends inside a value", unit))?;
+    out.extend_from_slice(&head);
+    out.extend_from_slice(&body);
+    Ok(true)
+}
+
+/// Read one value from a binary unit (READB): its bytes, checked to be one
+/// COSY value (magic, header, items, and for DA/CD the trailer). COSY stops
+/// on anything else ("COSY BINARY DATA IS INCOMPATIBLE"), as after a BACKF,
+/// which steps back one Fortran record, not one value; and on the end of
+/// the file ("end-of-file during read").
 pub fn rosy_readb_from_unit(unit: u64) -> Result<Vec<u8>> {
     with_unit(unit, "OPENFB", |handle| {
-        let head = handle
-            .read_exact_bytes(unit, 8)?
-            .with_context(|| format!("Failed to read binary header from file on unit {}", unit))?;
-
-        // COSY real: 48-byte record, value at offset 36. Return the whole record
-        // so from_binary can pick the double out. Anything else is a length prefix.
-        if head == COSY_RE_HEADER[..8] {
-            let rest = handle
-                .read_exact_bytes(unit, 40)?
-                .with_context(|| format!("Failed to read COSY real from file on unit {}", unit))?;
-            let mut rec = head;
-            rec.extend_from_slice(&rest);
-            return Ok(rec);
+        let mut out = Vec::new();
+        if !read_frecord(handle, unit, &mut out, Some(4))? {
+            bail!("End of file during READB on unit {}", unit);
         }
-
-        let len = u64::from_le_bytes(head.try_into().unwrap()) as usize;
-        handle
-            .read_exact_bytes(unit, len)?
-            .with_context(|| format!("Failed to read binary data from file on unit {}", unit))
+        if out[4..8] != COSY_MAGIC.to_le_bytes() {
+            return Err(incompatible()).with_context(|| format!("unit {}", unit));
+        }
+        let ended =
+            || incompatible().context(format!("unit {}: the file ends inside a value", unit));
+        if !read_frecord(handle, unit, &mut out, Some(8))? {
+            return Err(ended());
+        }
+        let kind = i32::from_le_bytes(out[16..20].try_into().unwrap());
+        let n = i32::from_le_bytes(out[20..24].try_into().unwrap());
+        if n < 0 {
+            return Err(incompatible()).with_context(|| format!("unit {}", unit));
+        }
+        for _ in 0..n {
+            if !read_frecord(handle, unit, &mut out, Some(12))? {
+                return Err(ended());
+            }
+        }
+        if CosyRecord::has_da_trailer(kind) {
+            let at = out.len();
+            if !read_frecord(handle, unit, &mut out, Some(12))? {
+                return Err(ended());
+            }
+            let nv = i32::from_le_bytes(out[at + 8..at + 12].try_into().unwrap());
+            if !(1..=(MAX_RECORD / 4) as i32).contains(&nv) {
+                return Err(incompatible()).with_context(|| format!("unit {}", unit));
+            }
+            if !read_frecord(handle, unit, &mut out, Some(4 * nv as usize))? {
+                return Err(ended());
+            }
+        }
+        Ok(out)
     })
 }
 
-/// Trait for serializing Rosy types to binary.
+/// Trait for serializing Rosy types to COSY's binary format (WRITEB).
 pub trait RosyToBinary {
-    fn to_binary(&self) -> Vec<u8>;
+    fn to_binary(&self) -> Result<Vec<u8>>;
 }
 
-/// Trait for deserializing Rosy types from binary.
+/// Trait for deserializing Rosy types from COSY's binary format (READB).
 pub trait RosyFromBinary: Sized {
     fn from_binary(data: &[u8]) -> Result<Self>;
 }
 
-// Binary serialization for RE (f64): COSY 48-byte record, value at offset 36.
 impl RosyToBinary for f64 {
-    fn to_binary(&self) -> Vec<u8> {
-        cosy_re_record(*self)
+    fn to_binary(&self) -> Result<Vec<u8>> {
+        Ok(CosyRecord::new(COSY_RE, vec![(0, *self)]).to_bytes())
     }
 }
 
 impl RosyFromBinary for f64 {
     fn from_binary(data: &[u8]) -> Result<Self> {
-        let bytes = if data.len() >= 48 && data[..8] == COSY_RE_HEADER[..8] {
-            &data[36..44]
-        } else if data.len() >= 8 {
-            // Older Rosy files stored a bare little-endian f64.
-            &data[..8]
-        } else {
-            bail!(
-                "Not enough data to deserialize f64: expected 8 bytes, got {}",
-                data.len()
-            );
-        };
-        let mut buf = [0u8; 8];
-        buf.copy_from_slice(bytes);
-        Ok(f64::from_le_bytes(buf))
+        let rec = CosyRecord::from_bytes(data)?;
+        rec.expect(COSY_RE)?;
+        rec.items.first().map(|&(_, x)| x).ok_or_else(incompatible)
     }
 }
 
-// Binary serialization for String
 impl RosyToBinary for String {
-    fn to_binary(&self) -> Vec<u8> {
-        let mut bytes = (self.len() as u64).to_le_bytes().to_vec();
-        bytes.extend(self.as_bytes());
-        bytes
+    fn to_binary(&self) -> Result<Vec<u8>> {
+        let items = self.bytes().map(|b| (b as i32, 0.0)).collect();
+        Ok(CosyRecord::new(COSY_ST, items).to_bytes())
+    }
+}
+
+fn string_of(rec: &CosyRecord) -> String {
+    let bytes: Vec<u8> = rec.items.iter().map(|&(c, _)| c as u8).collect();
+    match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
     }
 }
 
 impl RosyFromBinary for String {
     fn from_binary(data: &[u8]) -> Result<Self> {
-        if data.len() < 8 {
-            bail!("Not enough data to deserialize String length prefix");
-        }
-        let mut len_buf = [0u8; 8];
-        len_buf.copy_from_slice(&data[..8]);
-        let len = u64::from_le_bytes(len_buf) as usize;
-        if data.len() < 8 + len {
-            bail!("Not enough data to deserialize String body");
-        }
-        String::from_utf8(data[8..8 + len].to_vec())
-            .context("Failed to deserialize String from binary")
+        let rec = CosyRecord::from_bytes(data)?;
+        rec.expect(COSY_ST)?;
+        Ok(string_of(&rec))
     }
 }
 
-// Binary serialization for VE (Vec<f64>)
 impl RosyToBinary for Vec<f64> {
-    fn to_binary(&self) -> Vec<u8> {
-        let mut bytes = (self.len() as u64).to_le_bytes().to_vec();
-        for val in self {
-            bytes.extend(val.to_le_bytes());
-        }
-        bytes
+    fn to_binary(&self) -> Result<Vec<u8>> {
+        let items = self.iter().map(|&x| (0, x)).collect();
+        Ok(CosyRecord::new(COSY_VE, items).to_bytes())
     }
 }
 
 impl RosyFromBinary for Vec<f64> {
     fn from_binary(data: &[u8]) -> Result<Self> {
-        if data.len() < 8 {
-            bail!("Not enough data to deserialize Vec<f64> length prefix");
-        }
-        let mut len_buf = [0u8; 8];
-        len_buf.copy_from_slice(&data[..8]);
-        let len = u64::from_le_bytes(len_buf) as usize;
-        let mut result = Vec::with_capacity(len);
-        let mut offset = 8;
-        for _ in 0..len {
-            if offset + 8 > data.len() {
-                bail!("Not enough data to deserialize Vec<f64> element");
-            }
-            let mut buf = [0u8; 8];
-            buf.copy_from_slice(&data[offset..offset + 8]);
-            result.push(f64::from_le_bytes(buf));
-            offset += 8;
-        }
-        Ok(result)
+        let rec = CosyRecord::from_bytes(data)?;
+        rec.expect(COSY_VE)?;
+        Ok(rec.items.iter().map(|&(_, x)| x).collect())
     }
 }
 
-// Binary serialization for bool
 impl RosyToBinary for bool {
-    fn to_binary(&self) -> Vec<u8> {
-        vec![if *self { 1 } else { 0 }]
+    fn to_binary(&self) -> Result<Vec<u8>> {
+        Ok(CosyRecord::new(COSY_LO, vec![(*self as i32, 0.0)]).to_bytes())
     }
 }
 
 impl RosyFromBinary for bool {
     fn from_binary(data: &[u8]) -> Result<Self> {
-        if data.is_empty() {
-            bail!("Not enough data to deserialize bool");
-        }
-        Ok(data[0] != 0)
+        let rec = CosyRecord::from_bytes(data)?;
+        rec.expect(COSY_LO)?;
+        rec.items
+            .first()
+            .map(|&(b, _)| b != 0)
+            .ok_or_else(incompatible)
     }
 }
 
-// Binary serialization for CM (Complex64): 8 bytes real + 8 bytes imag (little-endian)
 impl RosyToBinary for num_complex::Complex64 {
-    fn to_binary(&self) -> Vec<u8> {
-        let mut bytes = self.re.to_le_bytes().to_vec();
-        bytes.extend(self.im.to_le_bytes());
-        bytes
+    fn to_binary(&self) -> Result<Vec<u8>> {
+        Ok(CosyRecord::new(COSY_CM, vec![(0, self.re), (0, self.im)]).to_bytes())
     }
 }
 
 impl RosyFromBinary for num_complex::Complex64 {
     fn from_binary(data: &[u8]) -> Result<Self> {
-        if data.len() < 16 {
-            bail!(
-                "Not enough data to deserialize Complex64: expected 16 bytes, got {}",
-                data.len()
-            );
+        let rec = CosyRecord::from_bytes(data)?;
+        rec.expect(COSY_CM)?;
+        match rec.items[..] {
+            [(_, re), (_, im)] => Ok(num_complex::Complex64::new(re, im)),
+            _ => Err(incompatible()),
         }
-        let mut re_buf = [0u8; 8];
-        let mut im_buf = [0u8; 8];
-        re_buf.copy_from_slice(&data[..8]);
-        im_buf.copy_from_slice(&data[8..16]);
-        Ok(num_complex::Complex64::new(
-            f64::from_le_bytes(re_buf),
-            f64::from_le_bytes(im_buf),
-        ))
     }
 }
 
-// Binary serialization for DA (stub — DA binary I/O not yet implemented)
+/// The exponent vectors of all monomials of order `<= order` in `nvars`
+/// variables, in COSY's numbering (monomial number k is entry k-1).
+///
+/// Decoded from DAs written by Intel COSY 10.2 with every coefficient
+/// distinct (DAINI (2,5), (3,4), (3,6), (3,8), (4,2), (4,3), (4,7)): the
+/// variables are split into a first half of (nvars+1)/2 and a second half.
+/// The outer loop runs over the second half's monomials, the inner one over
+/// the first half's monomials with order <= order - (outer order); within
+/// a half, monomials go by increasing order, and within one order by
+/// increasing exponent of the half's last variable, then the one before it,
+/// and so on. (Rosy's own order is graded over all variables, finding 37.)
+pub fn cosy_monomials(order: u32, nvars: usize) -> Vec<Vec<u8>> {
+    /// Exponent vectors of length `v` with sum `d`, last exponent slowest.
+    fn of_degree(v: usize, d: u32, out: &mut Vec<Vec<u8>>) {
+        if v == 0 {
+            if d == 0 {
+                out.push(Vec::new());
+            }
+            return;
+        }
+        for last in 0..=d {
+            let mut heads = Vec::new();
+            of_degree(v - 1, d - last, &mut heads);
+            for mut h in heads {
+                h.push(last as u8);
+                out.push(h);
+            }
+        }
+    }
+    fn half(v: usize, max: u32) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        for d in 0..=max {
+            of_degree(v, d, &mut out);
+        }
+        out
+    }
+    let first = nvars.div_ceil(2);
+    let mut out = Vec::new();
+    for outer in half(nvars - first, order) {
+        let used: u32 = outer.iter().map(|&e| e as u32).sum();
+        for mut inner in half(first, order - used) {
+            inner.extend_from_slice(&outer);
+            out.push(inner);
+        }
+    }
+    out
+}
+
+thread_local! {
+    /// (order, nvars) -> exponents -> COSY monomial number (from 1).
+    static COSY_NUMBERS: std::cell::RefCell<HashMap<(u32, usize), std::rc::Rc<HashMap<Vec<u8>, i32>>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn cosy_numbers(order: u32, nvars: usize) -> std::rc::Rc<HashMap<Vec<u8>, i32>> {
+    COSY_NUMBERS.with(|c| {
+        c.borrow_mut()
+            .entry((order, nvars))
+            .or_insert_with(|| {
+                std::rc::Rc::new(
+                    cosy_monomials(order, nvars)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(k, e)| (e, k as i32 + 1))
+                        .collect(),
+                )
+            })
+            .clone()
+    })
+}
+
+/// The DAINI order and variable count, refusing DANOTW weights (their
+/// binary layout is not known).
+fn da_shape(rt: &crate::taylor::TaylorRuntime) -> Result<(u32, usize)> {
+    let nv = rt.config.num_vars;
+    for v in 0..nv {
+        let m = &rt.monomial_list[rt.variable_indices[v] as usize];
+        if m.exponents[v] != 1 {
+            bail!("Binary I/O of a DA with DANOTW weights is not supported");
+        }
+    }
+    Ok((rt.init_order, nv))
+}
+
+/// A DA or CD as COSY records: (number, coefficient) per nonzero term by
+/// increasing COSY number; `split` turns a coefficient into its records.
+fn da_record<T: crate::taylor::DACoefficient>(
+    da: &crate::taylor::da::DA<T>,
+    kind: i32,
+    split: impl Fn(i32, T) -> Vec<(i32, f64)>,
+    is_zero: impl Fn(&T) -> bool,
+) -> Result<Vec<u8>> {
+    let rt = crate::taylor::get_runtime()?;
+    let (order, nv) = da_shape(&rt)?;
+    let numbers = cosy_numbers(order, nv);
+    let mut terms: Vec<(i32, T)> = Vec::with_capacity(da.nonzero.len());
+    for (mono, c) in da.coeffs_entries(&rt) {
+        if is_zero(&c) {
+            continue;
+        }
+        let k = *numbers
+            .get(&mono.exponents[..nv])
+            .context("DA term outside DAINI's order")?;
+        terms.push((k, c));
+    }
+    terms.sort_by_key(|&(k, _)| k);
+    let mut rec = CosyRecord::new(
+        kind,
+        terms.into_iter().flat_map(|(k, c)| split(k, c)).collect(),
+    );
+    rec.da_order = order as i32;
+    rec.da_vars = nv as i32;
+    Ok(rec.to_bytes())
+}
+
+/// Terms of a COSY DA/CD record as (exponents, coefficient records). A term
+/// of order above the current DAINI order is dropped (truncated, as DANOT
+/// would); one in a variable this program doesn't have is an error.
+fn da_terms<'a>(
+    rec: &'a CosyRecord,
+    per_term: usize,
+) -> Result<Vec<(crate::taylor::Monomial, &'a [(i32, f64)])>> {
+    let rt = crate::taylor::get_runtime()?;
+    let (order, nv) = da_shape(&rt)?;
+    let list = cosy_monomials(rec.da_order as u32, rec.da_vars as usize);
+    if rec.items.len() % per_term != 0 {
+        return Err(incompatible());
+    }
+    let mut out = Vec::with_capacity(rec.items.len() / per_term);
+    for chunk in rec.items.chunks(per_term) {
+        let k = chunk[0].0;
+        let exps = usize::try_from(k - 1)
+            .ok()
+            .and_then(|i| list.get(i))
+            .ok_or_else(incompatible)?;
+        if exps.iter().skip(nv).any(|&e| e != 0) {
+            bail!(
+                "READB: the DA on the file uses {} variables, this program has {}",
+                rec.da_vars,
+                nv
+            );
+        }
+        let mut e = [0u8; crate::taylor::MAX_VARS];
+        for (v, &x) in exps.iter().take(nv).enumerate() {
+            e[v] = x;
+        }
+        let m = crate::taylor::Monomial::new(e);
+        if m.total_order as u32 <= order {
+            out.push((m, chunk));
+        }
+    }
+    Ok(out)
+}
+
 impl RosyToBinary for crate::taylor::DA {
-    fn to_binary(&self) -> Vec<u8> {
-        panic!("Binary I/O for DA is not yet supported in Rosy. Use DAPRV/DAREV for ASCII DA I/O.")
+    fn to_binary(&self) -> Result<Vec<u8>> {
+        da_record(self, COSY_DA, |k, c| vec![(k, c)], |c| *c == 0.0)
     }
 }
 
 impl RosyFromBinary for crate::taylor::DA {
-    fn from_binary(_data: &[u8]) -> Result<Self> {
-        bail!("Binary I/O for DA is not yet supported in Rosy. Use DAPRV/DAREV for ASCII DA I/O.")
+    fn from_binary(data: &[u8]) -> Result<Self> {
+        let rec = CosyRecord::from_bytes(data)?;
+        rec.expect(COSY_DA)?;
+        let mut map = rustc_hash::FxHashMap::default();
+        for (m, c) in da_terms(&rec, 1)? {
+            map.insert(m, c[0].1);
+        }
+        Ok(Self::from_coeffs(map))
+    }
+}
+
+impl RosyToBinary for crate::taylor::CD {
+    fn to_binary(&self) -> Result<Vec<u8>> {
+        da_record(
+            self,
+            COSY_CD,
+            |k, c| vec![(k, c.re), (0, c.im)],
+            |c| c.re == 0.0 && c.im == 0.0,
+        )
+    }
+}
+
+impl RosyFromBinary for crate::taylor::CD {
+    fn from_binary(data: &[u8]) -> Result<Self> {
+        let rec = CosyRecord::from_bytes(data)?;
+        rec.expect(COSY_CD)?;
+        let mut map = rustc_hash::FxHashMap::default();
+        for (m, c) in da_terms(&rec, 2)? {
+            map.insert(m, num_complex::Complex64::new(c[0].1, c[1].1));
+        }
+        Ok(Self::from_coeffs(map))
+    }
+}
+
+/// An untyped cell (ANY) writes whatever it holds.
+impl RosyToBinary for crate::RosyValue {
+    fn to_binary(&self) -> Result<Vec<u8>> {
+        use crate::RosyValue as V;
+        match self {
+            V::RE(x) => x.to_binary(),
+            V::ST(s) => s.to_binary(),
+            V::LO(b) => b.to_binary(),
+            V::CM(c) => c.to_binary(),
+            V::VE(v) => v.to_binary(),
+            V::DA(d) => d.to_binary(),
+            V::CD(c) => c.to_binary(),
+            // A vector held in an untyped cell can be a list of reals.
+            V::Arr(items) => items
+                .iter()
+                .map(|x| match x {
+                    V::RE(r) => Ok(*r),
+                    _ => bail!("WRITEB of an array: COSY writes one value at a time"),
+                })
+                .collect::<Result<Vec<f64>>>()?
+                .to_binary(),
+        }
+    }
+}
+
+/// READB into an untyped cell (ANY) takes the value's own type from the
+/// file, as COSY does (rosy-team/rosy#123 finding 2).
+impl RosyFromBinary for crate::RosyValue {
+    fn from_binary(data: &[u8]) -> Result<Self> {
+        use crate::RosyValue as V;
+        Ok(match CosyRecord::from_bytes(data)?.kind {
+            COSY_RE => V::RE(f64::from_binary(data)?),
+            COSY_ST => V::ST(String::from_binary(data)?),
+            COSY_LO => V::LO(bool::from_binary(data)?),
+            COSY_CM => V::CM(num_complex::Complex64::from_binary(data)?),
+            COSY_VE => V::VE(Vec::<f64>::from_binary(data)?),
+            COSY_DA => V::DA(crate::taylor::DA::from_binary(data)?),
+            COSY_CD => V::CD(crate::taylor::CD::from_binary(data)?),
+            k => bail!("READB: COSY type {} is not supported", k),
+        })
     }
 }
 
@@ -929,11 +1294,11 @@ mod tests {
         let (path, p) = temp("shorter.bin");
         rosy_openfb(192.0, &p, "unknown").unwrap();
         for v in [1.0f64, 2.0, 3.0] {
-            rosy_writeb_to_unit(192, &v.to_binary()).unwrap();
+            rosy_writeb_to_unit(192, &v.to_binary().unwrap()).unwrap();
         }
         rosy_closef(192.0).unwrap();
         rosy_openfb(192.0, &p, "unknown").unwrap();
-        rosy_writeb_to_unit(192, &4.0f64.to_binary()).unwrap();
+        rosy_writeb_to_unit(192, &4.0f64.to_binary().unwrap()).unwrap();
         rosy_closef(192.0).unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().len(),
@@ -1071,58 +1436,147 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// COSY's 48 bytes for the real 1.5 (Intel COSY 10.2, WRITEB).
+    const COSY_RE_1_5: [u8; 48] = [
+        0x04, 0, 0, 0, 0xcb, 0x10, 0x03, 0, 0x04, 0, 0, 0, 0x08, 0, 0, 0, //
+        0x01, 0, 0, 0, 0x01, 0, 0, 0, 0x08, 0, 0, 0, 0x0c, 0, 0, 0, //
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f, 0x0c, 0, 0, 0,
+    ];
+
     #[serial_test::serial(file_units)]
     #[test]
     fn cosy_real_record_round_trip() {
-        let value = -1.25f64;
-        let rec = value.to_binary();
-        assert_eq!(rec.len(), 48);
-        assert_eq!(&rec[..36], &COSY_RE_HEADER);
-        assert_eq!(&rec[36..44], &value.to_le_bytes());
-        assert_eq!(&rec[44..], &COSY_RE_TRAILER);
-        assert_eq!(f64::from_binary(&rec).unwrap(), value);
+        let rec = 1.5f64.to_binary().unwrap();
+        assert_eq!(rec, COSY_RE_1_5);
+        assert_eq!(f64::from_binary(&rec).unwrap(), 1.5);
 
-        let path = std::env::temp_dir().join("rosy-writeb-re.bin");
-        let path_s = path.to_str().unwrap();
-        let _ = std::fs::remove_file(&path);
-        rosy_openfb(190.0, path_s, "replace").unwrap();
-        rosy_writeb_to_unit(190, &1.5f64.to_binary()).unwrap();
-        rosy_writeb_to_unit(190, &(-2.0f64).to_binary()).unwrap();
+        let (path, p) = temp("re.bin");
+        rosy_openfb(190.0, &p, "replace").unwrap();
+        rosy_writeb_to_unit(190, &1.5f64.to_binary().unwrap()).unwrap();
+        rosy_writeb_to_unit(190, &(-2.0f64).to_binary().unwrap()).unwrap();
         rosy_closef(190.0).unwrap();
-
         let raw = std::fs::read(&path).unwrap();
         assert_eq!(raw.len(), 96);
-        assert_eq!(f64::from_le_bytes(raw[36..44].try_into().unwrap()), 1.5);
-        assert_eq!(f64::from_le_bytes(raw[84..92].try_into().unwrap()), -2.0);
-
-        rosy_openfb(190.0, path_s, "old").unwrap();
-        assert_eq!(
-            f64::from_binary(&rosy_readb_from_unit(190).unwrap()).unwrap(),
-            1.5
-        );
+        assert_eq!(raw[..48], COSY_RE_1_5);
+        rosy_openfb(190.0, &p, "old").unwrap();
+        let first = rosy_readb_from_unit(190).unwrap();
+        assert_eq!(first, COSY_RE_1_5);
         assert_eq!(
             f64::from_binary(&rosy_readb_from_unit(190).unwrap()).unwrap(),
             -2.0
         );
         rosy_closef(190.0).unwrap();
-
-        // A vector keeps the length prefix. The construct tests depend on that.
-        let vec_path = std::env::temp_dir().join("rosy-writeb-ve.bin");
-        let vec_s = vec_path.to_str().unwrap();
-        let _ = std::fs::remove_file(&vec_path);
-        let values = vec![10.0, 20.0, 30.0];
-        rosy_openfb(191.0, vec_s, "replace").unwrap();
-        rosy_writeb_to_unit(191, &values.to_binary()).unwrap();
-        rosy_closef(191.0).unwrap();
-        let vec_raw = std::fs::read(&vec_path).unwrap();
-        assert_eq!(u64::from_le_bytes(vec_raw[..8].try_into().unwrap()), 32);
-        rosy_openfb(191.0, vec_s, "old").unwrap();
-        assert_eq!(
-            Vec::<f64>::from_binary(&rosy_readb_from_unit(191).unwrap()).unwrap(),
-            values
-        );
-        rosy_closef(191.0).unwrap();
         let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&vec_path);
+    }
+
+    /// A vector is (5, n) and n records (0, x): 28 + 20 n bytes (COSY wrote
+    /// 88 bytes for 10&20&30).  COSY also reads n = 1 and n = 0 (checked
+    /// with hand-made files: TYPE 5, LENGTH 1 and 0).
+    #[test]
+    fn vectors_of_any_length() {
+        for v in [vec![10.0, 20.0, 30.0], vec![7.5], vec![]] {
+            let rec = v.to_binary().unwrap();
+            assert_eq!(rec.len(), 28 + 20 * v.len());
+            assert_eq!(rec[16..24], [5, 0, 0, 0, v.len() as u8, 0, 0, 0]);
+            assert_eq!(Vec::<f64>::from_binary(&rec).unwrap(), v);
+        }
+    }
+
+    /// COSY stops where the data isn't one of its values: after a BACKF
+    /// (one Fortran record back, mid-value: "ERROR IN READB, COSY BINARY
+    /// DATA IS INCOMPATIBLE"), at the end of the file ("forrtl: severe
+    /// (24): end-of-file during read"), on foreign bytes, and on a value of
+    /// another type than the variable's.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn readb_refuses_what_is_not_a_cosy_value() {
+        let (path, p) = temp("bad.bin");
+        rosy_openfb(198.0, &p, "replace").unwrap();
+        for x in [1.0f64, 2.0] {
+            rosy_writeb_to_unit(198, &x.to_binary().unwrap()).unwrap();
+        }
+        rosy_closef(198.0).unwrap();
+        rosy_openfb(198.0, &p, "old").unwrap();
+        rosy_readb_from_unit(198).unwrap();
+        rosy_readb_from_unit(198).unwrap();
+        rosy_backf(198.0).unwrap();
+        let err = rosy_readb_from_unit(198).unwrap_err();
+        assert!(format!("{err:#}").contains("INCOMPATIBLE"), "{err:#}");
+        rosy_rewf(198.0).unwrap();
+        rosy_readb_from_unit(198).unwrap();
+        rosy_readb_from_unit(198).unwrap();
+        let err = rosy_readb_from_unit(198).unwrap_err();
+        assert!(format!("{err:#}").contains("End of file"), "{err:#}");
+        rosy_closef(198.0).unwrap();
+
+        // Rosy's old vector format (8-byte length, then the values), and a
+        // length field far beyond the file: an error, not a huge allocation.
+        let mut old = 24u64.to_le_bytes().to_vec();
+        old.extend([1.0f64, 2.0, 3.0].iter().flat_map(|x| x.to_le_bytes()));
+        std::fs::write(&path, &old).unwrap();
+        rosy_openfb(198.0, &p, "old").unwrap();
+        assert!(rosy_readb_from_unit(198).is_err());
+        rosy_closef(198.0).unwrap();
+        std::fs::write(&path, [0x0a, 0, 0, 0xff, 1, 2, 3]).unwrap();
+        rosy_openfb(198.0, &p, "old").unwrap();
+        assert!(rosy_readb_from_unit(198).is_err());
+        rosy_closef(198.0).unwrap();
+
+        let err = Vec::<f64>::from_binary(&COSY_RE_1_5).unwrap_err();
+        assert!(format!("{err:#}").contains("holds a RE value"), "{err:#}");
+        assert!(bool::from_binary(&COSY_RE_1_5).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// COSY's monomial numbers, from DAs COSY wrote with every coefficient
+    /// distinct (see `cosy_monomials`).
+    #[test]
+    fn cosy_monomial_numbering() {
+        let m33 = cosy_monomials(3, 3);
+        assert_eq!(m33.len(), 20);
+        for (k, e) in [
+            (1, [0, 0, 0]),
+            (2, [1, 0, 0]),
+            (5, [1, 1, 0]),
+            (13, [0, 1, 1]),
+            (20, [0, 0, 3]),
+        ] {
+            assert_eq!(m33[k - 1], e, "DAINI 3 3, number {k}");
+        }
+        // DAINI 3 2 (finding 37's DACODE order): (0,0) (1,0) (2,0) (3,0) (0,1) ...
+        let m32: Vec<Vec<u8>> = cosy_monomials(3, 2);
+        let want: Vec<Vec<u8>> = [
+            [0, 0],
+            [1, 0],
+            [2, 0],
+            [3, 0],
+            [0, 1],
+            [1, 1],
+            [2, 1],
+            [0, 2],
+            [1, 2],
+            [0, 3],
+        ]
+        .iter()
+        .map(|e| e.to_vec())
+        .collect();
+        assert_eq!(m32, want);
+        // DAINI 3 8: number 11 is x3^2, 12 is x1 x4, 36 is x5.
+        let m38 = cosy_monomials(3, 8);
+        assert_eq!(m38.len(), 165);
+        assert_eq!(m38[10], [0, 0, 2, 0, 0, 0, 0, 0]);
+        assert_eq!(m38[11], [1, 0, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(m38[35], [0, 0, 0, 0, 1, 0, 0, 0]);
+        // DAINI 2 5: number 8 is x1 x3, 19 is x4^2.
+        let m25 = cosy_monomials(2, 5);
+        assert_eq!(m25.len(), 21);
+        assert_eq!(m25[7], [1, 0, 1, 0, 0]);
+        assert_eq!(m25[18], [0, 0, 0, 2, 0]);
+        // Every monomial exactly once.
+        let mut sorted = cosy_monomials(4, 7);
+        assert_eq!(sorted.len(), 330);
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 330);
     }
 }

@@ -1,0 +1,137 @@
+{ COSY's monomial numbering in binary DA files, 6 variables, order 3
+  (rosy-team/rosy#123 finding 22; Rosy's own numbering differs, finding 37).
+  D has all 84 monomials, each with a distinct coefficient 1 + e1 + 10 e2
+  + ... + 100000 e6.  cosy_bin/da6.bin is D as Intel COSY 10.2 wrote it
+  (this program with the file name changed).  Rosy must write the same
+  bytes (each term numbered as COSY numbers it: the variables split in
+  halves x1..x3 and x4..x6, outer loop over the second half), and reading
+  COSY's file back must give D exactly (D minus it is the zero DA).
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE D 2000; VARIABLE M 2000; VARIABLE R 2000; VARIABLE C 1; VARIABLE K 1;
+VARIABLE E1 1;
+VARIABLE E2 1;
+VARIABLE E3 1;
+VARIABLE E4 1;
+VARIABLE E5 1;
+VARIABLE E6 1;
+DAINI 3 6 0 0;
+D := 0*DA(1);
+LOOP E1 0 3;
+LOOP E2 0 3-E1;
+LOOP E3 0 3-E1-E2;
+LOOP E4 0 3-E1-E2-E3;
+LOOP E5 0 3-E1-E2-E3-E4;
+LOOP E6 0 3-E1-E2-E3-E4-E5;
+  M := 0*DA(1)+1; C := 1;
+  C := C + E1*10^(1-1); LOOP K 1 E1; M := M*DA(1); ENDLOOP;
+  C := C + E2*10^(2-1); LOOP K 1 E2; M := M*DA(2); ENDLOOP;
+  C := C + E3*10^(3-1); LOOP K 1 E3; M := M*DA(3); ENDLOOP;
+  C := C + E4*10^(4-1); LOOP K 1 E4; M := M*DA(4); ENDLOOP;
+  C := C + E5*10^(5-1); LOOP K 1 E5; M := M*DA(5); ENDLOOP;
+  C := C + E6*10^(6-1); LOOP K 1 E6; M := M*DA(6); ENDLOOP;
+  D := D + C*M;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+OPENFB 21 'test_fio_da6.bin' 'REPLACE'; WRITEB 21 D; CLOSEF 21;
+OS 'wc -c < test_fio_da6.bin | tr -d " "';
+OS 'cmp test_fio_da6.bin cosy_bin/da6.bin && echo "same bytes as COSY"';
+R := 0*DA(1);
+OPENFB 21 'cosy_bin/da6.bin' 'OLD'; READB 21 R; CLOSEF 21;
+WRITE 6 D-R;
+OS 'rm -f test_fio_da6.bin';
+END;
+
+======= expect
+1760
+same bytes as COSY
+     ALL COMPONENTS ZERO 
+     ------------------- 
+
+======= fox
+{ COSY's monomial numbering in binary DA files, 6 variables, order 3
+  (rosy-team/rosy#123 finding 22; Rosy's own numbering differs, finding 37).
+  D has all 84 monomials, each with a distinct coefficient 1 + e1 + 10 e2
+  + ... + 100000 e6.  cosy_bin/da6.bin is D as Intel COSY 10.2 wrote it
+  (this program with the file name changed).  Rosy must write the same
+  bytes (each term numbered as COSY numbers it: the variables split in
+  halves x1..x3 and x4..x6, outer loop over the second half), and reading
+  COSY's file back must give D exactly (D minus it is the zero DA).
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE D 2000; VARIABLE M 2000; VARIABLE R 2000; VARIABLE C 1; VARIABLE K 1;
+VARIABLE E1 1;
+VARIABLE E2 1;
+VARIABLE E3 1;
+VARIABLE E4 1;
+VARIABLE E5 1;
+VARIABLE E6 1;
+DAINI 3 6 0 0;
+D := 0*DA(1);
+LOOP E1 0 3;
+LOOP E2 0 3-E1;
+LOOP E3 0 3-E1-E2;
+LOOP E4 0 3-E1-E2-E3;
+LOOP E5 0 3-E1-E2-E3-E4;
+LOOP E6 0 3-E1-E2-E3-E4-E5;
+  M := 0*DA(1)+1; C := 1;
+  C := C + E1*10^(1-1); LOOP K 1 E1; M := M*DA(1); ENDLOOP;
+  C := C + E2*10^(2-1); LOOP K 1 E2; M := M*DA(2); ENDLOOP;
+  C := C + E3*10^(3-1); LOOP K 1 E3; M := M*DA(3); ENDLOOP;
+  C := C + E4*10^(4-1); LOOP K 1 E4; M := M*DA(4); ENDLOOP;
+  C := C + E5*10^(5-1); LOOP K 1 E5; M := M*DA(5); ENDLOOP;
+  C := C + E6*10^(6-1); LOOP K 1 E6; M := M*DA(6); ENDLOOP;
+  D := D + C*M;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+OPENFB 21 'test_fio_da6.bin' 'REPLACE'; WRITEB 21 D; CLOSEF 21;
+OS 'wc -c < test_fio_da6.bin | tr -d " "';
+OS 'cmp test_fio_da6.bin cosy_bin/da6.bin && echo "same bytes as COSY"';
+R := 0*DA(1);
+OPENFB 21 'cosy_bin/da6.bin' 'OLD'; READB 21 R; CLOSEF 21;
+WRITE 6 D-R;
+OS 'rm -f test_fio_da6.bin';
+END;
+
+{ The generator of cosy_bin/da6.bin, run once on Intel COSY 10.2: }
+BEGIN;
+VARIABLE D 2000; VARIABLE M 2000; VARIABLE R 2000; VARIABLE C 1; VARIABLE K 1;
+VARIABLE E1 1;
+VARIABLE E2 1;
+VARIABLE E3 1;
+VARIABLE E4 1;
+VARIABLE E5 1;
+VARIABLE E6 1;
+DAINI 3 6 0 0;
+D := 0*DA(1);
+LOOP E1 0 3;
+LOOP E2 0 3-E1;
+LOOP E3 0 3-E1-E2;
+LOOP E4 0 3-E1-E2-E3;
+LOOP E5 0 3-E1-E2-E3-E4;
+LOOP E6 0 3-E1-E2-E3-E4-E5;
+  M := 0*DA(1)+1; C := 1;
+  C := C + E1*10^(1-1); LOOP K 1 E1; M := M*DA(1); ENDLOOP;
+  C := C + E2*10^(2-1); LOOP K 1 E2; M := M*DA(2); ENDLOOP;
+  C := C + E3*10^(3-1); LOOP K 1 E3; M := M*DA(3); ENDLOOP;
+  C := C + E4*10^(4-1); LOOP K 1 E4; M := M*DA(4); ENDLOOP;
+  C := C + E5*10^(5-1); LOOP K 1 E5; M := M*DA(5); ENDLOOP;
+  C := C + E6*10^(6-1); LOOP K 1 E6; M := M*DA(6); ENDLOOP;
+  D := D + C*M;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+ENDLOOP;
+OPENFB 21 'cosy_bin/da6.bin' 'REPLACE'; WRITEB 21 D; CLOSEF 21;
+OS 'wc -c < cosy_bin/da6.bin | tr -d " "';
+END;

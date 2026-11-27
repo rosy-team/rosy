@@ -41,7 +41,6 @@ statements/da/dasgn.rosy	dynamic	does not compile on the dynamic path (rosy-team
 statements/da/epsmin.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
 statements/da/mtree.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
 statements/io/pwtime.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
-statements/io/readb.rosy	dynamic	READB into ANY reads garbage (rosy-team/rosy#123 finding 2)
 statements/io/write_ve_magnitudes.rosy	dynamic	a vector in an ANY cell prints as [a, b] (rosy-team/rosy#123 finding 7)
 statements/io/write_ve_round_carry.rosy	typed	a vector element whose mantissa rounds up to 1 prints 0.0000000E+008 (rosy-team/rosy#123, mutation-triage finding)
 statements/math/intpol.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)

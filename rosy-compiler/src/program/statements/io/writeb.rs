@@ -102,15 +102,10 @@ impl Transpile for WritebStatement {
 
             requested_variables.extend(output.requested_variables.iter().cloned());
 
-            // An untyped fox cell is ANY. Binary output of one is a real.
-            let ty = expr.type_of(context).map_err(|e| vec![e])?;
-            let bin_arg = if ty.is_any() && ty.dimensions == 0 {
-                format!("&(({}).expect_re()?)", output.as_value())
-            } else {
-                output.as_ref()
-            };
+            // An untyped fox cell (ANY) writes whatever value it holds.
+            let bin_arg = output.as_ref();
             serialized_stmts.push(format!(
-                "rosy_lib::core::file_io::rosy_writeb_to_unit(__rosy_unit, &rosy_lib::core::file_io::RosyToBinary::to_binary({bin_arg}))?;"
+                "rosy_lib::core::file_io::rosy_writeb_to_unit(__rosy_unit, &rosy_lib::core::file_io::RosyToBinary::to_binary({bin_arg})?)?;"
             ));
         }
 

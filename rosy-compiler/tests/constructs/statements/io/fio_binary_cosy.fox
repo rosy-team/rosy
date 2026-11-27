@@ -1,0 +1,209 @@
+{ COSY's binary format for every type (rosy-team/rosy#123 findings 22, 2).
+  cosy_bin/values.bin was written by Intel COSY 10.2 (the generator is the
+  second program in the fox section): RE 1.5 and -1/3, LO FALSE and TRUE,
+  CM (-1.5,-2), VE (10,-20,0.125), ST 'AbC d', '' and it's "q", a DA in 3
+  variables with a zero and a cancelled coefficient, the zero DA, a
+  constant DA, and a CD.  Each value is a 4-byte record with magic 200907,
+  a (type, n) record and n (int4, real8) records; DA and CD add
+  (order, nvars, 0) and nvars ones.  Rosy misread LO and CM and couldn't
+  read VE, ST, DA or CD at all, and wrote VE/ST/DA in its own format.
+  Part 1 reads the file into a cell that also holds a string and a real,
+  so it is untyped (ANY) in Rosy too: finding 2, READB into ANY decoded
+  everything as a real; part 2 reads it again into cells whose type is
+  known; part 3 writes the same values and compares the bytes with COSY's
+  file.
+  Expected output: Intel COSY 10.2 running this program (fox section),
+  written in Rosy's print layout; checked line by line against COSY's
+  output, every value agrees and the only differences are layout: the
+  leading blank of reals and LO (finding 16), the sign of a negative vector
+  element detached from its digits (finding 16), and one more blank before
+  the DA coefficient 0.5 in Rosy's DA table. }
+BEGIN;
+VARIABLE A 400; VARIABLE I 1;
+VARIABLE X 1; VARIABLE L 1; VARIABLE C 2; VARIABLE V 10; VARIABLE S 80;
+VARIABLE D 200; VARIABLE Q 400;
+VARIABLE X1 1; VARIABLE X2 1; VARIABLE L0 1; VARIABLE L1 1; VARIABLE CW 2; VARIABLE VW 10;
+VARIABLE S1 80; VARIABLE S0 80; VARIABLE SQ 80; VARIABLE DW 200; VARIABLE Z 200; VARIABLE K 200;
+VARIABLE QW 400;
+DAINI 3 3 0 0;
+WRITE 6 'part 1: untyped cells';
+A := 'text'; A := 0;
+OPENFB 21 'cosy_bin/values.bin' 'OLD';
+LOOP I 1 13; READB 21 A; WRITE 6 TYPE(A); WRITE 6 A; ENDLOOP;
+CLOSEF 21;
+WRITE 6 'part 2: typed cells';
+X := 0; L := 1=1; C := CM(0&0); V := 0&0; S := ''; D := DA(1); Q := CM(0&1)*DA(1);
+OPENFB 21 'cosy_bin/values.bin' 'OLD';
+READB 21 X; WRITE 6 X; READB 21 X; WRITE 6 X;
+READB 21 L; WRITE 6 L; READB 21 L; WRITE 6 L;
+READB 21 C; WRITE 6 C; READB 21 V; WRITE 6 V;
+READB 21 S; WRITE 6 '<'&S&'>'; READB 21 S; WRITE 6 '<'&S&'>'; READB 21 S; WRITE 6 '<'&S&'>';
+READB 21 D; WRITE 6 D; READB 21 D; WRITE 6 D; READB 21 D; WRITE 6 D;
+READB 21 Q; WRITE 6 Q;
+CLOSEF 21;
+WRITE 6 'part 3: writing';
+X1 := 1.5; X2 := -1/3; L0 := 1=2; L1 := 1=1; CW := CM(-1.5&-2); VW := 10&-20&0.125;
+S1 := 'AbC d'; S0 := ''; SQ := 'it''s "q"';
+DW := 1.5+2*DA(1)+0*DA(2)+3*DA(1)*DA(2)+5*DA(1)*DA(3)-5*DA(1)*DA(3)+7*DA(2)*DA(3)-0.25*DA(3)*DA(3)*DA(3);
+Z := 0*DA(1); K := 0*DA(1)+4;
+QW := (1.5+2*DA(1))*CM(1&0) + CM(0&1)*(3*DA(2)) + CM(0.5&-1)*DA(1)*DA(3);
+OPENFB 21 'test_fio_values.bin' 'REPLACE';
+WRITEB 21 X1; WRITEB 21 X2; WRITEB 21 L0; WRITEB 21 L1; WRITEB 21 CW; WRITEB 21 VW;
+WRITEB 21 S1; WRITEB 21 S0; WRITEB 21 SQ; WRITEB 21 DW; WRITEB 21 Z; WRITEB 21 K; WRITEB 21 QW;
+CLOSEF 21;
+OS 'wc -c < test_fio_values.bin | tr -d " "';
+OS 'cmp test_fio_values.bin cosy_bin/values.bin && echo "same bytes as COSY"';
+OS 'rm -f test_fio_values.bin';
+END;
+
+======= expect
+part 1: untyped cells
+ 1.000000000000000
+ 1.500000000000000
+ 1.000000000000000
+-.3333333333333333
+ 3.000000000000000
+FALSE
+ 3.000000000000000
+TRUE
+ 4.000000000000000
+ ( -1.50000000     , -2.00000000     )
+ 5.000000000000000
+   10.00000    -  20.00000      0.1250000    
+ 2.000000000000000
+AbC d
+ 2.000000000000000
+
+ 2.000000000000000
+it's "q"
+ 8.000000000000000
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.500000000000000       0   0 0  0
+     2   2.000000000000000       1   1 0  0
+     3   3.000000000000000       2   1 1  0
+     4   7.000000000000000       2   0 1  1
+     5  -.2500000000000000       3   0 0  3
+     --------------------------------------
+ 8.000000000000000
+     ALL COMPONENTS ZERO
+     -------------------
+ 8.000000000000000
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   4.000000000000000       0   0 0  0
+     --------------------------------------
+ 9.000000000000000
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.500000000000000      0.000000000000000       0   0 0  0
+     2  2.000000000000000      0.000000000000000       1   1 0  0
+     3  0.000000000000000      3.000000000000000       1   0 1  0
+     4  0.5000000000000000     -1.000000000000000       2   1 0  1
+                                      
+part 2: typed cells
+ 1.500000000000000
+-.3333333333333333
+FALSE
+TRUE
+ ( -1.50000000     , -2.00000000     )
+   10.00000    -  20.00000      0.1250000    
+<AbC d>
+<>
+<it's "q">
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.500000000000000       0   0 0  0
+     2   2.000000000000000       1   1 0  0
+     3   3.000000000000000       2   1 1  0
+     4   7.000000000000000       2   0 1  1
+     5  -.2500000000000000       3   0 0  3
+     --------------------------------------
+     ALL COMPONENTS ZERO
+     -------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   4.000000000000000       0   0 0  0
+     --------------------------------------
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.500000000000000      0.000000000000000       0   0 0  0
+     2  2.000000000000000      0.000000000000000       1   1 0  0
+     3  0.000000000000000      3.000000000000000       1   0 1  0
+     4  0.5000000000000000     -1.000000000000000       2   1 0  1
+                                      
+part 3: writing
+1244
+same bytes as COSY
+
+======= fox
+{ COSY's binary format for every type (rosy-team/rosy#123 findings 22, 2).
+  cosy_bin/values.bin was written by Intel COSY 10.2 (the generator is the
+  second program in the fox section): RE 1.5 and -1/3, LO FALSE and TRUE,
+  CM (-1.5,-2), VE (10,-20,0.125), ST 'AbC d', '' and it's "q", a DA in 3
+  variables with a zero and a cancelled coefficient, the zero DA, a
+  constant DA, and a CD.  Each value is a 4-byte record with magic 200907,
+  a (type, n) record and n (int4, real8) records; DA and CD add
+  (order, nvars, 0) and nvars ones.  Rosy misread LO and CM and couldn't
+  read VE, ST, DA or CD at all, and wrote VE/ST/DA in its own format.
+  Part 1 reads the file into a cell that also holds a string and a real,
+  so it is untyped (ANY) in Rosy too: finding 2, READB into ANY decoded
+  everything as a real; part 2 reads it again into cells whose type is
+  known; part 3 writes the same values and compares the bytes with COSY's
+  file.
+  Expected output: Intel COSY 10.2 running this program (fox section),
+  written in Rosy's print layout; checked line by line against COSY's
+  output, every value agrees and the only differences are layout: the
+  leading blank of reals and LO (finding 16), the sign of a negative vector
+  element detached from its digits (finding 16), and one more blank before
+  the DA coefficient 0.5 in Rosy's DA table. }
+BEGIN;
+VARIABLE A 400; VARIABLE I 1;
+VARIABLE X 1; VARIABLE L 1; VARIABLE C 2; VARIABLE V 10; VARIABLE S 80;
+VARIABLE D 200; VARIABLE Q 400;
+VARIABLE X1 1; VARIABLE X2 1; VARIABLE L0 1; VARIABLE L1 1; VARIABLE CW 2; VARIABLE VW 10;
+VARIABLE S1 80; VARIABLE S0 80; VARIABLE SQ 80; VARIABLE DW 200; VARIABLE Z 200; VARIABLE K 200;
+VARIABLE QW 400;
+DAINI 3 3 0 0;
+WRITE 6 'part 1: untyped cells';
+A := 'text'; A := 0;
+OPENFB 21 'cosy_bin/values.bin' 'OLD';
+LOOP I 1 13; READB 21 A; WRITE 6 TYPE(A); WRITE 6 A; ENDLOOP;
+CLOSEF 21;
+WRITE 6 'part 2: typed cells';
+X := 0; L := 1=1; C := CM(0&0); V := 0&0; S := ''; D := DA(1); Q := CM(0&1)*DA(1);
+OPENFB 21 'cosy_bin/values.bin' 'OLD';
+READB 21 X; WRITE 6 X; READB 21 X; WRITE 6 X;
+READB 21 L; WRITE 6 L; READB 21 L; WRITE 6 L;
+READB 21 C; WRITE 6 C; READB 21 V; WRITE 6 V;
+READB 21 S; WRITE 6 '<'&S&'>'; READB 21 S; WRITE 6 '<'&S&'>'; READB 21 S; WRITE 6 '<'&S&'>';
+READB 21 D; WRITE 6 D; READB 21 D; WRITE 6 D; READB 21 D; WRITE 6 D;
+READB 21 Q; WRITE 6 Q;
+CLOSEF 21;
+WRITE 6 'part 3: writing';
+X1 := 1.5; X2 := -1/3; L0 := 1=2; L1 := 1=1; CW := CM(-1.5&-2); VW := 10&-20&0.125;
+S1 := 'AbC d'; S0 := ''; SQ := 'it''s "q"';
+DW := 1.5+2*DA(1)+0*DA(2)+3*DA(1)*DA(2)+5*DA(1)*DA(3)-5*DA(1)*DA(3)+7*DA(2)*DA(3)-0.25*DA(3)*DA(3)*DA(3);
+Z := 0*DA(1); K := 0*DA(1)+4;
+QW := (1.5+2*DA(1))*CM(1&0) + CM(0&1)*(3*DA(2)) + CM(0.5&-1)*DA(1)*DA(3);
+OPENFB 21 'test_fio_values.bin' 'REPLACE';
+WRITEB 21 X1; WRITEB 21 X2; WRITEB 21 L0; WRITEB 21 L1; WRITEB 21 CW; WRITEB 21 VW;
+WRITEB 21 S1; WRITEB 21 S0; WRITEB 21 SQ; WRITEB 21 DW; WRITEB 21 Z; WRITEB 21 K; WRITEB 21 QW;
+CLOSEF 21;
+OS 'wc -c < test_fio_values.bin | tr -d " "';
+OS 'cmp test_fio_values.bin cosy_bin/values.bin && echo "same bytes as COSY"';
+OS 'rm -f test_fio_values.bin';
+END;
+
+{ The generator of cosy_bin/values.bin, run once on Intel COSY 10.2: }
+BEGIN;
+VARIABLE X1 1; VARIABLE X2 1; VARIABLE L0 1; VARIABLE L1 1; VARIABLE C 2; VARIABLE V 10;
+VARIABLE S1 80; VARIABLE S0 80; VARIABLE SQ 80; VARIABLE D 200; VARIABLE Z 200; VARIABLE K 200;
+VARIABLE Q 400;
+DAINI 3 3 0 0;
+X1 := 1.5; X2 := -1/3; L0 := 1=2; L1 := 1=1; C := CM(-1.5&-2); V := 10&-20&0.125;
+S1 := 'AbC d'; S0 := ''; SQ := 'it''s "q"';
+D := 1.5+2*DA(1)+0*DA(2)+3*DA(1)*DA(2)+5*DA(1)*DA(3)-5*DA(1)*DA(3)+7*DA(2)*DA(3)-0.25*DA(3)*DA(3)*DA(3);
+Z := 0*DA(1); K := 0*DA(1)+4;
+Q := (1.5+2*DA(1))*CM(1&0) + CM(0&1)*(3*DA(2)) + CM(0.5&-1)*DA(1)*DA(3);
+OS 'mkdir -p cosy_bin';
+OPENFB 21 'cosy_bin/values.bin' 'REPLACE';
+WRITEB 21 X1; WRITEB 21 X2; WRITEB 21 L0; WRITEB 21 L1; WRITEB 21 C; WRITEB 21 V;
+WRITEB 21 S1; WRITEB 21 S0; WRITEB 21 SQ; WRITEB 21 D; WRITEB 21 Z; WRITEB 21 K; WRITEB 21 Q;
+CLOSEF 21;
+OS 'wc -c < cosy_bin/values.bin';
+END;
