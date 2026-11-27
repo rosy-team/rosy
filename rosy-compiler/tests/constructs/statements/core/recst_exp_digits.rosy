@@ -1,0 +1,104 @@
+{
+  RECST with an exponent-digit count (Ew.dEe, Gw.dEe) and at the ends of
+  the exponent range (rosy-team/rosy#123 finding 16 part d; review of the
+  fix). COSY's RECST accepts `(E12.4E2)` and passes it to Fortran: the
+  exponent gets exactly e digits, and a value whose exponent needs more
+  fills the whole field with asterisks. Boundaries: with E2, exponents 99
+  and -99 fit (1E98, 1E-100) and 100 and -100 do not (1E99, 1E-101); with
+  E1, 6 fits and 10 does not; E3 with a 3-digit exponent; G with E3 and E2,
+  fixed (F9.4 then 5 blanks, dropped by RECST) and exponent form. Without
+  Ee: an exponent of 99 keeps the letter E (1E-100 is 0.1000E-99), 100 and
+  more drop it (1E99 is 0.1000+100), up to the largest double (+309) and the
+  smallest subnormal (-323). Rosy used to read `12.4E2` as 12 columns and 6
+  decimals.
+  Expected: Intel COSY 10.2, the fox section below (probe
+  fx_format_c_recst_ee), byte for byte.
+}
+BEGIN;
+    VARIABLE (ST) S;
+    RECST 1E98 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E99 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST -1E98 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-99 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-100 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-101 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 0 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(E12.4E1)' S; WRITE 6 '|'&S&'|';
+    RECST 314159 '(E12.4E1)' S; WRITE 6 '|'&S&'|';
+    RECST 3141590000 '(E12.4E1)' S; WRITE 6 '|'&S&'|';
+    RECST 1E120 '(E13.4E3)' S; WRITE 6 '|'&S&'|';
+    RECST -1E120 '(E13.4E3)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(E12.4E3)' S; WRITE 6 '|'&S&'|';
+    RECST 123456 '(G14.5E3)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(G14.5E3)' S; WRITE 6 '|'&S&'|';
+    RECST -0.000123 '(G14.5E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E99 '(G12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E300 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -1E300 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-300 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1.7976931348623157E308 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 4.9E-324 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E99 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-99 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-100 '(E12.4)' S; WRITE 6 '|'&S&'|';
+END;
+
+======= expect
+|  0.1000E+99|
+|************|
+| -0.1000E+99|
+|  0.1000E-98|
+|  0.1000E-99|
+|************|
+|  0.0000E+00|
+|   0.3142E+1|
+|   0.3142E+6|
+|************|
+|  0.1000E+121|
+| -0.1000E+121|
+| 0.3142E+001|
+|  0.12346E+006|
+|   3.1416|
+|  -0.12300E-03|
+|************|
+|  0.1000+301|
+| -0.1000+301|
+|  0.1000-299|
+|  0.1798+309|
+|  0.4941-323|
+|  0.1000+100|
+|  0.1000E-98|
+|  0.1000E-99|
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE S 80;
+    RECST 1E98 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E99 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST -1E98 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-99 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-100 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-101 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 0 '(E12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(E12.4E1)' S; WRITE 6 '|'&S&'|';
+    RECST 314159 '(E12.4E1)' S; WRITE 6 '|'&S&'|';
+    RECST 3141590000 '(E12.4E1)' S; WRITE 6 '|'&S&'|';
+    RECST 1E120 '(E13.4E3)' S; WRITE 6 '|'&S&'|';
+    RECST -1E120 '(E13.4E3)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(E12.4E3)' S; WRITE 6 '|'&S&'|';
+    RECST 123456 '(G14.5E3)' S; WRITE 6 '|'&S&'|';
+    RECST 3.14159 '(G14.5E3)' S; WRITE 6 '|'&S&'|';
+    RECST -0.000123 '(G14.5E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E99 '(G12.4E2)' S; WRITE 6 '|'&S&'|';
+    RECST 1E300 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST -1E300 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-300 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1.7976931348623157E308 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 4.9E-324 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E99 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-99 '(E12.4)' S; WRITE 6 '|'&S&'|';
+    RECST 1E-100 '(E12.4)' S; WRITE 6 '|'&S&'|';
+ENDPROCEDURE;
+RUN;
+END;

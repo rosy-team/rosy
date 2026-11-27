@@ -1,0 +1,35 @@
+BEGIN;
+{ SUBSTR stores a string (rosy-team/rosy#123 finding 21): digits stay
+  text (R&R is 345345, not a vector), and U held a real before.
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c7), written in Rosy's print layout (one leading blank
+  before a real, LO without COSY's blanks: finding 16); every value was
+  compared line by line. }
+VARIABLE S 80; VARIABLE U 80; VARIABLE R 80;
+SUBSTR '12345' 2 3 S; WRITE 6 TYPE(S) S&'!' LENGTH(S);
+SUBSTR '12345' 3 5 R; WRITE 6 R&R LENGTH(R);
+U := 1; SUBSTR 'abcdef' 1 1 U; WRITE 6 TYPE(U) U&U;
+END;
+
+======= expect
+ 2.000000000000000
+23!
+ 2.000000000000000
+345345
+ 3.000000000000000
+ 2.000000000000000
+aa
+
+======= fox
+BEGIN;
+{ SUBSTR stores a string (rosy-team/rosy#123 finding 21): digits stay
+  text (R&R is 345345, not a vector), and U held a real before.
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c7), written in Rosy's print layout (one leading blank
+  before a real, LO without COSY's blanks: finding 16); every value was
+  compared line by line. }
+VARIABLE S 80; VARIABLE U 80; VARIABLE R 80;
+SUBSTR '12345' 2 3 S; WRITE 6 TYPE(S) S&'!' LENGTH(S);
+SUBSTR '12345' 3 5 R; WRITE 6 R&R LENGTH(R);
+U := 1; SUBSTR 'abcdef' 1 1 U; WRITE 6 TYPE(U) U&U;
+END;

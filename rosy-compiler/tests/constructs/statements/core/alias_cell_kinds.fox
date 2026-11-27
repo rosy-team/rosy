@@ -1,0 +1,75 @@
+{ By-reference aliasing for every kind of cell, not only reals (rosy-team/
+  rosy#123 finding 9): a DA, a vector, a string and a whole array, each
+  passed twice to one procedure, with both body orders where the order
+  matters, and a non-aliased control after each. An array ELEMENT passed
+  twice (PE AR(2) AR(2)) must stay unchanged: COSY passes an element by
+  value, so the procedure's writes go to copies.
+  Expected values: Intel COSY 10.2 run of this program (Metis, Nov 27 2026);
+  layout is Rosy's (one leading blank before a real, no trailing blanks).
+  By hand: D:=x; PD D D: A:=x+x -> 2x, B:=B*2 -> 4x. PD2: B:=2x, A:=2x+x
+  -> 3x. PV V V on (1,2): (2,3) then (20,30). PT S S on 'a': 'ax', 'axy';
+  PT2: 'ay', 'ayx'. PA AR AR: AR(1)=1 -> 2 -> 20. Vector components are
+  printed one by one (V|1), since a vector in an ANY cell prints as [a, b]
+  on the dynamic path (finding 7). }
+BEGIN;
+VARIABLE D 100; VARIABLE V 4; VARIABLE S 80; VARIABLE AR 1 3; VARIABLE AR2 1 3;
+VARIABLE E 100; VARIABLE U 4; VARIABLE T 80; VARIABLE NM 1;
+PROCEDURE PD A B; A := A+DA(1); B := B*2; ENDPROCEDURE;
+PROCEDURE PD2 A B; B := B*2; A := A+DA(1); ENDPROCEDURE;
+PROCEDURE PV A B; A := A+1; B := B*10; ENDPROCEDURE;
+PROCEDURE PT A B; A := A&'x'; B := B&'y'; ENDPROCEDURE;
+PROCEDURE PT2 A B; B := B&'y'; A := A&'x'; ENDPROCEDURE;
+PROCEDURE PA A B; A(1) := A(1)+1; B(1) := B(1)*10; ENDPROCEDURE;
+PROCEDURE PE A B; A := A+1; B := B*10; ENDPROCEDURE;
+DAINI 2 1 0 NM;
+D := DA(1); PD D D; WRITE 6 'PD_DD' D;
+D := DA(1); PD2 D D; WRITE 6 'PD2_DD' D;
+D := DA(1); E := DA(1); PD D E; WRITE 6 'PD_DE' D E;
+V := 1&2; PV V V; WRITE 6 'PV_VV' (V|1) (V|2);
+V := 1&2; U := 1&2; PV V U; WRITE 6 'PV_VU' (V|1) (V|2) (U|1) (U|2);
+S := 'a'; PT S S; WRITE 6 'PT_SS' S;
+S := 'a'; PT2 S S; WRITE 6 'PT2_SS' S;
+S := 'a'; T := 'b'; PT S T; WRITE 6 'PT_ST' S T;
+AR(1) := 1; PA AR AR; WRITE 6 'PA_ARAR' AR(1);
+AR(1) := 1; AR2(1) := 1; PA AR AR2; WRITE 6 'PA_ARAR2' AR(1) AR2(1);
+AR(2) := 1; PE AR(2) AR(2); WRITE 6 'PE_AR2AR2' AR(2);
+END;
+
+======= expect
+PD_DD
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   4.000000000000000       1   1
+     ---------------------------------
+PD2_DD
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       1   1
+     ---------------------------------
+PD_DE
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   2.000000000000000       1   1
+     ---------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   2.000000000000000       1   1
+     ---------------------------------
+PV_VV
+ 20.00000000000000
+ 30.00000000000000
+PV_VU
+ 2.000000000000000
+ 3.000000000000000
+ 10.00000000000000
+ 20.00000000000000
+PT_SS
+axy
+PT2_SS
+ayx
+PT_ST
+ax
+by
+PA_ARAR
+ 20.00000000000000
+PA_ARAR2
+ 2.000000000000000
+ 10.00000000000000
+PE_AR2AR2
+ 1.000000000000000

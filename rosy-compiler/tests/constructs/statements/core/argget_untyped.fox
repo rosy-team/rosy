@@ -1,0 +1,41 @@
+BEGIN;
+{ ARGGET stores a string (rosy-team/rosy#123 finding 21): a missing
+  argument is the empty string (TYPE 2, length 0), argument 0 (the
+  program path) is a non-empty string, and C held a real before. Before
+  the fix the generated Rust did not compile.
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c5), written in Rosy's print layout (one leading blank
+  before a real, LO without COSY's blanks: finding 16); every value was
+  compared line by line. }
+VARIABLE A 200; VARIABLE B 200; VARIABLE C 200;
+ARGGET 7 A; WRITE 6 TYPE(A) A&'!' LENGTH(A);
+ARGGET 0 B; WRITE 6 TYPE(B);
+IF LENGTH(B)>0; WRITE 6 'nonempty'; ENDIF;
+C := 3; ARGGET 9 C; WRITE 6 C&'?' LENGTH(C);
+END;
+
+======= expect
+ 2.000000000000000
+!
+ 0.000000000000000
+ 2.000000000000000
+nonempty
+?
+ 0.000000000000000
+
+======= fox
+BEGIN;
+{ ARGGET stores a string (rosy-team/rosy#123 finding 21): a missing
+  argument is the empty string (TYPE 2, length 0), argument 0 (the
+  program path) is a non-empty string, and C held a real before. Before
+  the fix the generated Rust did not compile.
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c5), written in Rosy's print layout (one leading blank
+  before a real, LO without COSY's blanks: finding 16); every value was
+  compared line by line. }
+VARIABLE A 200; VARIABLE B 200; VARIABLE C 200;
+ARGGET 7 A; WRITE 6 TYPE(A) A&'!' LENGTH(A);
+ARGGET 0 B; WRITE 6 TYPE(B);
+IF LENGTH(B)>0; WRITE 6 'nonempty'; ENDIF;
+C := 3; ARGGET 9 C; WRITE 6 C&'?' LENGTH(C);
+END;

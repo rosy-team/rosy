@@ -1,0 +1,53 @@
+BEGIN;
+{ LTRUE / LFALSE store a logical (rosy-team/rosy#123 finding 49), also
+  into a cell that held a real (K), and the cell then drives IF. M and P
+  have no TYPE probe.
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c6), written in Rosy's print layout (one leading blank
+  before a real, LO without COSY's blanks: finding 16); every value was
+  compared line by line. }
+VARIABLE G 2; VARIABLE H 2; VARIABLE K 2; VARIABLE M 2; VARIABLE P 2;
+LTRUE G; WRITE 6 G TYPE(G);
+LFALSE H; WRITE 6 H TYPE(H);
+K := 3; WRITE 6 TYPE(K); LTRUE K; WRITE 6 K TYPE(K);
+IF G; WRITE 6 'G is true'; ENDIF;
+IF H; WRITE 6 'H is true'; ELSEIF LO(1); WRITE 6 'H is false'; ENDIF;
+LFALSE K; IF K; WRITE 6 'K true'; ELSEIF LO(1); WRITE 6 'K false'; ENDIF;
+LTRUE M; IF M; WRITE 6 'M true'; ENDIF; WRITE 6 M;
+LFALSE P; IF P; WRITE 6 'P true'; ELSEIF LO(1); WRITE 6 'P false'; ENDIF;
+END;
+
+======= expect
+TRUE
+ 3.000000000000000
+FALSE
+ 3.000000000000000
+ 1.000000000000000
+TRUE
+ 3.000000000000000
+G is true
+H is false
+K false
+M true
+TRUE
+P false
+
+======= fox
+BEGIN;
+{ LTRUE / LFALSE store a logical (rosy-team/rosy#123 finding 49), also
+  into a cell that held a real (K), and the cell then drives IF. M and P
+  have no TYPE probe.
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c6), written in Rosy's print layout (one leading blank
+  before a real, LO without COSY's blanks: finding 16); every value was
+  compared line by line. }
+VARIABLE G 2; VARIABLE H 2; VARIABLE K 2; VARIABLE M 2; VARIABLE P 2;
+LTRUE G; WRITE 6 G TYPE(G);
+LFALSE H; WRITE 6 H TYPE(H);
+K := 3; WRITE 6 TYPE(K); LTRUE K; WRITE 6 K TYPE(K);
+IF G; WRITE 6 'G is true'; ENDIF;
+IF H; WRITE 6 'H is true'; ELSEIF LO(1); WRITE 6 'H is false'; ENDIF;
+LFALSE K; IF K; WRITE 6 'K true'; ELSEIF LO(1); WRITE 6 'K false'; ENDIF;
+LTRUE M; IF M; WRITE 6 'M true'; ENDIF; WRITE 6 M;
+LFALSE P; IF P; WRITE 6 'P true'; ELSEIF LO(1); WRITE 6 'P false'; ENDIF;
+END;
