@@ -73,6 +73,9 @@ struct FileHandle {
     /// A READ found the end of the file.  Fortran is then past the end-of-file
     /// mark, and one BACKF steps back over that mark only.
     past_end: bool,
+    /// A 'SCRATCH' unit's temporary file, removed when the unit closes
+    /// (already removed right after opening where the system allows it).
+    scratch: Option<std::path::PathBuf>,
 }
 
 impl FileHandle {
@@ -90,6 +93,7 @@ impl FileHandle {
             wbuf: Vec::new(),
             writing: false,
             past_end: false,
+            scratch: None,
         }
     }
 
@@ -133,7 +137,7 @@ impl FileHandle {
     fn write_bytes(&mut self, unit: u64, bytes: &[u8]) -> Result<()> {
         if !self.can_write {
             bail!(
-                "File on unit {} is not open for writing (opened as 'old'?)",
+                "File on unit {} is not open for writing (a read-only file?)",
                 unit
             );
         }
@@ -163,7 +167,7 @@ impl FileHandle {
     fn begin_read(&mut self, unit: u64) -> Result<()> {
         if !self.can_read {
             bail!(
-                "File on unit {} is not open for reading (opened as 'unknown'?)",
+                "File on unit {} is not open for reading (opened as 'append')",
                 unit
             );
         }
@@ -326,6 +330,39 @@ impl Drop for FileHandle {
     /// record written (see `write_bytes`).
     fn drop(&mut self) {
         let _ = self.flush();
+        if let Some(path) = self.scratch.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// A new, empty temporary file for a 'SCRATCH' unit.  On Unix its name is
+/// removed at once (the open descriptor keeps the data); elsewhere the path
+/// is returned so the unit removes it at close.
+fn scratch_file() -> std::io::Result<(File, Option<std::path::PathBuf>)> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let path = std::env::temp_dir().join(format!(
+            "rosy-scratch-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => {
+                if cfg!(unix) && std::fs::remove_file(&path).is_ok() {
+                    return Ok((file, None));
+                }
+                return Ok((file, Some(path)));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
     }
 }
 
@@ -383,11 +420,16 @@ fn with_unit_if_open(unit: u64, f: impl FnOnce(&mut FileHandle) -> Result<()>) -
 /// Arguments follow COSY/Fortran conventions:
 /// - `unit`: unit number (integer)
 /// - `filename`: path to the file
-/// - `status`: Fortran-style status string:
-///   - `'unknown'`: read+write; open existing as-is, or create empty if it doesn't exist
-///   - `'old'`: open existing file for reading
-///   - `'new'`: create new file for writing, error if it already exists
-///   - `'replace'`: create or truncate, then open for writing
+/// - `status`: Fortran-style status, any case, blanks around it ignored.
+///   As in COSY, every unit can be read and written whatever its status
+///   (a file without write permission opened 'OLD' is read-only); the
+///   status only says what must exist and what happens to it at open:
+///   - `'unknown'`: open the file as it is, or create it empty
+///   - `'old'`: the file must exist
+///   - `'new'`: the file must not exist; it is created
+///   - `'replace'`: create the file, or empty an existing one
+///   - `'scratch'`: a nameless temporary file, gone when the unit is
+///     closed; the name is ignored and the named file left alone (COSY)
 ///   - `'append'`: open for writing at the end, creating the file if needed
 ///     (Fortran's `POSITION='APPEND'`; not in COSY). Lets ranks write the
 ///     parts of one file in turn.
@@ -421,7 +463,7 @@ pub fn rosy_openfb(
 fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> Result<()> {
     ensure_registry();
     let unit_num = unit as u64;
-    let status_lower = status.to_lowercase();
+    let status_lower = status.trim().to_lowercase();
 
     let mut reg = FILE_REGISTRY.lock().unwrap();
     let registry = reg.as_mut().unwrap();
@@ -438,19 +480,18 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
         registry.remove(&unit_num);
     }
 
+    let read_write = || {
+        let mut o = OpenOptions::new();
+        o.read(true).write(true);
+        o
+    };
     let handle = match status_lower.as_str() {
         "unknown" => {
-            // Fortran-style 'UNKNOWN': open for read+write. Existing file
-            // contents are preserved until the first write; a new file is
-            // created empty if needed.
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .open(filename)
-                .with_context(|| {
-                    format!("Failed to open file '{}' (unit {})", filename, unit_num)
-                })?;
+            // Existing file contents are kept until the first write; a new
+            // file is created empty if needed.
+            let file = read_write().create(true).open(filename).with_context(|| {
+                format!("Failed to open file '{}' (unit {})", filename, unit_num)
+            })?;
             FileHandle::new(file, filename, is_binary, true, true)
         }
         "append" => {
@@ -475,10 +516,7 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
             h
         }
         "replace" => {
-            // Always create or truncate, then open for writing.
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
+            let file = read_write()
                 .create(true)
                 .truncate(true)
                 .open(filename)
@@ -488,22 +526,27 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
                         filename, unit_num
                     )
                 })?;
-            FileHandle::new(file, filename, is_binary, false, true)
+            FileHandle::new(file, filename, is_binary, true, true)
         }
         "old" => {
-            // Open existing for reading
-            let file = File::open(filename).with_context(|| {
+            // COSY can write to an 'OLD' unit too. A file we may only read
+            // still opens, read-only.
+            let opened = match read_write().open(filename) {
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    File::open(filename).map(|f| (f, false))
+                }
+                other => other.map(|f| (f, true)),
+            };
+            let (file, can_write) = opened.with_context(|| {
                 format!(
-                    "Failed to open existing file '{}' for reading (unit {})",
+                    "Failed to open existing file '{}' (unit {}): file not found?",
                     filename, unit_num
                 )
             })?;
-            FileHandle::new(file, filename, is_binary, true, false)
+            FileHandle::new(file, filename, is_binary, true, can_write)
         }
         "new" => {
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
+            let file = read_write()
                 .create_new(true)
                 .open(filename)
                 .with_context(|| {
@@ -512,10 +555,17 @@ fn open_file_impl(unit: f64, filename: &str, status: &str, is_binary: bool) -> R
                         filename, unit_num
                     )
                 })?;
-            FileHandle::new(file, filename, is_binary, false, true)
+            FileHandle::new(file, filename, is_binary, true, true)
+        }
+        "scratch" => {
+            let (file, path) = scratch_file()
+                .with_context(|| format!("Failed to create a scratch file (unit {})", unit_num))?;
+            let mut h = FileHandle::new(file, filename, is_binary, true, true);
+            h.scratch = path;
+            h
         }
         _ => bail!(
-            "Unknown file status '{}' for OPENF/OPENFB. Expected 'unknown', 'old', 'new', 'replace', or 'append'.",
+            "Unknown file status '{}' for OPENF/OPENFB. Expected 'unknown', 'old', 'new', 'replace', 'scratch', or 'append'.",
             status
         ),
     };
@@ -587,6 +637,18 @@ pub fn rosy_read_from_unit(unit: u64) -> Result<String> {
     with_unit(unit, "OPENF", |handle| match handle.read_line(unit)? {
         Some(line) => Ok(String::from_utf8_lossy(&line).into_owned()),
         None => bail!("End of file reached on unit {}", unit),
+    })
+}
+
+/// READ: one line, without trailing blanks, or `None` at the end of the
+/// file (COSY then gives the string '' and goes on; see `RosyFromST`).
+pub fn rosy_read_record_from_unit(unit: u64) -> Result<Option<String>> {
+    with_unit(unit, "OPENF", |handle| {
+        Ok(handle.read_line(unit)?.map(|line| {
+            String::from_utf8_lossy(&line)
+                .trim_end_matches(' ')
+                .to_string()
+        }))
     })
 }
 
@@ -951,6 +1013,61 @@ mod tests {
         rosy_backf(195.0).unwrap();
         assert_eq!(rosy_read_from_unit(195).unwrap(), "a");
         rosy_closef(195.0).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// COSY stops on these: 'OLD' on a missing file ("forrtl: severe (29):
+    /// file not found"), 'NEW' on an existing one ("severe (10): cannot
+    /// overwrite existing file"), an unknown status ("severe (45): keyword
+    /// value error in OPEN statement").  Rosy must stop too.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn openf_refuses_what_cosy_refuses() {
+        let (path, p) = temp("status.txt");
+        let err = rosy_openf(196.0, &p, "OLD").unwrap_err();
+        assert!(format!("{err:#}").contains("file not found"), "{err:#}");
+        assert!(!path.exists(), "'OLD' must not create the file");
+        std::fs::write(&path, "keep\n").unwrap();
+        let err = rosy_openf(196.0, &p, " new ").unwrap_err();
+        assert!(format!("{err:#}").contains("may already exist"), "{err:#}");
+        assert!(rosy_openf(196.0, &p, "BOGUS").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep\n");
+        // A file we may only read still opens 'OLD', read-only.
+        let mut perm = std::fs::metadata(&path).unwrap().permissions();
+        perm.set_readonly(true);
+        std::fs::set_permissions(&path, perm.clone()).unwrap();
+        rosy_openf(196.0, &p, "OLD").unwrap();
+        assert_eq!(rosy_read_from_unit(196).unwrap(), "keep");
+        assert!(rosy_write_to_unit(196.0, "x".to_string()).is_err());
+        rosy_closef(196.0).unwrap();
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        std::fs::set_permissions(&path, perm).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// READ at the end of a file: '' into a string or an untyped cell, and
+    /// again on the next READ; a real can't hold '' and stops.
+    #[serial_test::serial(file_units)]
+    #[test]
+    fn read_at_end_of_file() {
+        use crate::intrinsics::from_st::RosyFromST;
+        let (path, p) = temp("eof.txt");
+        std::fs::write(&path, "1.5  \n").unwrap();
+        rosy_openf(197.0, &p, "old").unwrap();
+        assert_eq!(
+            rosy_read_record_from_unit(197).unwrap().as_deref(),
+            Some("1.5")
+        );
+        assert_eq!(rosy_read_record_from_unit(197).unwrap(), None);
+        assert_eq!(rosy_read_record_from_unit(197).unwrap(), None);
+        rosy_closef(197.0).unwrap();
+        assert_eq!(String::rosy_at_end_of_file().unwrap(), "");
+        assert!(matches!(
+            crate::RosyValue::rosy_at_end_of_file().unwrap(),
+            crate::RosyValue::ST(s) if s.is_empty()
+        ));
+        assert!(f64::rosy_at_end_of_file().is_err());
         let _ = std::fs::remove_file(&path);
     }
 
