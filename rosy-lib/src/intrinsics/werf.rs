@@ -55,10 +55,6 @@ impl RosyWERF for CD {
 
 /// Number of terms of Weideman's rational approximation.
 const WEIDEMAN_N: usize = 40;
-/// Beyond this |z| (upper half plane), the Laplace continued fraction.
-const CF_RADIUS: f64 = 8.0;
-/// Depth of the continued fraction: enough for 1e-15 at |z| = 8.
-const CF_TERMS: usize = 60;
 
 /// The coefficients a_0..a_{N-1} of Weideman's polynomial, highest power
 /// first, and L. Computed once, exactly as in the MATLAB code of the paper:
@@ -102,21 +98,22 @@ fn weideman_coefficients() -> &'static (f64, Vec<f64>) {
 
 /// Faddeeva function w(z) = exp(-z^2) erfc(-iz) (COSY's WERF).
 ///
-/// - Upper half plane, |z| <= 8: Weideman's rational approximation with
-///   N = 40 terms, J.A.C. Weideman, "Computation of the Complex Error
-///   Function", SIAM J. Numer. Anal. 31(5):1497-1518, 1994:
+/// - Upper half plane (and the real axis): Weideman's rational
+///   approximation with N = 40 terms, J.A.C. Weideman, "Computation of the
+///   Complex Error Function", SIAM J. Numer. Anal. 31(5):1497-1518, 1994:
 ///   w(z) = 2 p(Z) / (L - iz)^2 + (1/sqrt(pi)) / (L - iz), Z = (L + iz)/(L - iz).
-///   It is analytic down to and across the real axis.
-/// - Upper half plane, |z| > 8: the Laplace continued fraction
-///   w(z) = (i/sqrt(pi)) / (z - (1/2)/(z - 1/(z - (3/2)/(z - ...)))), 60 levels.
+///   It is analytic down to and across the real axis, and its error is
+///   uniform in the half plane, so it also holds for large |z| (relative
+///   error below 2e-16 against mpmath at |z| = 10, 1e3, 1e6, 1e8). An
+///   earlier version switched to the Laplace continued fraction beyond
+///   |z| = 8; it was never more accurate, so it is gone.
 /// - Lower half plane: w(z) = 2 exp(-z^2) - w(-z).
 ///
 /// Checked against mpmath (40 digits) on 4244 points: 4000 random ones with
 /// |z| from 1e-6 to 1e3 in all four quadrants, plus a grid on and next to
-/// the real axis and around the switch at |z| = 8. Worst relative error
-/// 1.2e-15 in the upper half plane and on the real axis; 2.3e-13 in the
-/// lower half plane, where it is the conditioning of exp(-z^2) itself
-/// (|z|^2 times the rounding of z).
+/// the real axis. Worst relative error 1.2e-15 in the upper half plane and
+/// on the real axis; 2.3e-13 in the lower half plane, where it is the
+/// conditioning of exp(-z^2) itself (|z|^2 times the rounding of z).
 fn faddeeva_w(z: CM) -> CM {
     use num_complex::Complex64;
 
@@ -125,13 +122,6 @@ fn faddeeva_w(z: CM) -> CM {
     }
     let i = Complex64::new(0.0, 1.0);
     let inv_sqrt_pi = 1.0 / std::f64::consts::PI.sqrt();
-    if z.norm() > CF_RADIUS {
-        let mut r = Complex64::new(0.0, 0.0);
-        for k in (1..=CF_TERMS).rev() {
-            r = (k as f64 * 0.5) / (z - r);
-        }
-        return i * inv_sqrt_pi / (z - r);
-    }
     let (l, a) = weideman_coefficients();
     let iz = i * z;
     let den = *l - iz;
@@ -147,7 +137,7 @@ mod tests {
     use super::*;
 
     /// Reference values from mpmath (`exp(-z**2)*erfc(-1j*z)`, 40 digits),
-    /// on the real axis, near 0, near the |z| = 8 switch, far out, and in
+    /// on the real axis, near 0, around |z| = 8, far out, and in
     /// all four quadrants. rosy-team/rosy#123 finding 8: Rosy's old sum gave
     /// 0.223i at z = 1 and 33.46+33.45i at z = 0.001+0.001i.
     #[test]
@@ -188,6 +178,45 @@ mod tests {
             let rel = (got - want).norm() / want.norm();
             assert!(
                 rel < 1e-13,
+                "w({x}{y:+}i) = {got}, mpmath {want}, rel {rel:e}"
+            );
+        }
+    }
+
+    /// Tighter: the method's own accuracy (about 1e-15) on the real axis and
+    /// at large |z|, against mpmath. A wrong L (e.g. sqrt(N*sqrt(2)) instead
+    /// of Weideman's sqrt(N/sqrt(2))) still gives 1e-14 and fails here.
+    /// (M, the number of samples, is 2N as in the paper; any M > N gives the
+    /// same coefficients to rounding, so M itself isn't pinned by a test.)
+    #[test]
+    fn weideman_precision() {
+        #[rustfmt::skip]
+        let cases: &[((f64, f64), (f64, f64))] = &[
+            ((0.25, 0.0), (0.9394130628134758, 0.2706295156179875)),
+            ((1.5, 0.0), (0.10539922456186433, 0.4832273301407691)),
+            ((2.5, 0.0), (0.0019304541362277093, 0.2517230246118576)),
+            ((3.5, 0.0), (4.785117392129009e-06, 0.1688298885799677)),
+            ((4.5, 0.0), (1.6052280551856116e-09, 0.12873521098282936)),
+            ((5.0, 0.0), (1.3887943864964021e-11, 0.11524596183093659)),
+            ((5.5, 0.0), (7.287724095819692e-14, 0.1043674364367812)),
+            ((6.5, 0.0), (4.4777324417183015e-19, 0.08786442473104566)),
+            ((7.5, 0.0), (3.7233631217505106e-25, 0.07591262430924288)),
+            ((6.0, 0.001), (1.6375340027605324e-05, 0.09539620611327662)),
+            ((3.0, 0.001), (0.0002019724245573203, 0.20115654204559758)),
+            ((8.0, 0.0), (1.603810890548638e-28, 0.07108811174448088)),
+            ((20.0, 0.0), (0.0, 0.028244874092056702)),
+            ((10000.0, 0.0), (0.0, 5.641895863687043e-05)),
+            ((1000000.0, 0.0), (0.0, 5.641895835480384e-07)),
+            ((100000000.0, 0.0), (0.0, 5.641895835477563e-09)),
+            ((0.0, 20.0), (0.02817434874105132, 0.0)),
+            ((1000.0, 1000.0), (0.0002820948622975232, 0.0002820947212501273)),
+        ];
+        for &((x, y), (re, im)) in cases {
+            let got = faddeeva_w(CM::new(x, y));
+            let want = CM::new(re, im);
+            let rel = (got - want).norm() / want.norm();
+            assert!(
+                rel < 3e-15,
                 "w({x}{y:+}i) = {got}, mpmath {want}, rel {rel:e}"
             );
         }
