@@ -15,6 +15,12 @@ use cli::{BOLD, CYAN, RESET, display_path};
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+
+    /// Type every variable, argument and function result as ANY (the dynamic
+    /// path), to check type inference: output must match the typed build.
+    /// Same as setting ROSY_DYNAMIC_TYPES=1.
+    #[arg(long, global = true)]
+    dynamic_types: bool,
 }
 
 #[derive(Subcommand)]
@@ -99,6 +105,9 @@ enum Commands {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.dynamic_types {
+        rosy_compiler::compiler::options::set_dynamic_types(true);
+    }
 
     if matches!(&cli.command, Commands::Lsp { .. }) {
         let rt = tokio::runtime::Builder::new_current_thread()

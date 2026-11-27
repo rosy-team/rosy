@@ -481,10 +481,24 @@ impl TypeResolver {
         // Phase 2: Topological sort + resolve
         let warnings = resolver.topological_resolve()?;
 
+        // Oracle for type inference: drop every static guess.
+        if crate::compiler::options::dynamic_types() {
+            resolver.force_any();
+        }
+
         // Phase 3: Apply resolved types back to the AST
         resolver.apply_to_ast(&mut program.statements, &[])?;
 
         Ok((resolver, warnings))
+    }
+
+    /// Retype every resolved slot as `ANY`, keeping its dimensions.
+    fn force_any(&mut self) {
+        for node in self.nodes.values_mut() {
+            if let Some(t) = node.resolved {
+                node.resolved = Some(RosyType::new(rosy_lib::RosyBaseType::ANY, t.dimensions));
+            }
+        }
     }
 
     /// Print every graph node the resolver already holds (type, rule, origin).
@@ -773,7 +787,9 @@ impl TypeResolver {
                     for used in &indexed {
                         self.note_indexed(used);
                     }
-                    if let ExprRecipe::Variable(cell) | ExprRecipe::IndexedVariable(cell, _) = &recipe {
+                    if let ExprRecipe::Variable(cell) | ExprRecipe::IndexedVariable(cell, _) =
+                        &recipe
+                    {
                         self.call_arg_cells.push((param_slot.clone(), cell.clone()));
                     }
                     self.call_arg_deps
