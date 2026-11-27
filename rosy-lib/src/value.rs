@@ -432,14 +432,10 @@ impl RosyValue {
                 crate::strict::lossy(|| "CD read as the real part of its constant term".into());
                 d.constant_part().re
             }
-            Self::ST(s) => s
-                .trim()
-                .replace(['D', 'd'], "E")
-                .parse()
-                .unwrap_or_else(|_| {
-                    crate::strict::lossy(|| format!("string {s:?} read as the number 0"));
-                    0.0
-                }),
+            Self::ST(s) => crate::rosy_parse_real(s).unwrap_or_else(|| {
+                crate::strict::lossy(|| format!("string {s:?} read as the number 0"));
+                0.0
+            }),
             Self::Arr(v) => {
                 if v.len() != 1 {
                     crate::strict::lossy(|| {

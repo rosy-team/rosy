@@ -142,30 +142,23 @@ impl Transpile for SubstrStatement {
             }
         };
 
+        // Rounding, swapping, clamping and byte counting are COSY's, in
+        // rosy_lib::rosy_substr. An ANY destination takes a RosyValue.
+        let dest_is_any = context
+            .variables
+            .get(&self.dest.name)
+            .is_some_and(|v| v.data.r#type.is_any());
+        let wrap = if dest_is_any { "RosyValue::from" } else { "" };
         let serialization = format!(
             r#"{{
-    let __substr_src = ({}).to_string();
-    let __substr_first = rosy_as_usize(&({}));
-    let __substr_last = rosy_as_usize(&({}));
-    {}{} = __substr_src.get((__substr_first - 1)..__substr_last)
-        .unwrap_or("")
-        .to_string(){};
+    let __substr_src = RosyST::rosy_to_string({});
+    {}{} = {wrap}(rosy_substr(&__substr_src, rosy_as_f64(&({})), rosy_as_f64(&({}))));
 }}"#,
             source_output.as_ref(),
-            first_output.as_value(),
-            last_output.as_value(),
             dereference,
             dest_output.serialization,
-            // An ANY cell takes the string as a RosyValue.
-            if context
-                .variables
-                .get(&self.dest.name)
-                .is_some_and(|v| v.data.r#type.is_any())
-            {
-                ".into()"
-            } else {
-                ""
-            },
+            first_output.as_value(),
+            last_output.as_value(),
         );
 
         Ok(TranspilationOutput {
