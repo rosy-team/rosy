@@ -288,7 +288,7 @@ impl Transpile for ProcedureCallStatement {
             // bodies (as a parameter). Pass the binding bare and let Rust
             // auto-reborrow; the surrounding scope's request propagation
             // happens via line 281's `requested_variables.extend(...)`.
-            if var == "rosy_mpi_context" {
+            if var == crate::transpile::MPI_CONTEXT_KEY {
                 serialized_args.push("rosy_mpi_context".to_string());
                 continue;
             }

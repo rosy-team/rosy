@@ -51,3 +51,4 @@ statements/math/rkco.rosy	dynamic	does not compile on the dynamic path (rosy-tea
 statements/math/vedot.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
 statements/math/veunit.rosy	dynamic	a vector in an ANY cell prints as [a, b] (rosy-team/rosy#123 finding 7)
 statements/math/vezero.rosy	dynamic	a vector in an ANY cell prints as [a, b] (rosy-team/rosy#123 finding 7)
+statements/core/reserved_names_pwtime.fox	dynamic	PWTIME does not compile on the dynamic path (rosy-team/rosy#123 finding 7)

@@ -383,7 +383,7 @@ impl Transpile for PLoopStatement {
         requested_variables.extend(end_output.requested_variables.iter().cloned());
 
         let iterator_declaration_serialization = {
-            requested_variables.insert("rosy_mpi_context".to_string());
+            requested_variables.insert(crate::transpile::MPI_CONTEXT_KEY.to_string());
             // COSY writes the iteration index into the named variable and
             // leaves it there. A fresh `let` would shadow that binding, so
             // the body would see the index while the real variable stayed 0.

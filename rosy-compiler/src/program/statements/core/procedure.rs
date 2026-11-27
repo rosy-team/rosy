@@ -399,7 +399,7 @@ impl Transpile for ProcedureStatement {
                 // (used by PLOOP, see ploop/mod.rs). It threads through the
                 // procedure call chain as a typed reference so PLOOP works
                 // inside nested procedures, not just at top-level.
-                if var_name == "rosy_mpi_context" {
+                if var_name == crate::transpile::MPI_CONTEXT_KEY {
                     serialized_args.push("rosy_mpi_context: &mut RosyMPIContext".to_string());
                     continue;
                 }

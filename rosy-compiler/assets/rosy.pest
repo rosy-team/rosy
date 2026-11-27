@@ -432,8 +432,8 @@ neg_expr = { neg_sign ~ neg_op ~ term }
 neg_sign = { &"-" }
 neg_op = { "-" }
 
-// Boolean literals
-boolean = { ^"TRUE" | ^"FALSE" }
+// Boolean literals. A whole word: `TRUEX` and `FALSEPOS` are names.
+boolean = @{ (^"TRUE" | ^"FALSE") ~ !(ASCII_ALPHANUMERIC | "_") }
 
 // NOT expression (prefix unary operator) - ROSY extension
 // `!` sits against its operand. `NOT` is a whole word, so

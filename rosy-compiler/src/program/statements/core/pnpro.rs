@@ -94,7 +94,7 @@ impl Transpile for PnproStatement {
         } else {
             "rosy_mpi_context.size as f64"
         };
-        requested_variables.insert("rosy_mpi_context".to_string());
+        requested_variables.insert(crate::transpile::MPI_CONTEXT_KEY.to_string());
         let serialization = format!("{dereference}{} = {rhs};", output.serialization);
 
         Ok(TranspilationOutput {
