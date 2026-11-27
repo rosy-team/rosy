@@ -490,6 +490,7 @@ fn lie_derivative_scalar<T: DACoefficient>(
 /// Converges to machine accuracy for polynomial vector fields;
 /// DA truncation guarantees termination for any smooth f.
 fn flow_impl<T: DACoefficient>(
+    name: &str,
     rhs: &[GenericDA<T>],
     ic: &[GenericDA<T>],
     result: &mut Vec<GenericDA<T>>,
@@ -529,13 +530,18 @@ fn flow_impl<T: DACoefficient>(
     // cutoff has to be the live one for the duration of the flow.
     crate::taylor::set_epsilon(epsilon)?;
     let flowed = (|| {
-        const MAX_ITER: usize = 200;
+        // COSY gives up with "NO CONVERGENCE AFTER 200 STEPS". Probed
+        // against COSY 10.2 (x' = 30x, DAEPS placed between the k-th and
+        // (k+1)-th term): a series whose first term below DAEPS is term 201
+        // still converges there, one that needs term 202 stops with the error.
+        const MAX_TERM: usize = 201;
 
         for i in 0..n_ic {
             let mut term = ic[i].clone();
             let mut sum = term.clone();
+            let mut converged = false;
 
-            for k in 1..=MAX_ITER {
+            for k in 1..=MAX_TERM {
                 // term_k = (1/k) · L_f(term_{k-1})
                 let lie = lie_derivative_scalar(
                     &term,
@@ -557,10 +563,14 @@ fn flow_impl<T: DACoefficient>(
                     .fold(0.0f64, f64::max);
 
                 if term_norm < epsilon {
+                    converged = true;
                     break;
                 }
 
                 sum = (&sum + &term).context("Flow: accumulation failed")?;
+            }
+            if !converged {
+                bail!("$$$ ERROR IN {name}, NO CONVERGENCE AFTER 200 STEPS");
             }
 
             if let Some(r) = result.get_mut(i) {
@@ -592,7 +602,7 @@ pub fn rosy_daflo(
     let ic = ic.as_da_vec();
     let dim = crate::rosy_as_usize(&dim.into_f64());
     let mut out = result.load_da_vec();
-    flow_impl(&rhs, &ic, &mut out, dim)?;
+    flow_impl("DAFLO", &rhs, &ic, &mut out, dim)?;
     result.store_da_vec(out);
     Ok(())
 }
@@ -610,7 +620,7 @@ pub fn rosy_cdflo(
     let ic = ic.as_cd_vec();
     let dim = crate::rosy_as_usize(&dim.into_f64());
     let mut out = result.load_cd_vec();
-    flow_impl(&rhs, &ic, &mut out, dim)?;
+    flow_impl("CDFLO", &rhs, &ic, &mut out, dim)?;
     result.store_cd_vec(out);
     Ok(())
 }
@@ -974,4 +984,94 @@ pub fn rosy_cdnfds(
     result.store_cd_vec(out);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::taylor::{cleanup_taylor, init_taylor, set_epsilon};
+    use serial_test::serial;
+
+    /// log10 of the k-th term r^k/k! of the flow of x' = r x from x.
+    fn log_term(r: f64, k: usize) -> f64 {
+        k as f64 * r.log10() - (1..=k).map(|i| (i as f64).log10()).sum::<f64>()
+    }
+
+    /// DAFLO of x' = r x for unit time from x, with DAEPS `eps`.
+    fn flow(r: f64, eps: f64) -> Result<f64> {
+        cleanup_taylor();
+        init_taylor(3, 1)?;
+        set_epsilon(eps)?;
+        let x = DA::variable(1)?;
+        let rhs = vec![(&x * r)?];
+        let mut out: Vec<DA> = Vec::new();
+        let res = rosy_daflo(&rhs, &vec![x], &mut out, 1.0)
+            .map(|_| out[0].get_coeff(&crate::taylor::Monomial::variable(0)));
+        set_epsilon(crate::taylor::DEFAULT_EPSILON)?;
+        cleanup_taylor();
+        res
+    }
+
+    // Intel COSY 10.2 (probe fx_da_flok.fox): x' = 30x with DAEPS halfway
+    // (in log) between the (K-1)-th and K-th term, so the first term below
+    // DAEPS is the K-th. K = 198..201 converge to e^30 = 10686474581524.46;
+    // K = 202 stops with "$$$ ERROR IN DAFLO, NO CONVERGENCE AFTER 200 STEPS".
+    // rosy-team/rosy#123 finding 34.
+    fn eps_for_term(k: usize) -> f64 {
+        10f64.powf((log_term(30.0, k - 1) + log_term(30.0, k)) / 2.0)
+    }
+
+    #[test]
+    #[serial]
+    fn daflo_converges_when_term_201_is_below_daeps() {
+        for k in [198, 200, 201] {
+            let v = flow(30.0, eps_for_term(k)).unwrap_or_else(|e| panic!("K={k}: {e}"));
+            assert!(
+                (v - 30f64.exp()).abs() < 1e-14 * 30f64.exp(),
+                "K={k}: {v} != e^30"
+            );
+        }
+    }
+
+    #[test]
+    #[serial]
+    #[should_panic(expected = "$$$ ERROR IN DAFLO, NO CONVERGENCE AFTER 200 STEPS")]
+    fn daflo_reports_no_convergence_when_term_202_is_needed() {
+        flow(30.0, eps_for_term(202)).unwrap();
+    }
+
+    // The finding's reproducer: x' = 300x. Rosy returned the 201-term
+    // partial sum 9.916e120 (e^300 = 1.94e130) without a message.
+    #[test]
+    #[serial]
+    #[should_panic(expected = "$$$ ERROR IN DAFLO, NO CONVERGENCE AFTER 200 STEPS")]
+    fn daflo_300x_does_not_converge() {
+        flow(300.0, crate::taylor::DEFAULT_EPSILON).unwrap();
+    }
+
+    // COSY 10.2 (probe fx_da_cdflo.fox): CDFLO of x' = 300x stops with
+    // "$$$ ERROR IN CDFLO, NO CONVERGENCE AFTER 200 STEPS".
+    #[test]
+    #[serial]
+    fn cdflo_300x_reports_cdflo() {
+        cleanup_taylor();
+        init_taylor(3, 1).unwrap();
+        let x = CD::variable(1).unwrap();
+        let rhs = vec![(&x * Complex64::new(300.0, 0.0)).unwrap()];
+        let mut out: Vec<CD> = Vec::new();
+        let err = rosy_cdflo(&rhs, &vec![x], &mut out, 1.0).unwrap_err();
+        cleanup_taylor();
+        assert_eq!(
+            err.to_string(),
+            "$$$ ERROR IN CDFLO, NO CONVERGENCE AFTER 200 STEPS"
+        );
+    }
+
+    // Control: a convergent flow at the default DAEPS (COSY: e^30).
+    #[test]
+    #[serial]
+    fn daflo_30x_default_eps() {
+        let v = flow(30.0, crate::taylor::DEFAULT_EPSILON).unwrap();
+        assert_eq!(format!("{v:.2}"), "10686474581524.46");
+    }
 }
