@@ -108,7 +108,8 @@ impl Transpile for DadmuStatement {
         requested_variables.extend(result_output.requested_variables.clone());
 
         let serialization = format!(
-            "rosy_lib::core::daprv::rosy_dadmu(rosy_as_usize(&({})), rosy_as_usize(&({})), {}, {})?;",
+            // Input copied out first: `DADMU 1 2 G G` borrows cleanly.
+            "{{ let __dadmu_i = rosy_as_usize(&({})); let __dadmu_j = rosy_as_usize(&({})); let __dadmu_in = rosy_lib::rosy_da_input({}); rosy_lib::core::daprv::rosy_dadmu(__dadmu_i, __dadmu_j, &__dadmu_in, {})?; }}",
             var_i_output.as_value(),
             var_j_output.as_value(),
             da_in_output.as_ref(),
@@ -123,4 +124,16 @@ impl Transpile for DadmuStatement {
     }
 }
 
-impl TranspileableStatement for DadmuStatement {}
+impl TranspileableStatement for DadmuStatement {
+    // The output cell holds a DA (an ANY cell in COSY syntax), so an
+    // untyped destination is not left a real that silently drops it.
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::resolve::TypeResolver,
+        ctx: &mut crate::resolve::ScopeContext,
+        _source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        super::wire_da_result_cell(&self.result_expr, resolver, ctx, "DADMU");
+        Some(Ok(()))
+    }
+}

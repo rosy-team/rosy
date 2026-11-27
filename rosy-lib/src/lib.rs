@@ -392,6 +392,12 @@ impl PolvalReDst for RosyValue {
 pub trait AsDaDst {
     fn load_da_vec(&self) -> Vec<DA>;
     fn store_da_vec(&mut self, v: Vec<DA>);
+    /// Store results where `None` is COSY's real 0 (DADIU/DADMU when the
+    /// division is not possible). A cell that can hold any type becomes the
+    /// real 0; a DA-typed one gets the zero DA.
+    fn store_da_results(&mut self, v: Vec<Option<DA>>) {
+        self.store_da_vec(v.into_iter().map(|d| d.unwrap_or_else(DA::zero)).collect());
+    }
 }
 impl AsDaDst for Vec<DA> {
     fn load_da_vec(&self) -> Vec<DA> {
@@ -411,6 +417,14 @@ impl AsDaDst for Vec<RosyValue> {
         }
         for (i, x) in v.into_iter().enumerate() {
             self[i] = RosyValue::DA(x);
+        }
+    }
+    fn store_da_results(&mut self, v: Vec<Option<DA>>) {
+        if v.len() > self.len() {
+            self.resize(v.len(), RosyValue::RE(0.0));
+        }
+        for (i, x) in v.into_iter().enumerate() {
+            self[i] = x.map_or(RosyValue::RE(0.0), RosyValue::DA);
         }
     }
 }
@@ -444,6 +458,14 @@ impl AsDaDst for RosyValue {
             *self = RosyValue::DA(v.into_iter().next().unwrap());
         } else {
             *self = RosyValue::Arr(v.into_iter().map(RosyValue::DA).collect());
+        }
+    }
+    fn store_da_results(&mut self, v: Vec<Option<DA>>) {
+        let cell = |x: Option<DA>| x.map_or(RosyValue::RE(0.0), RosyValue::DA);
+        if v.len() == 1 {
+            *self = cell(v.into_iter().next().unwrap());
+        } else {
+            *self = RosyValue::Arr(v.into_iter().map(cell).collect());
         }
     }
 }

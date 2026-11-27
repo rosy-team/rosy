@@ -539,126 +539,88 @@ pub fn rosy_daplu(
     Ok(())
 }
 
-/// DADIU: Divide a DA vector by independent variable xi.
+/// Shared body of DADIU and DADMU: divide each DA by x_i and, for DADMU,
+/// multiply by x_j.
 ///
-/// For each term whose xi-exponent ≥ 1, the result is the term with that
-/// exponent decremented by 1. Terms without xi as a factor are dropped (return 0).
+/// COSY divides only when every term of the DA contains x_i (manual A.4:
+/// "If the division is not possible, 0 is returned"). One term without
+/// x_i, a constant included, makes the whole result 0, and COSY's 0 is a
+/// real number (`None` here); a DA that is already zero stays a zero DA.
+fn divide_by_variable(
+    name: &str,
+    da_in: &[DA],
+    var_i: usize,
+    var_j: Option<usize>,
+) -> Result<Vec<Option<DA>>> {
+    let config = get_config()
+        .with_context(|| format!("{name} requires DA to be initialized (call DAINI first)"))?;
+    let check = |v: usize, what: &str| -> Result<usize> {
+        match v.checked_sub(1) {
+            Some(v0) if v0 < config.num_vars => Ok(v0),
+            _ => bail!("{name}: {what} {} out of range [1, {}]", v, config.num_vars),
+        }
+    };
+    let i0 = check(var_i, "variable index")?;
+    let j0 = var_j
+        .map(|j| check(j, "second variable index"))
+        .transpose()?;
+    // DANOTW stores one power of x_v as exponent w_v.
+    let (ui, uj) = {
+        let rt = crate::taylor::get_runtime()?;
+        let unit = |v: usize| rt.monomial_list[rt.variable_indices[v] as usize].exponents[v];
+        (unit(i0), j0.map(unit))
+    };
+
+    let mut out = Vec::with_capacity(da_in.len());
+    for da in da_in {
+        let terms = da.coeffs_iter();
+        if terms.iter().any(|(m, _)| m.exponents[i0] < ui) {
+            out.push(None);
+            continue;
+        }
+        let mut accum: rustc_hash::FxHashMap<Monomial, f64> = Default::default();
+        for (monomial, coeff) in terms {
+            let mut e = monomial.exponents;
+            e[i0] -= ui;
+            if let (Some(j0), Some(uj)) = (j0, uj) {
+                e[j0] = e[j0].saturating_add(uj);
+            }
+            *accum.entry(Monomial::new(e)).or_insert(0.0) += coeff;
+        }
+        out.push(Some(DA::from_coeffs(accum)));
+    }
+    Ok(out)
+}
+
+/// DADIU: Divide a DA by independent variable x_i (COSY `DADIU i in out`).
 ///
-/// Arguments:
-/// - `var_idx`: 1-based index of the variable to divide by
-/// - `da_in`:   source DA array
-/// - `result`:  output DA array
+/// Returns 0 when some term of the DA does not contain x_i; see
+/// [`divide_by_variable`].
 pub fn rosy_dadiu(
     var_idx: impl crate::IntoF64,
     da_in: &impl crate::AsDaRef,
     result: &mut impl crate::AsDaDst,
 ) -> Result<()> {
-    use rustc_hash::FxHashMap;
     let var_idx = crate::rosy_as_usize(&var_idx.into_f64());
-    let da_in = da_in.as_da_vec();
-    let mut out = result.load_da_vec();
-
-    let config = get_config().context("DADIU requires DA to be initialized (call OV first)")?;
-    let var_0idx = var_idx
-        .checked_sub(1)
-        .ok_or_else(|| anyhow::anyhow!("DADIU: var_idx must be >= 1, got {}", var_idx))?;
-    if var_0idx >= config.num_vars {
-        bail!(
-            "DADIU: var_idx {} out of range [1, {}]",
-            var_idx,
-            config.num_vars
-        );
-    }
-
-    out.resize_with(da_in.len(), DA::zero);
-
-    for (comp_idx, da) in da_in.iter().enumerate() {
-        let mut accum: FxHashMap<Monomial, f64> = FxHashMap::default();
-
-        for (monomial, coeff) in da.coeffs_iter() {
-            if monomial.total_order as u32 > config.max_order {
-                continue;
-            }
-            if coeff.abs() <= config.epsilon {
-                continue;
-            }
-            let e_v = monomial.exponents[var_0idx];
-            if e_v == 0 {
-                continue; // term not divisible by xi — dropped
-            }
-            let mut new_exps = monomial.exponents;
-            new_exps[var_0idx] = e_v - 1;
-            let new_mono = Monomial::new(new_exps);
-            *accum.entry(new_mono).or_insert(0.0) += coeff;
-        }
-
-        out[comp_idx] = DA::from_coeffs(accum);
-    }
-    result.store_da_vec(out);
-
+    let out = divide_by_variable("DADIU", &da_in.as_da_vec(), var_idx, None)?;
+    result.store_da_results(out);
     Ok(())
 }
 
-/// DADMU: Divide a DA vector by xi then multiply by xj.
+/// DADMU: Divide a DA by x_i, then multiply by x_j (COSY `DADMU i j in out`).
 ///
-/// For each term whose xi-exponent ≥ 1, the result is the term with the
-/// xi-exponent decremented and the xj-exponent incremented.
-/// Terms not divisible by xi are dropped (return 0).
-///
-/// Arguments:
-/// - `var_i`:  1-based index of the variable to divide by
-/// - `var_j`:  1-based index of the variable to multiply by
-/// - `da_in`:  source DA array
-/// - `result`: output DA array
-pub fn rosy_dadmu(var_i: usize, var_j: usize, da_in: &Vec<DA>, result: &mut Vec<DA>) -> Result<()> {
-    use rustc_hash::FxHashMap;
-
-    let config = get_config().context("DADMU requires DA to be initialized (call OV first)")?;
-    let i_0idx = var_i
-        .checked_sub(1)
-        .ok_or_else(|| anyhow::anyhow!("DADMU: var_i must be >= 1, got {}", var_i))?;
-    let j_0idx = var_j
-        .checked_sub(1)
-        .ok_or_else(|| anyhow::anyhow!("DADMU: var_j must be >= 1, got {}", var_j))?;
-    if i_0idx >= config.num_vars {
-        bail!(
-            "DADMU: var_i {} out of range [1, {}]",
-            var_i,
-            config.num_vars
-        );
-    }
-    if j_0idx >= config.num_vars {
-        bail!(
-            "DADMU: var_j {} out of range [1, {}]",
-            var_j,
-            config.num_vars
-        );
-    }
-
-    result.resize_with(da_in.len(), DA::zero);
-
-    for (comp_idx, da) in da_in.iter().enumerate() {
-        let mut accum: FxHashMap<Monomial, f64> = FxHashMap::default();
-
-        for (monomial, coeff) in da.coeffs_iter() {
-            if coeff.abs() <= config.epsilon {
-                continue;
-            }
-            let e_i = monomial.exponents[i_0idx];
-            if e_i == 0 {
-                continue; // not divisible by xi — dropped
-            }
-            let mut new_exps = monomial.exponents;
-            new_exps[i_0idx] = e_i - 1;
-            new_exps[j_0idx] = new_exps[j_0idx].saturating_add(1);
-            // total_order is unchanged (div by xi cancels mul by xj)
-            let new_mono = Monomial::new(new_exps);
-            *accum.entry(new_mono).or_insert(0.0) += coeff;
-        }
-
-        result[comp_idx] = DA::from_coeffs(accum);
-    }
-
+/// Returns 0 when some term of the DA does not contain x_i; see
+/// [`divide_by_variable`].
+pub fn rosy_dadmu(
+    var_i: impl crate::IntoF64,
+    var_j: impl crate::IntoF64,
+    da_in: &impl crate::AsDaRef,
+    result: &mut impl crate::AsDaDst,
+) -> Result<()> {
+    let var_i = crate::rosy_as_usize(&var_i.into_f64());
+    let var_j = crate::rosy_as_usize(&var_j.into_f64());
+    let out = divide_by_variable("DADMU", &da_in.as_da_vec(), var_i, Some(var_j))?;
+    result.store_da_results(out);
     Ok(())
 }
 
