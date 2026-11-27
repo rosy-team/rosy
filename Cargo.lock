@@ -1274,6 +1274,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rosy-macros"
+version = "1.16.1"
+dependencies = [
+ "proc-macro2",
+ "rosy-compiler",
+ "rosy-lib",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "2.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

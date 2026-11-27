@@ -38,12 +38,21 @@ pub mod mpi;
 mod mpi_serial;
 pub mod operators;
 pub mod optimizer;
+pub mod output;
 #[cfg(feature = "mpi")]
 pub mod pstore;
 pub mod registry;
 pub mod strict;
 pub mod taylor;
 pub mod value;
+
+/// Crates the code that `rosy!` (crate `rosy-macros`) generates refers to,
+/// so a crate using the macro needs only `rosy-lib` as a dependency.
+#[doc(hidden)]
+pub mod __macro_support {
+    pub use anyhow;
+    pub use num_complex;
+}
 
 pub use core::*;
 pub use intrinsics::*;

@@ -12,7 +12,7 @@ pub mod scratch;
 
 pub use config::{
     TaylorConfig, TaylorRuntime, cleanup_taylor, dump_addressing_arrays, get_config, get_filter_da,
-    get_runtime, init_taylor, set_epsilon, set_filter_da, set_truncation_order, set_weight_vector,
+    get_runtime, init_taylor, reset_globals, set_epsilon, set_filter_da, set_truncation_order, set_weight_vector,
 };
 pub use da::DACoefficient;
 pub use horner::FixedMultiplier;

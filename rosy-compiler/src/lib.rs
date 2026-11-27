@@ -16,6 +16,7 @@ pub mod compiler;
 pub mod lsp;
 pub mod program;
 
+pub use compiler::api;
 pub use compiler::ast;
 pub use compiler::embedded;
 pub use compiler::errors;

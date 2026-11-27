@@ -115,7 +115,7 @@ impl Transpile for WriteStatement {
             .map(|(i, expr)| {
                 format!(
                     "let __rosy_write_arg_{i} = {expr}; \
-                     if __rosy_unit == 6 {{ println!(\"{{}}\", __rosy_write_arg_{i}); }} \
+                     if __rosy_unit == 6 {{ rosy_lib::rosy_println!(\"{{}}\", __rosy_write_arg_{i}); }} \
                      else {{ rosy_lib::core::file_io::rosy_write_to_unit(__rosy_unit as u64, &__rosy_write_arg_{i})?; }}"
                 )
             })

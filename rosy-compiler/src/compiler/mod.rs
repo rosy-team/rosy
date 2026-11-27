@@ -1,5 +1,6 @@
 //! Parse → resolve → transpile → emit scaffolding.
 
+pub mod api;
 pub mod ast;
 pub mod embedded;
 pub mod errors;

@@ -31,7 +31,7 @@ pub fn rosy_daprv(
     let output = format_daprv(&array, num_components, _max_vars, current_vars)?;
 
     if unit == 6 {
-        print!("{}", output);
+        crate::output::write_stdout(&output);
     } else {
         // Write to file
         // Write without the trailing newline that write_to_unit adds

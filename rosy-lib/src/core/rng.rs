@@ -24,6 +24,12 @@ static XRAN: RwLock<f64> = RwLock::new(0.234);
 /// Separate stream for FIT and DARAN.
 static GLOBAL_RNG: RwLock<Option<StdRng>> = RwLock::new(None);
 
+/// Back to a fresh process: `XRAN` = 0.234, FIT/DARAN stream unseeded.
+pub fn reset() {
+    *XRAN.write().unwrap_or_else(|p| p.into_inner()) = 0.234;
+    *GLOBAL_RNG.write().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
 fn ensure_init(guard: &mut Option<StdRng>) {
     if guard.is_none() {
         *guard = Some(StdRng::seed_from_u64(0));

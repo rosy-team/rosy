@@ -215,6 +215,17 @@ pub fn get_filter_da() -> Result<Option<Vec<super::da::DA<f64>>>> {
 static CURRENT_EPSILON: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(DEFAULT_EPSILON.to_bits());
 
+/// Back to a fresh process: no DANOTW weights, no DAFSET filter, default
+/// DAEPS. (The DA runtime itself is per thread and set by DAINI.)
+pub fn reset_globals() {
+    *WEIGHT_VECTOR.write().unwrap_or_else(|p| p.into_inner()) = None;
+    *FILTER_DA.write().unwrap_or_else(|p| p.into_inner()) = None;
+    CURRENT_EPSILON.store(
+        DEFAULT_EPSILON.to_bits(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
     if is_initialized() {
         bail!("Taylor system already initialized. Call cleanup_taylor() first.");

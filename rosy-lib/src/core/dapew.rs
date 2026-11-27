@@ -201,7 +201,7 @@ pub fn rosy_dapew(
     output.push('\n');
 
     if unit == 6 {
-        print!("{}", output);
+        crate::output::write_stdout(&output);
     } else {
         for line in output.lines() {
             rosy_write_to_unit(unit, line)?;
