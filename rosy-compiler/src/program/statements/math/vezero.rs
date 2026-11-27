@@ -101,17 +101,24 @@ impl Transpile for VezeroStatement {
         })?;
         requested_variables.extend(threshold_output.requested_variables.iter().cloned());
 
-        // A typed array of reals has the Rust type of a vector; COSY treats
-        // each element as a vector of length 1 (rosy_vezero_reals).
-        let reals = context
+        // Which VEZERO: the declaration decides. A variable declared without
+        // dimensions holds one vector (Rosy's extension). A typed array of
+        // reals has the Rust type of a vector, but COSY treats each element
+        // as a vector of length 1. Anything else is an array of vectors. In
+        // an ANY cell a vector and an array of reals have the same shape,
+        // so this can't be left to the runtime.
+        let data = context
             .variables
             .get(&self.array_ident.name)
-            .map(|v| v.data.r#type)
-            .is_some_and(|t| t.base_type == RosyBaseType::RE && t.dimensions == 1);
-        let func = if reals {
-            "rosy_vezero_reals"
-        } else {
-            "rosy_vezero"
+            .map(|v| &v.data);
+        let func = match data {
+            Some(d) if d.declared_dims == Some(0) && d.r#type.dimensions == 0 => {
+                "rosy_vezero_vector"
+            }
+            Some(d) if d.r#type.base_type == RosyBaseType::RE && d.r#type.dimensions == 1 => {
+                "rosy_vezero_reals"
+            }
+            _ => "rosy_vezero",
         };
         let serialization = format!(
             "{func}({arr}, {num}, {thresh});",

@@ -703,6 +703,37 @@ pub fn rosy_vezero_reals(v: &mut [f64], n: impl IntoF64, thresh: impl AsF64) {
     vezero_lost_particles(&mut vectors, thresh);
 }
 
+/// `VEZERO V N T` on a single vector (Rosy's extension; COSY wants an
+/// array): its first N components are zeroed where they exceed T. The
+/// compiler calls this for a variable declared without dimensions, which
+/// holds one vector. In an ANY cell a vector is an array of real cells
+/// (`From<VE> for RosyValue`), the same shape as a COSY array of reals, so
+/// only the declaration can tell them apart.
+pub trait VezeroVectorDst {
+    fn vezero_vector(&mut self, n: usize, thresh: f64);
+}
+
+impl VezeroVectorDst for Vec<f64> {
+    fn vezero_vector(&mut self, n: usize, thresh: f64) {
+        self.vezero(n, thresh);
+    }
+}
+
+impl VezeroVectorDst for RosyValue {
+    fn vezero_vector(&mut self, n: usize, thresh: f64) {
+        for x in vezero_parts_mut(self).into_iter().take(n) {
+            if x.abs() > thresh {
+                *x = 0.0;
+            }
+        }
+    }
+}
+
+pub fn rosy_vezero_vector(v: &mut impl VezeroVectorDst, n: impl IntoF64, thresh: impl AsF64) {
+    let n = rosy_as_usize(&n.into_f64());
+    v.vezero_vector(n, thresh.as_f64_val());
+}
+
 pub fn rosy_vezero(v: &mut impl VezeroDst, n: impl IntoF64, thresh: impl AsF64) {
     let n = rosy_as_usize(&n.into_f64());
     v.vezero(n, thresh.as_f64_val());
@@ -1389,6 +1420,34 @@ mod vezero_tests {
         let mut v = vec![100.0, 100.5, -100.5, 300.0];
         rosy_vezero(&mut v, 3.0, 100.0);
         assert_eq!(v, [100.0, 0.0, 0.0, 300.0]);
+    }
+
+    /// A variable declared as one vector (the compiler's choice): in an ANY
+    /// cell it is an array of real cells, the shape of a COSY array of
+    /// reals, but it keeps the single-vector rule: the first N components
+    /// over T are zeroed, equal to T kept. (vezero.rosy's dynamic variant.)
+    #[test]
+    fn vezero_vector_in_any_cell() {
+        let arr = |xs: &[f64]| RosyValue::Arr(xs.iter().map(|&x| RosyValue::RE(x)).collect());
+        let mut v = arr(&[0.001, 5.0, 0.0001, 0.01, 7.0]);
+        rosy_vezero_vector(&mut v, 4.0, 0.01);
+        assert_eq!(cells_of(&v), [0.001, 0.0, 0.0001, 0.01, 7.0]);
+        let mut v = RosyValue::VE(vec![0.001, 5.0, 9.0]);
+        rosy_vezero_vector(&mut v, 2.0, 0.01);
+        assert_eq!(cells_of(&v), [0.001, 0.0, 9.0]);
+        let mut r = RosyValue::RE(5.0);
+        rosy_vezero_vector(&mut r, 1.0, 0.01);
+        assert_eq!(r.as_f64(), 0.0);
+        let mut t = vec![0.001, 5.0, 0.0001];
+        rosy_vezero_vector(&mut t, 3.0, 0.01);
+        assert_eq!(t, [0.001, 0.0, 0.0001]);
+    }
+
+    fn cells_of(v: &RosyValue) -> Vec<f64> {
+        vezero_parts_mut(&mut v.clone())
+            .into_iter()
+            .map(|x| *x)
+            .collect()
     }
 
     /// The ANY cell itself: a VE, an array of vectors, a single real (N = 0

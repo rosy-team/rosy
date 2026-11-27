@@ -169,4 +169,21 @@ impl Transpile for SubstrStatement {
     }
 }
 
-impl TranspileableStatement for SubstrStatement {}
+impl TranspileableStatement for SubstrStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.dest.name,
+            self.dest.num_index_dimensions(),
+            rosy_lib::RosyType::ST(),
+            "SUBSTR dest: a string",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

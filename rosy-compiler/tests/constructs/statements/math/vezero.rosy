@@ -1,3 +1,12 @@
+{
+  VEZERO with threshold 0.01 sets the element above it (5) to zero and keeps
+  0.001 and 0.0001. Element layout: COSY's G14.7E3, two blanks before the
+  first element (rosy-team/rosy#123 finding 16); zero prints as 0.000000, as
+  Intel COSY 10.2 writes it (probe fx_format_ve, and write_ve_format.fox).
+  The fox section does not run in COSY as written (COSY's VEZERO wants an
+  array: "FIRST ARGUMENT IS NOT ARRAY"), so this case has no direct COSY
+  run; the element texts are those COSY prints for these values.
+}
 BEGIN;
     VARIABLE (VE) V;
     V := 0.001 & 5 & 0.0001;
@@ -6,7 +15,7 @@ BEGIN;
 END;
 
 ======= expect
- 0.1000000E-002  0.0000000     0.1000000E-003
+  0.1000000E-002  0.000000      0.1000000E-003
 
 ======= fox
 BEGIN;

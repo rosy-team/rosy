@@ -117,8 +117,14 @@ impl Transpile for VedotStatement {
             }
         };
 
+        // An ANY destination takes the real as a RosyValue.
+        let is_any = context
+            .variables
+            .get(&self.output_var.name)
+            .is_some_and(|v| v.data.r#type.is_any());
+        let wrap = if is_any { ".into()" } else { "" };
         let serialization = format!(
-            "{deref}{dest} = {v1}.iter().zip({v2}.iter()).map(|(a, b)| a * b).sum::<f64>();",
+            "{deref}{dest} = {v1}.iter().zip({v2}.iter()).map(|(a, b)| a * b).sum::<f64>(){wrap};",
             deref = dereference,
             dest = output_id_output.serialization,
             v1 = vec1_output.as_value(),
