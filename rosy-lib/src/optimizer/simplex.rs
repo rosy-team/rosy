@@ -188,3 +188,71 @@ where
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs the simplex on a constant objective and returns how many times
+    /// the body ran. Counted by hand from the algorithm: n+1 evaluations
+    /// for the first simplex; every iteration on a flat objective reflects
+    /// (1), contracts (1) and shrinks (n), since nothing is ever smaller;
+    /// plus the final call with the best point.
+    fn evaluations(n: usize, value: f64, eps: f64) -> usize {
+        let mut count = 0;
+        let mut vars = vec![1.0; n];
+        nelder_mead(&mut vars, eps, 1000, 1, &mut |_v: &mut [f64]| {
+            count += 1;
+            Ok(vec![value])
+        })
+        .unwrap();
+        count
+    }
+
+    /// No improvement at all: the first iteration sets the reference, the
+    /// next 4(n+1) see no decrease by more than eps, and the fit stops
+    /// before the 4(n+1)+1-th step. n = 1: 2 + 8*3 + 1 = 27; n = 2:
+    /// 3 + 12*4 + 1 = 52. With eps = 0 too (a change of exactly 0 is not a
+    /// decrease by more than 0).
+    #[test]
+    fn stops_when_no_longer_decreasing() {
+        assert_eq!(evaluations(1, 5.0, 1e-10), 27);
+        assert_eq!(evaluations(2, 5.0, 1e-10), 52);
+        assert_eq!(evaluations(1, 5.0, 0.0), 27);
+    }
+
+    /// The objective already below the tolerance: it can't decrease by more,
+    /// so the fit stops at the first check: n+1 + the final call.
+    /// Exactly at the tolerance it isn't below, so the no-improvement rule
+    /// decides (27 for n = 1).
+    #[test]
+    fn stops_below_the_tolerance() {
+        assert_eq!(evaluations(1, 0.25, 1.0), 3);
+        assert_eq!(evaluations(2, 0.25, 1.0), 4);
+        assert_eq!(evaluations(1, 0.5, 0.5), 27);
+        assert_eq!(evaluations(1, -0.25, 1.0), 3);
+    }
+
+    /// The tolerance is compared with the objective, not its square:
+    /// |OBJ| = 0.01 is not below 1e-3 (OBJ^2 = 1e-4 would be).
+    #[test]
+    fn tolerance_is_on_the_objective() {
+        assert_eq!(evaluations(1, 0.01, 1e-3), 27);
+        assert_eq!(evaluations(1, 0.01, 0.0101), 3);
+    }
+
+    /// (X-3)^2 from 0 reaches 3 with OBJ below the tolerance (COSY:
+    /// 2.999998290347424, OBJ 2.9E-12, rosy-team/rosy#123 finding 17).
+    #[test]
+    fn reaches_the_minimum() {
+        let mut x = [0.0];
+        let mut last = f64::NAN;
+        nelder_mead(&mut x, 1e-10, 1000, 1, &mut |v: &mut [f64]| {
+            last = (v[0] - 3.0) * (v[0] - 3.0);
+            Ok(vec![last])
+        })
+        .unwrap();
+        assert!((x[0] - 3.0).abs() < 1e-5, "{}", x[0]);
+        assert!(last < 1e-10, "{last}");
+    }
+}
