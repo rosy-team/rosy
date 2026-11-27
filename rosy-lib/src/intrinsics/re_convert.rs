@@ -25,12 +25,16 @@ impl RosyREConvert for RE {
     }
 }
 
-/// ST -> RE (parse string as f64)
+/// ST -> RE: the number in the text, with a Fortran `D` exponent allowed
+/// (RE('1D3') is 1000). Text that isn't a number gives 0, like COSY
+/// (RE('ABC') is 0); it used to abort with `invalid float literal`
+/// (rosy-team/rosy#123 finding 15).
 impl RosyREConvert for ST {
     fn rosy_re_convert(&self) -> anyhow::Result<RE> {
-        self.trim()
-            .parse::<f64>()
-            .map_err(|e| anyhow::anyhow!("Failed to convert ST to RE: {}", e))
+        Ok(crate::rosy_parse_real(self).unwrap_or_else(|| {
+            crate::strict::lossy(|| format!("string {self:?} read as the number 0"));
+            0.0
+        }))
     }
 }
 

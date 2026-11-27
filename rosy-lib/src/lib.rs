@@ -152,9 +152,23 @@ impl AsF64 for u64 {
         *self as f64
     }
 }
+/// Text as a number, COSY's way: blanks around it are ignored and a Fortran
+/// `D` exponent counts like `E` ('1D2' is 100, '-.5D1' is -5). Text that
+/// isn't a number is `None`; COSY reads it as 0 (STCRE 'ABC' and RE('ABC')
+/// both give 0). Like COSY's Fortran read, 'INF' and 'NAN' are infinity
+/// and NaN.
+pub fn rosy_parse_real(s: &str) -> Option<f64> {
+    let t = s.trim();
+    if t.bytes().any(|b| b == b'D' || b == b'd') {
+        t.replace(['D', 'd'], "E").parse().ok()
+    } else {
+        t.parse().ok()
+    }
+}
+
 impl AsF64 for String {
     fn as_f64_val(&self) -> f64 {
-        self.trim().parse().unwrap_or_else(|_| {
+        rosy_parse_real(self).unwrap_or_else(|| {
             crate::strict::lossy(|| format!("string {self:?} read as the number 0"));
             0.0
         })
@@ -1452,5 +1466,37 @@ mod text_index_tests {
         assert_eq!((&c).rosy_extract(&0.5).unwrap(), 3.0);
         assert_eq!((&c).rosy_extract(&2.49).unwrap(), 4.0);
         assert!((&c).rosy_extract(&2.5).is_err());
+    }
+}
+
+#[cfg(test)]
+mod parse_real_tests {
+    use super::*;
+
+    /// Intel COSY 10.2, probes fx_runtime_stcre/stcre2/stcre_case (finding 15).
+    #[test]
+    fn parse_real_like_cosy() {
+        for (t, want) in [
+            ("1D2", 100.0),
+            ("1d2", 100.0),
+            ("-1.5D-1", -0.15),
+            (" 2.5E1 ", 25.0),
+            (".5", 0.5),
+            ("-.5D1", -5.0),
+            ("+3", 3.0),
+            ("1d-2", 0.01),
+        ] {
+            assert_eq!(rosy_parse_real(t), Some(want), "{t:?}");
+        }
+        assert_eq!(rosy_parse_real("ABC"), None);
+        assert_eq!(rosy_parse_real(""), None);
+        assert_eq!(rosy_parse_real("INF"), Some(f64::INFINITY));
+        assert!(rosy_parse_real("NAN").unwrap().is_nan());
+        assert_eq!(String::from("1D2").as_f64_val(), 100.0);
+        assert_eq!(String::from("ABC").as_f64_val(), 0.0);
+        use crate::intrinsics::re_convert::RosyREConvert;
+        assert_eq!(String::from("1D3").rosy_re_convert().unwrap(), 1000.0);
+        assert_eq!(String::from("ABC").rosy_re_convert().unwrap(), 0.0);
+        assert_eq!(RosyValue::ST("-.5d1".into()).as_f64(), -5.0);
     }
 }
