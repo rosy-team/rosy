@@ -158,12 +158,7 @@ impl AsF64 for u64 {
 /// both give 0). Like COSY's Fortran read, 'INF' and 'NAN' are infinity
 /// and NaN.
 pub fn rosy_parse_real(s: &str) -> Option<f64> {
-    let t = s.trim();
-    if t.bytes().any(|b| b == b'D' || b == b'd') {
-        t.replace(['D', 'd'], "E").parse().ok()
-    } else {
-        t.parse().ok()
-    }
+    s.trim().replace(['D', 'd'], "E").parse().ok()
 }
 
 impl AsF64 for String {
@@ -1642,6 +1637,17 @@ mod parse_real_tests {
         ] {
             assert_eq!(rosy_parse_real(t), Some(want), "{t:?}");
         }
+        // Exponent signs and both letters; a bare 'D3' is no number.
+        for (t, want) in [
+            ("1d-3", 0.001),
+            ("1D+3", 1000.0),
+            ("-1D3", -1000.0),
+            ("2.5d+1", 25.0),
+        ] {
+            assert_eq!(rosy_parse_real(t), Some(want), "{t:?}");
+        }
+        assert_eq!(rosy_parse_real("D3"), None);
+        assert_eq!(rosy_parse_real("1D"), None);
         assert_eq!(rosy_parse_real("ABC"), None);
         assert_eq!(rosy_parse_real(""), None);
         assert_eq!(rosy_parse_real("INF"), Some(f64::INFINITY));
