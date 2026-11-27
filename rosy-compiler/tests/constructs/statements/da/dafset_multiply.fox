@@ -17,10 +17,12 @@
   value by value against COSY: a coefficient below 1 gets one more leading
   blank and the dashed line one more dash, and the term number 10 is one
   column wider (layout differences of the finding 16 kind).
+  SMALL: a template term whose coefficient (1e-12) is below the current
+  DAEPS (1e-10) still counts in COSY, so (1+x1)(1+x2) keeps x1 and x2.
 }
 BEGIN;
 VARIABLE NM 1; VARIABLE T 200; VARIABLE H 200; VARIABLE A 200; VARIABLE B 200; VARIABLE C 400; VARIABLE P 200;
-VARIABLE X1 200; VARIABLE X2 200;
+VARIABLE X1 200; VARIABLE X2 200; VARIABLE TS 200;
 DAINI 3 2 0 NM;
 X1 := DA(1); X2 := DA(2);
 P := 1 + X1 + X2 + X1*X1 + X1*X2 + X2*X2 + X1*X1*X1 + X1*X1*X2 + X1*X2*X2 + X2*X2*X2;
@@ -36,6 +38,10 @@ B := P + 0; WRITE 6 'PKEPT' B;
 C := (1+CD(1))*(1+CD(2)); WRITE 6 'CDPROD' C;
 DAFSET 0;
 H := (1+DA(1))*(1+DA(2)); WRITE 6 'OFF' H;
+TS := 1E-12*DA(1) + DA(2);
+DAEPS 1E-10;
+DAFSET TS;
+H := (1+DA(1))*(1+DA(2)); WRITE 6 'SMALL' H;
 END;
 
 ======= expect
@@ -92,4 +98,9 @@ OFF
      2   1.000000000000000       1   1 0
      3   1.000000000000000       1   0 1
      4   1.000000000000000       2   1 1
+     -----------------------------------
+SMALL
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2   1.000000000000000       1   0 1
      -----------------------------------

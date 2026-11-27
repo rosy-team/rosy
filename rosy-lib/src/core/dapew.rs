@@ -57,9 +57,8 @@ fn decode_transport_id(id: u64) -> [u8; MAX_VARS] {
 /// ```
 ///
 /// (or `ALL COMPONENTS ZERO` for a zero DA). Each row is the term number,
-/// the coefficient, the order and one exponent per variable. A block in
-/// one-component DAPRV layout (coefficient, then the exponents as one run of
-/// digits) is still accepted.
+/// the coefficient, the order and one exponent per variable. Like COSY,
+/// a block in DAPRV's layout reads as the zero DA.
 ///
 /// Arguments:
 /// - `unit`: unit number to read from
@@ -95,8 +94,10 @@ pub fn rosy_darea(
         })
     };
 
-    // `None` until the first line tells which layout this is.
-    let mut write_layout: Option<bool> = None;
+    // Rows count only after WRITE's header line. COSY 10.2 reads nothing
+    // from a block in DAPRV's layout (DAPRV then DAREA gives the zero DA),
+    // and so does Rosy now.
+    let mut in_block = false;
     loop {
         let line = rosy_read_from_unit(unit).context("Failed to read data line in DAREA")?;
         let trimmed = line.trim();
@@ -105,46 +106,24 @@ pub fn rosy_darea(
         if trimmed.chars().all(|c| c == '-') && !trimmed.is_empty() {
             break;
         }
-        if trimmed.is_empty() {
-            continue;
-        }
         if trimmed.contains("COEFFICIENT") {
-            write_layout = Some(true);
+            in_block = true;
             continue;
         }
-        if trimmed.starts_with("ALL COMPONENTS ZERO") {
-            write_layout = Some(true);
+        if !in_block {
             continue;
         }
+        // I, coefficient, order, one exponent per variable. Any row WRITE
+        // makes has at least four fields; shorter lines are not rows.
         let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-        let write = *write_layout.get_or_insert(false);
-
-        let (coeff, exponents) = if write {
-            // I, coefficient, order, exponents...
-            if tokens.len() < 3 {
-                continue;
-            }
-            let mut exponents = [0u8; MAX_VARS];
-            for (i, tok) in tokens[3..].iter().enumerate().take(nv) {
-                exponents[i] = parse_exp(tok);
-            }
-            (parse_coeff(tokens[1]), exponents)
-        } else {
-            // DAPRV layout: `{coeff:17.12}     {concatenated_exps}`
-            if tokens.len() < 2 {
-                continue;
-            }
-            let mut exponents = [0u8; MAX_VARS];
-            for (i, ch) in tokens[1].chars().enumerate().take(nv) {
-                exponents[i] = ch.to_digit(10).unwrap_or_else(|| {
-                    crate::strict::lossy(|| {
-                        format!("exponent digit {ch:?} in {:?} read as 0", tokens[1])
-                    });
-                    0
-                }) as u8;
-            }
-            (parse_coeff(tokens[0]), exponents)
-        };
+        if tokens.len() < 3 {
+            continue;
+        }
+        let mut exponents = [0u8; MAX_VARS];
+        for (i, tok) in tokens[3..].iter().enumerate().take(nv) {
+            exponents[i] = parse_exp(tok);
+        }
+        let coeff = parse_coeff(tokens[1]);
         if coeff == 0.0 {
             continue;
         }

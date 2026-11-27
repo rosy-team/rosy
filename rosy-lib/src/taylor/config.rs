@@ -211,11 +211,13 @@ pub fn set_filter_da(template: Option<Vec<super::da::DA<f64>>>) -> Result<()> {
         None => None,
         Some(t) => {
             let rt = get_runtime().context("DAFSET requires DA to be initialized")?;
-            let eps = rt.config.epsilon;
+            // Every stored nonzero coefficient counts, also one below the
+            // current DAEPS (COSY 10.2: a 1e-12 term of the template still
+            // passes after DAEPS 1e-10).
             Some(t.first().map_or_else(Vec::new, |d| {
                 d.nonzero
                     .iter()
-                    .filter(|&&k| d.coeffs[k as usize].abs() > eps)
+                    .filter(|&&k| d.coeffs[k as usize] != 0.0)
                     .map(|&k| rt.monomial_list[k as usize])
                     .collect()
             }))
