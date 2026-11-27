@@ -58,19 +58,45 @@ fn parse_cosy_float(token: &str) -> Result<f64> {
     })
 }
 
+/// What COSY's `READ` makes of one line (manual 3.5): a real when the text
+/// is a legal format-free number, otherwise `None` (COSY stores the line as
+/// a string). Checked against Intel COSY 10.2: an empty line is 0; `1 2`,
+/// `7, 8`, `7/8`, `1E5X`, `T` and `abc` are strings; `7,8` and `7,` are 7
+/// (a comma ends the number, as in a Fortran list-directed read) and `,7` is
+/// 0; `1D3`, `1e3` and `1+3` are 1000; `-.5`, `3.`, `+3` and `NaN` parse.
+pub fn cosy_read_number(line: &str) -> Option<f64> {
+    let text = line.trim();
+    if text.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let head = text.split(',').next().unwrap_or("");
+    if head.is_empty() {
+        return Some(0.0);
+    }
+    // Fortran also reads an exponent without its letter: `1+3` is 1E+3.
+    let mut normalized = String::with_capacity(head.len() + 1);
+    let mut prev: Option<char> = None;
+    for c in head.chars() {
+        let c = if matches!(c, 'D' | 'd') { 'E' } else { c };
+        if matches!(c, '+' | '-') && prev.is_some_and(|p| p.is_ascii_digit() || p == '.') {
+            normalized.push('E');
+        }
+        normalized.push(c);
+        prev = Some(c);
+    }
+    parse_cosy_float(&normalized).ok()
+}
+
 impl RosyFromST for f64 {
     fn rosy_from_st(st: String) -> Result<Self> {
-        // Try parsing the whole string as a single float first
-        if let Ok(val) = parse_cosy_float(&st) {
-            return Ok(val);
-        }
-        // If the line contains multiple space-separated values (e.g. a
-        // vector line), parse just the first token — COSY reads the first
-        // value when READing into a scalar.
-        if let Some(first_token) = st.trim().split_whitespace().next() {
-            return parse_cosy_float(first_token).context("Failed to parse `ST` to `RE`!");
-        }
-        parse_cosy_float(&st).context("Failed to parse `ST` to `RE`!")
+        // COSY would store a line that is not a number as a string. A real
+        // cell can't hold one, so say so instead of keeping a part of it.
+        cosy_read_number(&st).ok_or_else(|| {
+            anyhow::anyhow!(
+                "Failed to parse `ST` to `RE`: {:?} is not a number (COSY would read it as a string)",
+                st
+            )
+        })
     }
 }
 
@@ -92,18 +118,13 @@ impl RosyFromST for bool {
 
 impl RosyFromST for crate::RosyValue {
     fn rosy_from_st(st: String) -> Result<Self> {
-        // One number stays a number. More than one token is the whole
-        // line as text: PARSETEXT splits a positions line that way.
-        // A text record, like an MFFLD header, stays a string.
-        // A declared real still uses `f64::rosy_from_st` and keeps the
-        // first token only.
-        if st.trim().split_whitespace().nth(1).is_some() {
-            return Ok(crate::RosyValue::ST(st));
-        }
-        match f64::rosy_from_st(st.clone()) {
-            Ok(x) => Ok(crate::RosyValue::RE(x)),
-            Err(_) => Ok(crate::RosyValue::ST(st)),
-        }
+        // A legal number is a real; anything else, including a line of
+        // several numbers (PARSETEXT splits a positions line later), is the
+        // whole line as a string.
+        Ok(match cosy_read_number(&st) {
+            Some(x) => crate::RosyValue::RE(x),
+            None => crate::RosyValue::ST(st),
+        })
     }
 }
 
@@ -119,8 +140,8 @@ mod tests {
             crate::RosyValue::ST(text) => assert_eq!(text, line),
             other => panic!("expected ST, got {}", other.kind_name()),
         }
-        let scalar = f64::rosy_from_st(line).unwrap();
-        assert!((scalar - 1.61001e-03).abs() < 1e-12);
+        // COSY makes that line a string; a real cell can't take it.
+        assert!(f64::rosy_from_st(line).is_err());
     }
 
     #[test]
@@ -132,6 +153,36 @@ mod tests {
         }
         let header = crate::RosyValue::rosy_from_st("MFFLD header".to_string()).unwrap();
         assert!(matches!(header, crate::RosyValue::ST(_)));
+    }
+
+    /// Lines and what Intel COSY 10.2 `READ` made of them (probe
+    /// fx_typing_read.fox, rosy-team/rosy#123 finding 21).
+    #[test]
+    fn read_follows_cosy_number_rule() {
+        let real = |s: &str| match crate::RosyValue::rosy_from_st(s.to_string()).unwrap() {
+            crate::RosyValue::RE(x) => Some(x),
+            _ => None,
+        };
+        assert_eq!(real("3.25"), Some(3.25));
+        assert_eq!(real("42"), Some(42.0));
+        assert_eq!(real("1D3"), Some(1000.0));
+        assert_eq!(real("-.5"), Some(-0.5));
+        assert_eq!(real("  3.5  "), Some(3.5));
+        assert_eq!(real("7,8"), Some(7.0));
+        assert_eq!(real("7,"), Some(7.0));
+        assert_eq!(real(",7"), Some(0.0));
+        assert_eq!(real(""), Some(0.0));
+        assert_eq!(real("1+3"), Some(1000.0));
+        assert_eq!(real("+3"), Some(3.0));
+        assert_eq!(real("3."), Some(3.0));
+        assert_eq!(real("1e3"), Some(1000.0));
+        assert_eq!(real(".5E-1"), Some(0.05));
+        assert_eq!(real("2 "), Some(2.0));
+        for text in ["1 2", "abc", "7, 8", "7/8", "T", "1E5X"] {
+            assert_eq!(real(text), None, "{text:?} is a string in COSY");
+        }
+        assert!(f64::rosy_from_st("abc".to_string()).is_err());
+        assert_eq!(f64::rosy_from_st("7,8".to_string()).unwrap(), 7.0);
     }
 }
 
