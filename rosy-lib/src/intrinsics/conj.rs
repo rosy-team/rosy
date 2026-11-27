@@ -1,11 +1,12 @@
 use crate::RosyType;
-use crate::{CD, CM, RE};
+use crate::{CD, CM, DA, RE};
 
 /// Get the return type of CONJ for a given input type.
 pub fn get_return_type(input: &RosyType) -> Option<RosyType> {
     match input {
         t if *t == RosyType::RE() => Some(RosyType::RE()),
         t if *t == RosyType::CM() => Some(RosyType::CM()),
+        t if *t == RosyType::DA() => Some(RosyType::DA()),
         t if *t == RosyType::CD() => Some(RosyType::CD()),
         _ => None,
     }
@@ -30,6 +31,14 @@ impl RosyCONJ for CM {
     type Output = CM;
     fn rosy_conj(&self) -> anyhow::Result<Self::Output> {
         Ok(self.conj())
+    }
+}
+
+/// CONJ for DA: a real series is its own conjugate (manual A.3: DA -> DA)
+impl RosyCONJ for DA {
+    type Output = DA;
+    fn rosy_conj(&self) -> anyhow::Result<Self::Output> {
+        Ok(self.clone())
     }
 }
 

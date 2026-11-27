@@ -470,6 +470,26 @@ impl AsDaDst for RosyValue {
     }
 }
 
+/// COSY's `DA(x)` of a value that is not a variable number (manual A.3):
+/// DA of a DA has no effect and DA of a CD takes its real part. A real
+/// gives the x-th identity component.
+pub fn rosy_da_of(x: &RosyValue) -> anyhow::Result<DA> {
+    match x {
+        RosyValue::DA(d) => Ok(d.clone()),
+        RosyValue::CD(c) => Ok(c.real_part()),
+        other => DA::variable(rosy_as_usize(&other.as_f64())),
+    }
+}
+/// COSY's `CD(x)`: CD of a DA converts it, CD of a CD has no effect, a real
+/// gives the x-th identity component (manual A.3).
+pub fn rosy_cd_of(x: &RosyValue) -> anyhow::Result<CD> {
+    match x {
+        RosyValue::DA(d) => Ok(CD::from_da(d)),
+        RosyValue::CD(c) => Ok(c.clone()),
+        other => CD::variable(rosy_as_usize(&other.as_f64())),
+    }
+}
+
 pub trait AsDaRef {
     fn as_da_vec(&self) -> Vec<DA>;
 }

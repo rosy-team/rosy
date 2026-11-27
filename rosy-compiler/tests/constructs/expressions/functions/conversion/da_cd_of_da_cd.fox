@@ -1,0 +1,79 @@
+{
+  DA(x) and CD(x) of a DA or CD, CONJ of a DA, and a CD built from IMUNIT.
+  rosy-team/rosy#123 finding 29. Manual A.3: DA of a DA has no effect, DA
+  of a CD extracts the real part, CD of a DA converts it, CD of a CD has no
+  effect, CONJ of a DA is the DA. Rosy turned DA(X) into "variable number
+  <constant part of X>" (DA(2+3x1+4x2) gave x2), made the CD built with
+  IMUNIT a real constant, and rejected CONJ(DA).
+  Reference: Intel COSY 10.2 prints exactly this (probe fx_da_daof.fox;
+  this file is that program). By hand: X = 2 + 3x1 + 4x2 comes back
+  unchanged from DA, CONJ and (as a CD with zero imaginary parts) CD;
+  Z = (1+i) + 2x1 + 3i x2 gives DA(Z) = 1 + 2x1 (the x2 term is purely
+  imaginary) and CD(Z) = Z. Controls: DA(R), CD(R) with R = 2 are the
+  identity x2. IMUNIT I gives I = i, so (3+4I)CD(1) + 1 = 1 + (3+4i)x1 and
+  I*CD(2) = i x2.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE X 200; VARIABLE Y 200; VARIABLE Z 400; VARIABLE W 400; VARIABLE I 4; VARIABLE R 1;
+DAINI 3 2 0 NM;
+X := 2 + 3*DA(1) + 4*DA(2);
+Y := DA(X); WRITE 6 'DADA' Y;
+W := CD(X); WRITE 6 'CDDA' W;
+Z := CM(1&1) + 2*CD(1) + CM(0&3)*CD(2);
+Y := DA(Z); WRITE 6 'DACD' Y;
+W := CD(Z); WRITE 6 'CDCD' W;
+Y := CONJ(X); WRITE 6 'CONJDA' Y;
+R := 2; Y := DA(R); WRITE 6 'DARE' Y;
+W := CD(R); WRITE 6 'CDRE' W;
+IMUNIT I;
+Z := (3+4*I)*CD(1) + 1; WRITE 6 'IMU' Z;
+Z := I*CD(2); WRITE 6 'IMU2' Z;
+END;
+
+======= expect
+DADA
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   2.000000000000000       0   0 0
+     2   3.000000000000000       1   1 0
+     3   4.000000000000000       1   0 1
+     -----------------------------------
+CDDA
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  2.000000000000000      0.000000000000000       0   0 0
+     2  3.000000000000000      0.000000000000000       1   1 0
+     3  4.000000000000000      0.000000000000000       1   0 1
+
+DACD
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   2.000000000000000       1   1 0
+     -----------------------------------
+CDCD
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      1.000000000000000       0   0 0
+     2  2.000000000000000      0.000000000000000       1   1 0
+     3  0.000000000000000      3.000000000000000       1   0 1
+
+CONJDA
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   2.000000000000000       0   0 0
+     2   3.000000000000000       1   1 0
+     3   4.000000000000000       1   0 1
+     -----------------------------------
+DARE
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   0 1
+     -----------------------------------
+CDRE
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      0.000000000000000       1   0 1
+
+IMU
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      0.000000000000000       0   0 0
+     2  3.000000000000000      4.000000000000000       1   1 0
+
+IMU2
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  0.000000000000000      1.000000000000000       1   0 1
+

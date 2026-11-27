@@ -86,11 +86,16 @@ impl Transpile for DAExpr {
                 .collect::<Vec<_>>()
         })?;
 
-        // Use DA::variable(usize) to create a DA differential variable
-        let serialization = format!(
-            "DA::variable(rosy_as_usize(&({})))?",
-            index_output.as_value()
-        );
+        // DA(i) of a number is the i-th identity component. COSY also takes
+        // DA of a DA (no effect) and of a CD (its real part), manual A.3.
+        let index_ty = self.index.type_of(context).ok();
+        let v = index_output.as_value();
+        let serialization = match index_ty {
+            Some(t) if t == RosyType::DA() => v,
+            Some(t) if t == RosyType::CD() => format!("({v}).real_part()"),
+            Some(t) if t.is_any() => format!("rosy_lib::rosy_da_of(&({v}))?"),
+            _ => format!("DA::variable(rosy_as_usize(&({v})))?"),
+        };
 
         Ok(TranspilationOutput {
             serialization,
