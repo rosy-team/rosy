@@ -21,8 +21,6 @@ statements/core/substr.rosy	dynamic	does not compile on the dynamic path (rosy-t
 statements/core/ve_from_re.rosy	dynamic	a vector in an ANY cell prints as [a, b] (rosy-team/rosy#123 finding 7)
 statements/core/ve_from_re_expr.rosy	dynamic	a vector in an ANY cell prints as [a, b] (rosy-team/rosy#123 finding 7)
 statements/core/velset.rosy	dynamic	a vector in an ANY cell prints as [a, b] (rosy-team/rosy#123 finding 7)
-statements/da/dafilt.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
-statements/da/dafset.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
 statements/io/pwtime.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
 statements/io/readb.rosy	dynamic	READB into ANY reads garbage (rosy-team/rosy#123 finding 2)
 statements/io/write_ve_magnitudes.rosy	dynamic	a vector in an ANY cell prints as [a, b] (rosy-team/rosy#123 finding 7)

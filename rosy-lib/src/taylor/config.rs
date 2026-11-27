@@ -113,6 +113,10 @@ pub struct TaylorRuntime {
     /// `MULT_INVALID`. Division walks it instead of hashing exponent
     /// differences. Built only when it is small.
     pub quot_table: Option<Vec<u32>>,
+    /// DAFSET filter: `filter_mask[k]` is true when monomial `k` survives
+    /// DAFILT and DA/CD multiplication. `None` when filtering is off, so a
+    /// multiplication pays one branch for it.
+    pub filter_mask: Option<Vec<bool>>,
 }
 
 /// Read guard wrapper that dereferences directly to `TaylorRuntime`.
@@ -192,26 +196,57 @@ fn take_weight_vector() -> Result<Option<Vec<u32>>> {
     Ok(guard.take())
 }
 
-/// Filter template set by DAFSET. Each element corresponds to one component of the DA array.
-/// A monomial is kept by DAFILT only if the corresponding coefficient in this template is nonzero.
-/// `None` means filtering is disabled.
-pub static FILTER_DA: RwLock<Option<Vec<super::da::DA<f64>>>> = RwLock::new(None);
+/// Monomials kept by the DAFSET filter: those with a nonzero coefficient in
+/// the first component of the template. `None` means filtering is off. It
+/// outlives DAINI, as in COSY 10.2 (checked against COSY, although the
+/// manual says DAINI turns it off); the live mask is
+/// [`TaylorRuntime::filter_mask`].
+static FILTER_MONOMIALS: RwLock<Option<Vec<Monomial>>> = RwLock::new(None);
 
-/// Set the DAFILT template (DAFSET). Pass `None` to disable filtering.
+/// Set the DAFSET filter from its template DA vector, or turn it off
+/// (`None`). COSY applies it in DAFILT and in every DA and CD
+/// multiplication (manual A.4, DAFSET).
 pub fn set_filter_da(template: Option<Vec<super::da::DA<f64>>>) -> Result<()> {
-    let mut guard = FILTER_DA
+    let monomials = match template {
+        None => None,
+        Some(t) => {
+            let rt = get_runtime().context("DAFSET requires DA to be initialized")?;
+            let eps = rt.config.epsilon;
+            Some(t.first().map_or_else(Vec::new, |d| {
+                d.nonzero
+                    .iter()
+                    .filter(|&&k| d.coeffs[k as usize].abs() > eps)
+                    .map(|&k| rt.monomial_list[k as usize])
+                    .collect()
+            }))
+        }
+    };
+    *FILTER_MONOMIALS
         .write()
-        .map_err(|e| anyhow::anyhow!("Failed to acquire filter lock: {}", e))?;
-    *guard = template;
+        .map_err(|e| anyhow::anyhow!("Failed to acquire filter lock: {}", e))? = monomials.clone();
+    if is_initialized() {
+        with_runtime_mut(|rt| {
+            rt.filter_mask =
+                build_filter_mask(monomials.as_deref(), &rt.monomial_index, rt.num_monomials);
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 
-/// Get a snapshot of the current filter template (cloned).
-pub fn get_filter_da() -> Result<Option<Vec<super::da::DA<f64>>>> {
-    let guard = FILTER_DA
-        .read()
-        .map_err(|e| anyhow::anyhow!("Failed to acquire filter lock: {}", e))?;
-    Ok(guard.clone())
+fn build_filter_mask(
+    monomials: Option<&[Monomial]>,
+    index: &FxHashMap<Monomial, u32>,
+    n: usize,
+) -> Option<Vec<bool>> {
+    let monomials = monomials?;
+    let mut mask = vec![false; n];
+    for m in monomials {
+        if let Some(&k) = index.get(m) {
+            mask[k as usize] = true;
+        }
+    }
+    Some(mask)
 }
 
 /// Initialize the Taylor series system and precompute runtime tables.
@@ -232,7 +267,7 @@ static CURRENT_EPSILON: std::sync::atomic::AtomicU64 =
 /// DAEPS. (The DA runtime itself is per thread and set by DAINI.)
 pub fn reset_globals() {
     *WEIGHT_VECTOR.write().unwrap_or_else(|p| p.into_inner()) = None;
-    *FILTER_DA.write().unwrap_or_else(|p| p.into_inner()) = None;
+    *FILTER_MONOMIALS.write().unwrap_or_else(|p| p.into_inner()) = None;
     CURRENT_EPSILON.store(
         DEFAULT_EPSILON.to_bits(),
         std::sync::atomic::Ordering::Relaxed,
@@ -450,6 +485,13 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
         }
     }
 
+    let filter_mask = {
+        let guard = FILTER_MONOMIALS
+            .read()
+            .map_err(|e| anyhow::anyhow!("Failed to acquire filter lock: {}", e))?;
+        build_filter_mask(guard.as_deref(), &monomial_index, num_monomials)
+    };
+
     let runtime = TaylorRuntime {
         config,
         init_order: max_order,
@@ -472,6 +514,7 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
         dense_ij,
         dense_group_k,
         quot_table,
+        filter_mask,
     };
     TAYLOR_RUNTIME.with(|cell| *cell.borrow_mut() = Some(Rc::new(runtime)));
 

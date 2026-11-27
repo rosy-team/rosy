@@ -66,7 +66,7 @@ impl Transpile for DafsetStatement {
         requested_variables.extend(template_output.requested_variables.iter().cloned());
 
         let serialization = format!(
-            "rosy_lib::core::da_ops::rosy_dafset({}.clone())?;",
+            "rosy_lib::core::da_ops::rosy_dafset(&({}))?;",
             template_output.as_value()
         );
 

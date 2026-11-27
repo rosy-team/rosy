@@ -6,7 +6,7 @@ use num_complex::Complex64;
 
 use crate::taylor::config::DERIV_INVALID;
 use crate::taylor::da::{DA as GenericDA, DACoefficient};
-use crate::taylor::{CD, DA, get_filter_da, get_runtime, set_filter_da};
+use crate::taylor::{CD, DA, get_runtime, set_filter_da};
 
 /// DASCL: Scale all coefficients of every DA element in the array by `scalar`.
 ///
@@ -201,13 +201,12 @@ fn danors_vec(da: &mut Vec<DA>, threshold: f64) -> Result<()> {
     Ok(())
 }
 
-/// DAFSET: Set the DA filtering template used by DAFILT.
+/// DAFSET: Set the DA filtering template, or turn filtering off with 0.
 ///
-/// Pass `template = 0.0` (scalar 0) to disable filtering. Otherwise the
-/// single DA value is used as the template for all components.
-/// In Rosy, `template_da` is a `Vec<DA>` with at least one element;
-/// pass an empty vec to disable.
-pub fn rosy_dafset(template_da: Vec<DA>) -> Result<()> {
+/// A monomial survives DAFILT and every DA/CD multiplication only if it has
+/// a nonzero coefficient in the first component of the template.
+pub fn rosy_dafset(template: &impl crate::AsDaRef) -> Result<()> {
+    let template_da = template.as_da_vec();
     if template_da.is_empty() || (template_da.len() == 1 && template_da[0].is_zero()) {
         set_filter_da(None)
     } else {
@@ -216,39 +215,29 @@ pub fn rosy_dafset(template_da: Vec<DA>) -> Result<()> {
 }
 
 /// DAFILT: Filter `input` through the template set by DAFSET, writing to `result`.
-///
-/// For each monomial index, a coefficient is kept only if the corresponding
-/// monomial is nonzero in the template component (component 0 of the template
-/// is used as a universal mask).
-pub fn rosy_dafilt(input: &Vec<DA>, result: &mut Vec<DA>) -> Result<()> {
-    let filter = get_filter_da()?;
-    let epsilon = {
-        let rt = get_runtime().context("DAFILT requires DA initialized")?;
-        rt.config.epsilon
-    };
-
-    match filter {
-        None => {
-            // No filter set — copy input to result unchanged
-            for (r, src) in result.iter_mut().zip(input.iter()) {
-                *r = src.clone();
-            }
-        }
-        Some(template) => {
-            let mask = &template[0]; // use first template component as the monomial mask
-            for (r, src) in result.iter_mut().zip(input.iter()) {
-                // Keep only monomials that are nonzero in the mask
+pub fn rosy_dafilt(input: &impl crate::AsDaRef, result: &mut impl crate::AsDaDst) -> Result<()> {
+    let input = input.as_da_vec();
+    let mask = get_runtime()
+        .context("DAFILT requires DA initialized")?
+        .filter_mask
+        .clone();
+    let out = match mask {
+        None => input,
+        Some(mask) => input
+            .iter()
+            .map(|src| {
                 let mut new_da = DA::zero();
                 for &k in &src.nonzero {
-                    if mask.coeffs[k as usize].abs() > epsilon {
+                    if mask[k as usize] {
                         new_da.coeffs[k as usize] = src.coeffs[k as usize];
                         new_da.nonzero.push(k);
                     }
                 }
-                *r = new_da;
-            }
-        }
-    }
+                new_da
+            })
+            .collect(),
+    };
+    result.store_da_vec(out);
     Ok(())
 }
 
