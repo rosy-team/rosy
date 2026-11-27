@@ -590,18 +590,25 @@ pub fn rosy_read_from_unit(unit: u64) -> Result<String> {
     })
 }
 
-/// READS variant: returns empty string on EOF instead of bailing.
+/// READS: one line as a string, as COSY reads it: trailing blanks are
+/// stripped, a blank line (or one of only blanks) is `' '`, and `''` means
+/// the end of the file.
 ///
-/// This matches cosy.fox semantics where the canonical line-by-line read
-/// pattern is `WHILE LIN # ''; READS 77 LIN; ...; ENDWHILE;` — the loop
-/// guard relies on READS yielding an empty string at EOF so the WHILE
-/// terminates gracefully. The strict `rosy_read_from_unit` above bails on
-/// EOF, breaking that idiom; libcosy's COPYF / FILE2VE / RFILT / FGDATIN
-/// all assume the empty-on-EOF semantic.
+/// cosy.fox's line loops depend on this: `WHILE LIN # ''; READS 77 LIN;
+/// ...; ENDWHILE;` runs to the end of the file, and COPYF / FILE2VE /
+/// RFILT test `' '` for a blank line.
 pub fn rosy_reads_string_from_unit(unit: u64) -> Result<String> {
     with_unit(unit, "OPENF", |handle| {
         Ok(match handle.read_line(unit)? {
-            Some(line) => String::from_utf8_lossy(&line).into_owned(),
+            Some(line) => {
+                let text = String::from_utf8_lossy(&line);
+                let text = text.trim_end_matches(' ');
+                if text.is_empty() {
+                    " ".to_string()
+                } else {
+                    text.to_string()
+                }
+            }
             None => String::new(),
         })
     })
