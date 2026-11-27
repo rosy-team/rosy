@@ -237,6 +237,13 @@ impl RosyDisplay for &RosyValue {
             RosyValue::VE(v) => v.rosy_display(),
             RosyValue::DA(v) => v.rosy_display(),
             RosyValue::CD(v) => v.rosy_display(),
+            // A VE held in an ANY cell is an `Arr` of reals (`From<VE>`):
+            // print it as the vector it is.
+            RosyValue::Arr(v) if v.iter().all(|x| matches!(x, RosyValue::RE(_))) => v
+                .iter()
+                .map(RosyValue::as_f64)
+                .collect::<Vec<f64>>()
+                .rosy_display(),
             RosyValue::Arr(v) => format!(
                 "[{}]",
                 v.iter()
@@ -449,6 +456,12 @@ impl RosyValue {
         match self {
             Self::VE(v) => v.clone().into_iter(),
             Self::RE(v) => vec![*v].into_iter(),
+            // A VE stored in an ANY cell is an `Arr` of reals (`From<VE>`).
+            Self::Arr(v) => v
+                .iter()
+                .map(RosyValue::as_f64)
+                .collect::<Vec<_>>()
+                .into_iter(),
             _ => Vec::new().into_iter(),
         }
     }
