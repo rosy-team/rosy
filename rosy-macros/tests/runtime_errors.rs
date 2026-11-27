@@ -49,3 +49,44 @@ fn intpol_array_exact_length() {
         ["1.875000000000000", "0.3750000000000000"]
     );
 }
+
+// ---- DA / CD ^ (finding 5) ----------------------------------------------
+// COSY rejects DA^RE altogether (`$$$ ERROR IN OPERATOR ^, LEFT ARGUMENT HAS
+// WRONG TYPE: DA`); Rosy keeps whole exponents 0..255 and rejects the rest.
+
+#[test]
+#[should_panic(expected = "must be a whole number from 0 to 255")]
+fn da_pow_negative() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE X 100; DAINI 3 1 0 N; X := (2+DA(1))^(-1); WRITE 6 X; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "must be a whole number from 0 to 255")]
+fn da_pow_half() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE X 100; DAINI 3 1 0 N; X := (2+DA(1))^0.5; WRITE 6 X; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "must be a whole number from 0 to 255")]
+fn da_pow_256_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE X 100; DAINI 3 1 0 N; X := (2+DA(1))^256; WRITE 6 X; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "must be a whole number from 0 to 255")]
+fn cd_pow_fraction() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 1 0 N; Z := (CM(1&1)+DA(1))^2.5; WRITE 6 Z; END;"
+    );
+}
