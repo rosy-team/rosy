@@ -90,7 +90,10 @@ pub fn rosy_darea(
             continue;
         }
 
-        let coeff: f64 = tokens[0].parse().unwrap_or(0.0);
+        let coeff: f64 = tokens[0].parse().unwrap_or_else(|_| {
+            crate::strict::lossy(|| format!("DA coefficient {:?} read as 0", tokens[0]));
+            0.0
+        });
         if coeff.abs() <= 1e-15 {
             continue;
         }
@@ -98,7 +101,12 @@ pub fn rosy_darea(
         // Exponents are concatenated single digits, e.g. "10" = x1=1, x2=0
         let mut exponents = [0u8; MAX_VARS];
         for (i, ch) in tokens[1].chars().enumerate().take(nv) {
-            exponents[i] = ch.to_digit(10).unwrap_or(0) as u8;
+            exponents[i] = ch.to_digit(10).unwrap_or_else(|| {
+                crate::strict::lossy(|| {
+                    format!("exponent digit {ch:?} in {:?} read as 0", tokens[1])
+                });
+                0
+            }) as u8;
         }
 
         let monomial = Monomial::new(exponents);

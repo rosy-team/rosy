@@ -70,6 +70,10 @@ impl RosyValue {
     pub fn expect_da(self) -> Result<DA> {
         match self {
             Self::DA(v) => Ok(v),
+            Self::CD(_) => {
+                crate::strict::lossy(|| "CD read as a DA (imaginary parts dropped)".into());
+                Ok(DA::constant(self.as_f64()))
+            }
             // ponytail: needs DAINI, same as any other DA ctor
             other => Ok(DA::constant(other.as_f64())),
         }
@@ -84,7 +88,14 @@ impl RosyValue {
             Self::CD(v) => v.clone(),
             Self::DA(v) => CD::from_da(v),
             Self::CM(v) => CD::complex_constant(*v),
-            Self::Arr(v) => v.first().map(|x| x.as_cd()).unwrap_or_else(CD::zero),
+            Self::Arr(v) => {
+                if v.len() != 1 {
+                    crate::strict::lossy(|| {
+                        format!("array of {} cells read as one CD (its first cell)", v.len())
+                    });
+                }
+                v.first().map(|x| x.as_cd()).unwrap_or_else(CD::zero)
+            }
             other => CD::constant(other.as_f64()),
         }
     }
@@ -353,12 +364,49 @@ impl RosyValue {
                     0.0
                 }
             }
-            Self::CM(c) => c.re,
-            Self::VE(v) => v.first().copied().unwrap_or(0.0),
-            Self::DA(d) => d.constant_part(),
-            Self::CD(d) => d.constant_part().re,
-            Self::ST(s) => s.trim().replace(['D', 'd'], "E").parse().unwrap_or(0.0),
-            Self::Arr(v) => v.first().map(|x| x.as_f64()).unwrap_or(0.0),
+            Self::CM(c) => {
+                if c.im != 0.0 {
+                    crate::strict::lossy(|| format!("complex {c} read as its real part"));
+                }
+                c.re
+            }
+            Self::VE(v) => {
+                if v.len() != 1 {
+                    crate::strict::lossy(|| {
+                        format!("vector of length {} read as its first entry", v.len())
+                    });
+                }
+                v.first().copied().unwrap_or(0.0)
+            }
+            Self::DA(d) => {
+                let c = d.constant_part();
+                if d.coeffs.iter().skip(1).any(|&x| x != 0.0) {
+                    crate::strict::lossy(|| {
+                        "DA with non-constant terms read as its constant part".into()
+                    });
+                }
+                c
+            }
+            Self::CD(d) => {
+                crate::strict::lossy(|| "CD read as the real part of its constant term".into());
+                d.constant_part().re
+            }
+            Self::ST(s) => s
+                .trim()
+                .replace(['D', 'd'], "E")
+                .parse()
+                .unwrap_or_else(|_| {
+                    crate::strict::lossy(|| format!("string {s:?} read as the number 0"));
+                    0.0
+                }),
+            Self::Arr(v) => {
+                if v.len() != 1 {
+                    crate::strict::lossy(|| {
+                        format!("array of {} cells read as its first cell", v.len())
+                    });
+                }
+                v.first().map(|x| x.as_f64()).unwrap_or(0.0)
+            }
         }
     }
 

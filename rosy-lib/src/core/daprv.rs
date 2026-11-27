@@ -184,7 +184,10 @@ fn is_daprv_separator(line: &str) -> bool {
 fn daprv_exponents(token: &str, nv: usize) -> Monomial {
     let mut exponents = [0u8; crate::taylor::MAX_VARS];
     for (i, ch) in token.chars().enumerate().take(nv) {
-        exponents[i] = ch.to_digit(10).unwrap_or(0) as u8;
+        exponents[i] = ch.to_digit(10).unwrap_or_else(|| {
+            crate::strict::lossy(|| format!("exponent digit {ch:?} in {token:?} read as 0"));
+            0
+        }) as u8;
     }
     Monomial::new(exponents)
 }

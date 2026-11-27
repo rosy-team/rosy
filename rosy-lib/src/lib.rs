@@ -41,6 +41,7 @@ pub mod optimizer;
 #[cfg(feature = "mpi")]
 pub mod pstore;
 pub mod registry;
+pub mod strict;
 pub mod taylor;
 pub mod value;
 
@@ -50,9 +51,9 @@ pub use intrinsics::*;
 pub use mpi::*;
 #[cfg(not(feature = "mpi"))]
 pub use mpi_serial::*;
+pub use operators::*;
 #[cfg(feature = "mpi")]
 pub use pstore::{ExternFn, PsCell, RustExternFn, extern_call, extern_call_rust};
-pub use operators::*;
 pub use registry::{
     BinaryOp, INTRINSICS, Intrinsic, IntrinsicTyping, UnaryOp, binary_return_type,
     lookup_intrinsic, unary_return_type,
@@ -144,7 +145,10 @@ impl AsF64 for u64 {
 }
 impl AsF64 for String {
     fn as_f64_val(&self) -> f64 {
-        self.trim().parse().unwrap_or(0.0)
+        self.trim().parse().unwrap_or_else(|_| {
+            crate::strict::lossy(|| format!("string {self:?} read as the number 0"));
+            0.0
+        })
     }
 }
 impl AsF64 for RosyValue {
@@ -700,22 +704,43 @@ pub trait RosyIndexable {
 
 impl<T: Clone + Default> RosyIndexable for Vec<T> {
     type Out = T;
-    fn rosy_index(&self, idx: usize, _name: &str) -> T {
-        self.get(idx.wrapping_sub(1)).cloned().unwrap_or_default()
+    fn rosy_index(&self, idx: usize, name: &str) -> T {
+        self.get(idx.wrapping_sub(1)).cloned().unwrap_or_else(|| {
+            crate::strict::lossy(|| {
+                format!(
+                    "index {idx} of '{name}' (length {}) read as a default value",
+                    self.len()
+                )
+            });
+            T::default()
+        })
     }
 }
 
 impl<T: Clone + Default> RosyIndexable for [T] {
     type Out = T;
-    fn rosy_index(&self, idx: usize, _name: &str) -> T {
-        self.get(idx.wrapping_sub(1)).cloned().unwrap_or_default()
+    fn rosy_index(&self, idx: usize, name: &str) -> T {
+        self.get(idx.wrapping_sub(1)).cloned().unwrap_or_else(|| {
+            crate::strict::lossy(|| {
+                format!(
+                    "index {idx} of '{name}' (length {}) read as a default value",
+                    self.len()
+                )
+            });
+            T::default()
+        })
     }
 }
 
 impl RosyIndexable for f64 {
     type Out = f64;
-    fn rosy_index(&self, idx: usize, _name: &str) -> f64 {
-        if idx == 1 { *self } else { 0.0 }
+    fn rosy_index(&self, idx: usize, name: &str) -> f64 {
+        if idx == 1 {
+            *self
+        } else {
+            crate::strict::lossy(|| format!("index {idx} of scalar '{name}' read as 0"));
+            0.0
+        }
     }
 }
 
@@ -740,7 +765,12 @@ impl RosyIndexable for RosyValue {
             RosyValue::Arr(v) => v.rosy_index(idx, name),
             RosyValue::VE(v) => RosyValue::RE(v.rosy_index(idx, name)),
             other if idx == 1 => other.clone(),
-            _ => RosyValue::RE(0.0),
+            other => {
+                crate::strict::lossy(|| {
+                    format!("index {idx} of '{name}' ({}) read as 0", other.kind_name())
+                });
+                RosyValue::RE(0.0)
+            }
         }
     }
 }
@@ -779,10 +809,18 @@ impl RosyViewDefault for RosyValue {
 
 impl<T: RosyViewDefault> RosyView for Vec<T> {
     type Out = T;
-    fn rosy_view(&self, idx: usize, _name: &str) -> &T {
+    fn rosy_view(&self, idx: usize, name: &str) -> &T {
         match self.get(idx.wrapping_sub(1)) {
             Some(found) => found,
-            None => T::view_default(),
+            None => {
+                crate::strict::lossy(|| {
+                    format!(
+                        "index {idx} of '{name}' (length {}) read as a default value",
+                        self.len()
+                    )
+                });
+                T::view_default()
+            }
         }
     }
 }
@@ -816,19 +854,35 @@ pub trait RosyIndexRef {
 }
 impl<T: Clone + Default> RosyIndexRef for Vec<T> {
     type Out = T;
-    fn rosy_index_ref(&self, idx: usize, _name: &str) -> std::borrow::Cow<'_, T> {
+    fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, T> {
         match self.get(idx.wrapping_sub(1)) {
             Some(found) => std::borrow::Cow::Borrowed(found),
-            None => std::borrow::Cow::Owned(T::default()),
+            None => {
+                crate::strict::lossy(|| {
+                    format!(
+                        "index {idx} of '{name}' (length {}) read as a default value",
+                        self.len()
+                    )
+                });
+                std::borrow::Cow::Owned(T::default())
+            }
         }
     }
 }
 impl<T: Clone + Default> RosyIndexRef for [T] {
     type Out = T;
-    fn rosy_index_ref(&self, idx: usize, _name: &str) -> std::borrow::Cow<'_, T> {
+    fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, T> {
         match self.get(idx.wrapping_sub(1)) {
             Some(found) => std::borrow::Cow::Borrowed(found),
-            None => std::borrow::Cow::Owned(T::default()),
+            None => {
+                crate::strict::lossy(|| {
+                    format!(
+                        "index {idx} of '{name}' (length {}) read as a default value",
+                        self.len()
+                    )
+                });
+                std::borrow::Cow::Owned(T::default())
+            }
         }
     }
 }
@@ -884,6 +938,15 @@ impl<T: Default> RosyMutIndexable for Vec<T> {
             panic!("Index 0 into '{name}' is out of bounds — Rosy uses 1-based indexing");
         }
         if idx > self.len() {
+            // An unsized array (`VARIABLE X;`) can only grow.
+            if !self.is_empty() {
+                crate::strict::lossy(|| {
+                    format!(
+                        "write to index {idx} of '{name}' (length {}) grew the array",
+                        self.len()
+                    )
+                });
+            }
             self.resize_with(idx, T::default);
         }
         &mut self[idx - 1]
@@ -929,6 +992,15 @@ impl RosyMutIndexable for RosyValue {
         match self {
             RosyValue::Arr(v) => {
                 if idx > v.len() {
+                    // An unsized array (`VARIABLE X;`) can only grow.
+                    if !v.is_empty() {
+                        crate::strict::lossy(|| {
+                            format!(
+                                "write to index {idx} of '{name}' (length {}) grew the array",
+                                v.len()
+                            )
+                        });
+                    }
                     v.resize(idx, RosyValue::RE(0.0));
                 }
                 &mut v[idx - 1]
