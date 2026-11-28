@@ -1,0 +1,33 @@
+{ A recursive function that uses a global (rosy-team/rosy#123 finding 57,
+  second part, the function side). FACT(N-1) inside FACT was emitted
+  before FACT's globals were known, so it did not pass G and the program
+  did not compile (E0061). COSY has no counterpart: inside a COSY function
+  its name is the result variable, so FACT(N-1) there is an index
+  (Intel COSY 10.2: INDEXED VARIABLE IS NOT DECLARED ARRAY). Expected
+  values by hand: FACT(4) = 4*3*2*1*1 = 24, and G counts the calls
+  FACT(4), FACT(3), FACT(2), FACT(1), FACT(0): 5. FACT(0) is the boundary
+  with no recursive call: 1, G = 1. }
+BEGIN;
+    VARIABLE (RE) G;
+    VARIABLE (RE) R;
+    FUNCTION (RE) FACT N;
+        G := G + 1;
+        IF N > 0;
+            FACT := N * FACT(N - 1);
+        ELSE;
+            FACT := 1;
+        ENDIF;
+    ENDFUNCTION;
+    G := 0;
+    R := FACT(4);
+    WRITE 6 R G;
+    G := 0;
+    R := FACT(0);
+    WRITE 6 R G;
+END;
+
+======= expect
+ 24.00000000000000
+ 5.000000000000000
+ 1.000000000000000
+ 1.000000000000000

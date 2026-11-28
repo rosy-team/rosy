@@ -1,0 +1,55 @@
+{ A recursive procedure that uses a global (rosy-team/rosy#123 finding 57,
+  second part). Rosy passes a procedure's globals as extra parameters, and
+  the call RECQ N-1 A inside RECQ was emitted before RECQ's globals were
+  known, so it passed none and the program did not compile (E0061).
+  Covered: direct recursion (RECQ 3: G counts 4 entries, X counts 3
+  increments), the boundary with no recursive call (RECQ 0: G = 1, X = 0),
+  mutual recursion through a procedure nested in the recursive one (Q
+  calls P: C = 1+10 per level, 3 levels, 33), through a nested function (F
+  calls PF: G = 100 per F, 4 calls, 400; C = 4 entries of PF), and a
+  recursive procedure two levels down that uses an outer global (IN1 in
+  MID1 in OUT1: Y = 3+2+1+0 = 6).
+  Expected values: Intel COSY 10.2 run of this program, unchanged (probe
+  fx_aliascap_rec, Metis, Nov 27 2026), and the hand counts above; Rosy
+  prints one leading blank before a real where COSY prints two plus
+  trailing blanks (finding 16), so the layout is Rosy's. COSY keeps one
+  copy of a routine's arguments and result, so nothing here reads an
+  argument or a function result after a recursive call returns. }
+BEGIN;
+VARIABLE G 1; VARIABLE X 1; VARIABLE Y 1; VARIABLE C 1; VARIABLE R 1;
+PROCEDURE RECQ N A; G := G+1; IF N>0; A := A+1; RECQ N-1 A; ENDIF; ENDPROCEDURE;
+PROCEDURE P N;
+  PROCEDURE Q M; C := C+10; IF M>0; P M-1; ENDIF; ENDPROCEDURE;
+  C := C+1; Q N; ENDPROCEDURE;
+PROCEDURE PF N;
+  FUNCTION F M; G := G+100; IF M>0; PF M-1; ENDIF; F := 7; ENDFUNCTION;
+  C := C+1; R := F(N); ENDPROCEDURE;
+PROCEDURE OUT1 K;
+  PROCEDURE MID1 K2;
+    PROCEDURE IN1 J; Y := Y+J; IF J>0; IN1 J-1; ENDIF; ENDPROCEDURE;
+    IN1 K2; ENDPROCEDURE;
+  MID1 K; ENDPROCEDURE;
+G := 0; X := 0; RECQ 3 X; WRITE 6 'G' G 'X' X;
+G := 0; X := 0; RECQ 0 X; WRITE 6 'G' G 'X' X;
+C := 0; P 2; WRITE 6 'C' C;
+G := 0; R := 0; C := 0; PF 3; WRITE 6 'G' G 'C' C;
+Y := 0; OUT1 3; WRITE 6 'Y' Y;
+END;
+
+======= expect
+G
+ 4.000000000000000
+X
+ 3.000000000000000
+G
+ 1.000000000000000
+X
+ 0.000000000000000
+C
+ 33.00000000000000
+G
+ 400.0000000000000
+C
+ 4.000000000000000
+Y
+ 6.000000000000000

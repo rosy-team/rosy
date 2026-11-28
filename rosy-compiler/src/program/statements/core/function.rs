@@ -394,77 +394,111 @@ impl Transpile for FunctionStatement {
         // asked for while this body is transpiled (recursion) are emitted
         // on the next pass.
         let patterns = context.aliases.borrow().requested_for(&decl_id);
-        let variant_base = (!patterns.is_empty()).then(|| inner_context.clone());
+        let mut body_base = inner_context.clone();
+        let errors_before_body = errors.len();
+        let mut loc_shadows: BTreeMap<String, RosyType> = BTreeMap::new();
 
-        // Transpile each inner statement
-        for stmt in &self.body {
-            match stmt.transpile(&mut inner_context) {
-                Ok(output) => {
-                    serialized_statements.push(output.serialization);
-                    requested_variables.extend(output.requested_variables);
-                }
-                Err(stmt_errors) => {
-                    for e in stmt_errors {
-                        errors.push(e.context(format!(
-                            "...while transpiling statement in function '{}'",
-                            self.name
-                        )));
+        // A body that calls back into this function through a routine
+        // nested in it transpiled that call with the captures known so far,
+        // none on the first round. Transpile it again with the captures it
+        // asked for until they stop changing (rosy-team/rosy#123 finding 57).
+        for round in 0.. {
+            inner_context = body_base.clone();
+            requested_variables = BTreeSet::new();
+            serialized_statements = Vec::new();
+            errors.truncate(errors_before_body);
+            context.take_call(&decl_id);
+
+            // Transpile each inner statement
+            for stmt in &self.body {
+                match stmt.transpile(&mut inner_context) {
+                    Ok(output) => {
+                        serialized_statements.push(output.serialization);
+                        requested_variables.extend(output.requested_variables);
+                    }
+                    Err(stmt_errors) => {
+                        for e in stmt_errors {
+                            errors.push(e.context(format!(
+                                "...while transpiling statement in function '{}'",
+                                self.name
+                            )));
+                        }
                     }
                 }
             }
-        }
 
-        requested_variables.retain(|var| {
-            let Some(var_data) = inner_context.variables.get(var) else {
-                return true;
-            };
-            if !matches!(var_data.scope, VariableScope::Local | VariableScope::Arg) {
-                return true;
+            requested_variables.retain(|var| {
+                let Some(var_data) = inner_context.variables.get(var) else {
+                    return true;
+                };
+                if !matches!(var_data.scope, VariableScope::Local | VariableScope::Arg) {
+                    return true;
+                }
+                inner_context.uses_loc_ident(var)
+            });
+            {
+                let mut seen = BTreeSet::new();
+                requested_variables
+                    .retain(|name| seen.insert(inner_context.capture_param_name(name)));
             }
-            inner_context.uses_loc_ident(var)
-        });
-        {
-            let mut seen = BTreeSet::new();
-            requested_variables.retain(|name| seen.insert(inner_context.capture_param_name(name)));
-        }
 
-        // Update the function context with the requested variables
-        let loc_shadows: BTreeMap<String, RosyType> = requested_variables
-            .iter()
-            .filter_map(|n| inner_context.higher_shadow_type(n).map(|t| (n.clone(), t)))
-            .collect();
-        let inner_shadows: BTreeSet<String> = requested_variables
-            .iter()
-            .filter(|n| inner_context.closes_over_visible_shadow(n))
-            .cloned()
-            .collect();
-
-        if let Some(func_context) = context.functions.get_mut(&self.name) {
-            func_context.requested_variables = requested_variables.clone();
-            func_context.requested_types = requested_variables
+            // Update the function context with the requested variables
+            loc_shadows = requested_variables
                 .iter()
-                .filter_map(|n| {
-                    let inner = inner_context.variables.get(n);
-                    let outer = inner_context.outer_bindings.get(n);
-                    let slot = if inner_context.uses_loc_ident(n) {
-                        outer.or(inner)
-                    } else {
-                        inner.or(outer)
-                    };
-                    slot.map(|v| (n.clone(), v.data.r#type))
-                })
+                .filter_map(|n| inner_context.higher_shadow_type(n).map(|t| (n.clone(), t)))
                 .collect();
-            func_context.loc_shadows = loc_shadows.clone();
-            func_context.inner_shadows = inner_shadows;
-        } else {
-            errors.push(
-                anyhow!(
-                    "Function '{}' was not found in context after being inserted!",
-                    self.name
-                )
-                .context("...while updating function context"),
-            );
+            let inner_shadows: BTreeSet<String> = requested_variables
+                .iter()
+                .filter(|n| inner_context.closes_over_visible_shadow(n))
+                .cloned()
+                .collect();
+
+            if let Some(func_context) = context.functions.get_mut(&self.name) {
+                func_context.requested_variables = requested_variables.clone();
+                func_context.requested_types = requested_variables
+                    .iter()
+                    .filter_map(|n| {
+                        let inner = inner_context.variables.get(n);
+                        let outer = inner_context.outer_bindings.get(n);
+                        let slot = if inner_context.uses_loc_ident(n) {
+                            outer.or(inner)
+                        } else {
+                            inner.or(outer)
+                        };
+                        slot.map(|v| (n.clone(), v.data.r#type))
+                    })
+                    .collect();
+                func_context.loc_shadows = loc_shadows.clone();
+                func_context.inner_shadows = inner_shadows;
+            } else {
+                errors.push(
+                    anyhow!(
+                        "Function '{}' was not found in context after being inserted!",
+                        self.name
+                    )
+                    .context("...while updating function context"),
+                );
+            }
+
+            let recursed = context.take_call(&decl_id);
+            let (Some(seen), Some(now)) = (
+                body_base.functions.get_mut(&self.name),
+                context.functions.get(&self.name),
+            ) else {
+                break;
+            };
+            let stale = seen.requested_variables != now.requested_variables
+                || seen.requested_types != now.requested_types
+                || seen.loc_shadows != now.loc_shadows
+                || seen.inner_shadows != now.inner_shadows;
+            *seen = now.clone();
+            if !(recursed && stale) || round >= 8 {
+                break;
+            }
         }
+
+        // Alias variants see this function's final captures too.
+        let variant_base = (!patterns.is_empty()).then(|| body_base.clone());
 
         // Serialize arguments
         let serialized_args: Vec<String> = {
