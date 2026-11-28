@@ -1,0 +1,103 @@
+{ A procedure or function that stores a value into its argument stores it
+  into the caller's variable, because COSY passes arguments by reference
+  (rosy-team/rosy#123 finding 57, first part). D := 1 alone makes D a real
+  cell; PD D D stores the DA 1+x1 through PD's second name for D, so D
+  must hold that DA afterwards, not its constant part 1.
+  Covered: the aliased call PD D D and its non-aliased control PD D E
+  (D stays the real 1); a copy taken before the call (C := D: real 1) and
+  after it (DA); callees that store a real (PR: 3, P0: 5), which must stay
+  reals; D printed as a real before the call that makes it a DA (H); the
+  store made one and two calls down (PN, PN2); through recursion (RECW 3,
+  and RECW 0 that stores at once); a global the callee writes directly
+  (PG, a control that already worked); a function that writes its
+  argument (FW); and a DA cell assigned a real again afterwards (R: 2).
+  Expected values: Intel COSY 10.2 run of this program, unchanged (probe
+  fx_aliascap_wb, Metis, Nov 27 2026), line by line; Rosy prints one
+  leading blank before a real where COSY prints two plus trailing blanks
+  (finding 16), so the layout of the reals is Rosy's. }
+BEGIN;
+VARIABLE N 1; VARIABLE D 100; VARIABLE E 100; VARIABLE F 100;
+VARIABLE H 100; VARIABLE K 100; VARIABLE L 100; VARIABLE M 100;
+VARIABLE J 100; VARIABLE R 100; VARIABLE S 100; VARIABLE T 100;
+VARIABLE C 100; VARIABLE X 100;
+PROCEDURE PD A B; B := A + DA(1); ENDPROCEDURE;
+PROCEDURE PR A B; B := A + 2; ENDPROCEDURE;
+PROCEDURE P0 A B; B := 5; ENDPROCEDURE;
+PROCEDURE PN A B; PD A B; ENDPROCEDURE;
+PROCEDURE PN2 A B; PN A B; ENDPROCEDURE;
+PROCEDURE RECW I A; IF I>0; RECW I-1 A; ELSEIF LO(1); A := A + DA(1); ENDIF;
+  ENDPROCEDURE;
+PROCEDURE PG; M := M + DA(1); ENDPROCEDURE;
+FUNCTION FW A; A := A + DA(1); FW := 2; ENDFUNCTION;
+DAINI 2 1 0 N;
+D := 1; PD D E; WRITE 6 'PD_DE' E D;
+D := 1; C := D; PD D D; WRITE 6 'PD_DD' D C;
+C := D; WRITE 6 'COPY_AFTER' C;
+F := 1; PR F F; WRITE 6 'PR_FF' F;
+T := 1; P0 T T; WRITE 6 'P0_TT' T;
+H := 1; WRITE 6 'H_BEFORE' H; PN H H; WRITE 6 'PN_HH' H;
+K := 1; PN2 K K; WRITE 6 'PN2_KK' K;
+L := 1; RECW 3 L; WRITE 6 'RECW_L' L;
+S := 1; RECW 0 S; WRITE 6 'RECW0_S' S;
+M := 1; PG; WRITE 6 'PG_M' M;
+J := 1; X := FW(J); WRITE 6 'FW_J' J X;
+R := 1; PD R R; R := 2; WRITE 6 'PD_RR_REAL' R;
+END;
+
+======= expect
+PD_DE
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+ 1.000000000000000
+PD_DD
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+ 1.000000000000000
+COPY_AFTER
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+PR_FF
+ 3.000000000000000
+P0_TT
+ 5.000000000000000
+H_BEFORE
+ 1.000000000000000
+PN_HH
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+PN2_KK
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+RECW_L
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+RECW0_S
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+PG_M
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+FW_J
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+ 2.000000000000000
+PD_RR_REAL
+ 2.000000000000000
