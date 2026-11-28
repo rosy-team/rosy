@@ -1,0 +1,70 @@
+{ Unary minus flips the sign of a zero, as COSY's does (rosy-team/rosy#123
+  finding 60). COSY negates like a product with -1: -Z of the real 0 is -0,
+  so are the zero real or imaginary part of a complex number and the zero
+  entries of a vector; a DA or CD keeps no zero coefficients, so the
+  constant part of -DA(1) and of -CD(1) is +0. The sign shows through
+  IMAG(LOG(CM(-1&W))): -pi for W = -0, +pi for +0. Rosy computed 0 - x,
+  which gives +0: on the dynamic path for every kind, typed for the parts
+  of a complex number and the entries of a vector. Checked for RE, CM
+  (each part), VE (each entry), DA and CD, with 0 - Z, a double negation
+  and nonzero values as controls; then an untyped cell (A changes kind,
+  so it is an ANY cell typed and dynamic) and a procedure argument.
+  Expected: Intel COSY 10.2 for this program (probe fx_dynrt_negcase),
+  reals in Rosy's layout. }
+BEGIN;
+VARIABLE NM 1; VARIABLE Z 1; VARIABLE W 1; VARIABLE R 1; VARIABLE C 2; VARIABLE C2 2;
+VARIABLE V 3; VARIABLE V2 3; VARIABLE D 100; VARIABLE E 100; VARIABLE Q 200; VARIABLE QE 200;
+VARIABLE A 80;
+PROCEDURE NG P; VARIABLE T 1; T := -P; WRITE 6 IMAG(LOG(CM(-1&T))); ENDPROCEDURE;
+DAINI 2 1 0 NM;
+Z := 0; W := -Z; WRITE 6 'RE' IMAG(LOG(CM(-1&W)));
+W := 0-Z; WRITE 6 IMAG(LOG(CM(-1&W)));
+W := -W; W := -W; WRITE 6 IMAG(LOG(CM(-1&W)));
+Z := 3; W := -Z; WRITE 6 W;
+C := CM(1&0); C2 := -C; WRITE 6 'CM' IMAG(LOG(C2));
+C := CM(0&1); C2 := -C; R := REAL(C2); WRITE 6 IMAG(LOG(CM(-1&R)));
+C := CM(2&3); C2 := -C; WRITE 6 C2;
+V := 1&0; V2 := -V; WRITE 6 'VE' IMAG(LOG(CM(V2)));
+V := 0&1; V2 := -V; R := V2|1; WRITE 6 IMAG(LOG(CM(-1&R)));
+V := 2&3; V2 := -V; WRITE 6 V2;
+D := DA(1); E := -D; R := CONS(E); WRITE 6 'DA' IMAG(LOG(CM(-1&R)));
+D := 2+DA(1); E := -D; WRITE 6 E;
+Q := CD(1); QE := -Q; R := REAL(CONS(QE)); WRITE 6 'CD' IMAG(LOG(CM(-1&R)));
+R := IMAG(CONS(QE)); WRITE 6 IMAG(LOG(CM(-1&R)));
+A := 'S'; A := 0; A := -A; WRITE 6 'ANY' IMAG(LOG(CM(-1&A)));
+A := CM(0&1); A := -A; R := REAL(A); WRITE 6 IMAG(LOG(CM(-1&R)));
+A := CM(1&0); A := -A; WRITE 6 IMAG(LOG(A));
+A := 0&1; A := -A; R := A|1; WRITE 6 IMAG(LOG(CM(-1&R)));
+NG 0; NG 2;
+END;
+
+======= expect
+RE
+-3.141592653589793
+ 3.141592653589793
+ 3.141592653589793
+-3.000000000000000
+CM
+-3.141592653589793
+-3.141592653589793
+ ( -2.00000000     , -3.00000000     )
+VE
+-3.141592653589793
+-3.141592653589793
+  -2.000000      -3.000000
+DA
+ 3.141592653589793
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  -2.000000000000000       0   0
+     2  -1.000000000000000       1   1
+     ---------------------------------
+CD
+ 3.141592653589793
+ 3.141592653589793
+ANY
+-3.141592653589793
+-3.141592653589793
+-3.141592653589793
+-3.141592653589793
+-3.141592653589793
+-2.034443935795703

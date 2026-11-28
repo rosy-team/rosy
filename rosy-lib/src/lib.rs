@@ -80,6 +80,36 @@ impl ExpectReExt for f64 {
     }
 }
 
+/// `CM(X)`, `LO(X)` and `VE(X)` of an untyped cell already give a CM, LO or
+/// VE, but the transpiler unwraps any call with an untyped argument as if
+/// it gave a cell (`.expect_cm()`), so `CM(-1&Z)` on the dynamic path didn't
+/// compile (rosy-team/rosy#123 finding 60). On the plain value these are
+/// the value itself, like `expect_re` on an f64.
+pub trait ExpectLoExt {
+    fn expect_lo(self) -> anyhow::Result<bool>;
+}
+impl ExpectLoExt for bool {
+    fn expect_lo(self) -> anyhow::Result<bool> {
+        Ok(self)
+    }
+}
+pub trait ExpectCmExt {
+    fn expect_cm(self) -> anyhow::Result<CM>;
+}
+impl ExpectCmExt for CM {
+    fn expect_cm(self) -> anyhow::Result<CM> {
+        Ok(self)
+    }
+}
+pub trait ExpectVeExt {
+    fn expect_ve(self) -> anyhow::Result<VE>;
+}
+impl ExpectVeExt for VE {
+    fn expect_ve(self) -> anyhow::Result<VE> {
+        Ok(self)
+    }
+}
+
 pub trait LenExt {
     fn len(&self) -> usize;
 }

@@ -14,7 +14,6 @@ statements/core/memfre.rosy	dynamic	does not compile on the dynamic path (rosy-t
 statements/core/ranseed.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
 statements/core/reran.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
 statements/io/pwtime.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
-statements/io/write_cm_format.fox	dynamic	CM(x&y) of ANY cells does not compile on the dynamic path (no expect_cm on Complex; rosy-team/rosy#123 finding 7)
 statements/math/intpol.rosy	dynamic	an unsized (VE) variable starts as the real 0 in an ANY cell, so INTPOL finds no array to grow (rosy-team/rosy#123 finding 7)
 statements/math/lsline.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
 statements/math/rkco.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
