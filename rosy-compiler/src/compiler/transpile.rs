@@ -331,6 +331,9 @@ mod alias_tests {
         let copy = "rosy_lib::strict::element_copy(rosy_get(&(Z), I, \"Z\"), \"STCRE\", \"Z(I)\")";
         assert_eq!(elem.as_place(), format!("(*&mut {copy})"));
         assert_eq!(elem.as_mut_ref(), format!("&mut {copy}"));
+        assert_eq!(elem.as_mut_array_ref(), format!("&mut vec![{copy}]"));
+        assert_eq!(local.as_mut_array_ref(), "&mut X");
+        assert_eq!(arg.as_mut_array_ref(), "&mut *X");
         // Reading an element is unchanged.
         assert_eq!(elem.as_value(), "rosy_get(&(Z), I, \"Z\")");
     }
@@ -976,6 +979,18 @@ impl TranspilationOutput {
                     format!("&mut *{}", self.serialization)
                 }
             }
+        }
+    }
+
+    /// [`Self::as_mut_ref`] for an argument the procedure fills as an array
+    /// (POLVAL's and CPOLVAL's results): the copy of an element goes in as a
+    /// one-entry array, `&mut vec![copy]`, and is dropped with it.
+    pub fn as_mut_array_ref(&self) -> String {
+        match (&self.element, self.value_kind) {
+            (Some(element), ValueKind::Owned) => {
+                format!("&mut vec![{}]", element.copy_of(&self.serialization))
+            }
+            _ => self.as_mut_ref(),
         }
     }
 

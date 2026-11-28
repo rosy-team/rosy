@@ -1,0 +1,45 @@
+{ Plain destinations of CPUSEC, PWTIME, MEMALL and POLVAL must receive a
+  value, and array elements must not (rosy-team/rosy#123 finding 61).
+  C, T, M start at -1, -1, -7, so `C>(0-1)` etc. print TRUE only if the
+  procedure wrote them (CPU time, wall time and memory are never
+  negative); Z(1)..Z(3) keep 11, 12, 13 after CPUSEC, PWTIME, MEMALL and
+  a one-result POLVAL into Z(2), while POLVAL fills the whole array R
+  (3 and 4, overwriting -1).
+  Expected values: Intel COSY 10.2 on Metis running this program, checked
+  line by line; written in Rosy's layout (COSY adds a leading blank to a
+  real and pads TRUE: finding 16). }
+BEGIN;
+VARIABLE C 1; VARIABLE T 1; VARIABLE M 1; VARIABLE NM 1;
+VARIABLE P 100 2; VARIABLE A 1 2; VARIABLE R 1 2; VARIABLE Z 1 3;
+DAINI 3 2 0 NM;
+C := 0-1; T := 0-1; M := 0-7; Z(1) := 11; Z(2) := 12; Z(3) := 13;
+CPUSEC C; PWTIME T; MEMALL M;
+WRITE 6 'cpusec set' C>(0-1);
+WRITE 6 'pwtime set' T>(0-1);
+WRITE 6 'memall set' M>(0-7);
+CPUSEC Z(1); PWTIME Z(2); MEMALL Z(3);
+WRITE 6 'elems' Z(1) Z(2) Z(3);
+P(1) := 1+DA(1); P(2) := 1+DA(2); A(1) := 2; A(2) := 3;
+R(1) := 0-1; R(2) := 0-1;
+POLVAL 1 P 2 A 2 R 2; WRITE 6 'polval array' R(1) R(2);
+POLVAL 1 P 1 A 2 Z(2) 1; WRITE 6 'polval elem' Z(1) Z(2) Z(3);
+END;
+
+======= expect
+cpusec set
+TRUE
+pwtime set
+TRUE
+memall set
+TRUE
+elems
+ 11.00000000000000
+ 12.00000000000000
+ 13.00000000000000
+polval array
+ 3.000000000000000
+ 4.000000000000000
+polval elem
+ 11.00000000000000
+ 12.00000000000000
+ 13.00000000000000

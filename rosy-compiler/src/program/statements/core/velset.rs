@@ -115,18 +115,9 @@ impl Transpile for VelsetStatement {
         requested_variables.extend(value_output.requested_variables.iter().cloned());
 
         // COSY uses 1-indexed components; convert to 0-indexed for Rust.
-        // Local scope: owned Vec, needs &mut to borrow mutably.
-        // Arg/Higher scope: already &mut Vec, pass directly (auto-reborrows).
-        let var_scope = context
-            .variables
-            .get(&self.vector_ident.name)
-            .map(|v| v.scope.clone())
-            .unwrap_or(VariableScope::Local);
-        let mut_ref = match var_scope {
-            _ if vector_output.element.is_some() => vector_output.as_mut_ref(),
-            VariableScope::Local => format!("&mut {}", vec_name),
-            VariableScope::Arg | VariableScope::Higher => vec_name.clone(),
-        };
+        // `&mut V` for a local, `&mut *V` for a reference, a copy for an
+        // array element.
+        let mut_ref = vector_output.as_mut_ref();
         let serialization = format!(
             "*rosy_get_mut({mut_ref}, {comp}, \"{vec_name}\") = ({val}).into();",
             mut_ref = mut_ref,

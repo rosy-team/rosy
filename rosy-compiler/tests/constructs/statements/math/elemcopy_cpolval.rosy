@@ -1,0 +1,41 @@
+{ CPOLVAL into a complex DA array and into an element of one
+  (rosy-team/rosy#123 finding 61). Intel COSY 10.2 has no CPOLVAL
+  ("UNKNOWN COMMAND"), so the expected values are a hand computation:
+  with x1 = CD(1), x2 = CD(2), P(1) = x1+x2, P(2) = x2 evaluated at
+  A = (x1+x2, x1) give R(1) = (x1+x2) + x1 = 2 x1 + x2 and R(2) = x1.
+  An element as the result is a copy, as for every procedure in COSY,
+  so Z(1) and Z(2) keep the constants 3 and 4. }
+BEGIN;
+    DAINI 3 2 0 0;
+    VARIABLE (CD 2) P;
+    VARIABLE (CD 2) A;
+    VARIABLE (CD 2) R;
+    VARIABLE (CD 2) Z;
+    P(1) := CD(1) + CD(2);
+    P(2) := CD(2);
+    A(1) := CD(1) + CD(2);
+    A(2) := CD(1);
+    Z(1) := 3 + 0*CD(1);
+    Z(2) := 4 + 0*CD(1);
+    CPOLVAL 1 P 2 A 2 R 2;
+    WRITE 6 'cpolval' R(1) R(2);
+    CPOLVAL 1 P 1 A 2 Z(2) 1;
+    WRITE 6 'cpolval elem' Z(1) Z(2);
+END;
+
+======= expect
+cpolval
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  2.000000000000000      0.000000000000000       1   1 0
+     2  1.000000000000000      0.000000000000000       1   0 1
+                                      
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      0.000000000000000       1   1 0
+                                      
+cpolval elem
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  3.000000000000000      0.000000000000000       0   0 0
+                                      
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  4.000000000000000      0.000000000000000       0   0 0
+                                      

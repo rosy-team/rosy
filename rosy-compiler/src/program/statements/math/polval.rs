@@ -147,9 +147,9 @@ impl Transpile for PolvalStatement {
             .map_err(|e| add_context_to_all(e, "...while transpiling NR in POLVAL".to_string()))?;
         requested_variables.extend(nr_out.requested_variables.iter().cloned());
 
-        // Build a mutable reference to the result variable (a copy for an
-        // array element: COSY discards what POLVAL writes there).
-        let r_mut = r_out.as_mut_ref();
+        // Build a mutable reference to the result variable (for an array
+        // element, a one-entry copy: COSY discards what POLVAL writes there).
+        let r_mut = r_out.as_mut_array_ref();
 
         // Dispatch based on A's element type:
         //   DA-array  → DA→DA polynomial composition (map-composition path)
