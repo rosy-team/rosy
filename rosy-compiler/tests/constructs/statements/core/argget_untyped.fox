@@ -4,9 +4,7 @@ BEGIN;
   program path) is a non-empty string, and C held a real before. Before
   the fix the generated Rust did not compile.
   Expected values are Intel COSY 10.2's output for this program (probe
-  fx_typing_c5), written in Rosy's print layout (one leading blank
-  before a real, LO without COSY's blanks: finding 16); every value was
-  compared line by line. }
+  fx_typing_c5), line for line (trailing blanks aside). }
 VARIABLE A 200; VARIABLE B 200; VARIABLE C 200;
 ARGGET 7 A; WRITE 6 TYPE(A) A&'!' LENGTH(A);
 ARGGET 0 B; WRITE 6 TYPE(B);
@@ -17,11 +15,11 @@ END;
 ======= expect
  2.000000000000000
 !
- 0.000000000000000
- 2.000000000000000
+  0.000000000000000
+  2.000000000000000
 nonempty
 ?
- 0.000000000000000
+  0.000000000000000
 
 ======= fox
 BEGIN;
@@ -30,9 +28,7 @@ BEGIN;
   program path) is a non-empty string, and C held a real before. Before
   the fix the generated Rust did not compile.
   Expected values are Intel COSY 10.2's output for this program (probe
-  fx_typing_c5), written in Rosy's print layout (one leading blank
-  before a real, LO without COSY's blanks: finding 16); every value was
-  compared line by line. }
+  fx_typing_c5), line for line (trailing blanks aside). }
 VARIABLE A 200; VARIABLE B 200; VARIABLE C 200;
 ARGGET 7 A; WRITE 6 TYPE(A) A&'!' LENGTH(A);
 ARGGET 0 B; WRITE 6 TYPE(B);

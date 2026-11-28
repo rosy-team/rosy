@@ -13,7 +13,7 @@ END;
 ======= expect
  42.00000000000000
 hello
-TRUE
+ TRUE
 
 ======= fox
 BEGIN;

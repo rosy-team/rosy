@@ -20,7 +20,6 @@ num-complex = "0.4"
 rustc-hash = "2"
 rand = "0.9"
 libm = "0.2"
-memory-stats = "1"
 libc = "0.2.189"
 
 [[example]]

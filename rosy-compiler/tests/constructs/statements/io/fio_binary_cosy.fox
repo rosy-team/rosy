@@ -13,9 +13,7 @@
   known; part 3 writes the same values and compares the bytes with COSY's
   file.
   Expected output: Intel COSY 10.2 running this program (fox section),
-  written in Rosy's print layout; checked line by line against COSY's
-  output, every value agrees and the only difference is layout: the
-  leading blank of reals and LO (finding 16). }
+  line for line (trailing blanks aside; cosy_bin/ next to the program). }
 BEGIN;
 VARIABLE A 400; VARIABLE I 1;
 VARIABLE X 1; VARIABLE L 1; VARIABLE C 2; VARIABLE V 10; VARIABLE S 80;
@@ -56,25 +54,25 @@ END;
 
 ======= expect
 part 1: untyped cells
- 1.000000000000000
- 1.500000000000000
- 1.000000000000000
--.3333333333333333
- 3.000000000000000
-FALSE
- 3.000000000000000
-TRUE
- 4.000000000000000
+  1.000000000000000
+  1.500000000000000
+  1.000000000000000
+ -.3333333333333333
+  3.000000000000000
+ FALSE
+  3.000000000000000
+ TRUE
+  4.000000000000000
  ( -1.50000000     , -2.00000000     )
- 5.000000000000000
+  5.000000000000000
    10.00000      -20.00000      0.1250000
- 2.000000000000000
+  2.000000000000000
 AbC d
- 2.000000000000000
+  2.000000000000000
 
- 2.000000000000000
+  2.000000000000000
 it's "q"
- 8.000000000000000
+  8.000000000000000
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.500000000000000       0   0 0  0
      2   2.000000000000000       1   1 0  0
@@ -82,14 +80,14 @@ it's "q"
      4   7.000000000000000       2   0 1  1
      5  -.2500000000000000       3   0 0  3
      --------------------------------------
- 8.000000000000000
+  8.000000000000000
      ALL COMPONENTS ZERO
      -------------------
- 8.000000000000000
+  8.000000000000000
      I  COEFFICIENT            ORDER EXPONENTS
      1   4.000000000000000       0   0 0  0
      --------------------------------------
- 9.000000000000000
+  9.000000000000000
      I  COEFFICIENTS                           ORDER EXPONENTS
      1  1.500000000000000      0.000000000000000       0   0 0  0
      2  2.000000000000000      0.000000000000000       1   1 0  0
@@ -97,10 +95,10 @@ it's "q"
      4 0.5000000000000000     -1.000000000000000       2   1 0  1
 
 part 2: typed cells
- 1.500000000000000
--.3333333333333333
-FALSE
-TRUE
+  1.500000000000000
+ -.3333333333333333
+ FALSE
+ TRUE
  ( -1.50000000     , -2.00000000     )
    10.00000      -20.00000      0.1250000
 <AbC d>
@@ -144,9 +142,7 @@ same bytes as COSY
   known; part 3 writes the same values and compares the bytes with COSY's
   file.
   Expected output: Intel COSY 10.2 running this program (fox section),
-  written in Rosy's print layout; checked line by line against COSY's
-  output, every value agrees and the only difference is layout: the
-  leading blank of reals and LO (finding 16). }
+  line for line (trailing blanks aside; cosy_bin/ next to the program). }
 BEGIN;
 VARIABLE A 400; VARIABLE I 1;
 VARIABLE X 1; VARIABLE L 1; VARIABLE C 2; VARIABLE V 10; VARIABLE S 80;

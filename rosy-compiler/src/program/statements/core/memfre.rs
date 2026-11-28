@@ -1,8 +1,10 @@
 //! # MEMFRE Statement
 //!
-//! Returns the total amount of COSY memory that is currently still available.
-//! In Rosy (Rust), there is no COSY memory pool — Rust's allocator manages memory
-//! automatically, so this always returns `f64::MAX` to indicate effectively unlimited memory.
+//! In COSY, the number of free words in its memory pool. Rosy has no COSY
+//! memory pool, so MEMFRE always gives `isize::MAX` (9.2E18): a program's
+//! "is there room?" test passes, and the number can't pass for a reading.
+//! The first MEMALL or MEMFRE prints a one-time warning to stderr
+//! (rosy-team/rosy#123 finding 25; `rosy_lib::core::memory`).
 //!
 //! ## Syntax
 //!
@@ -80,7 +82,7 @@ impl Transpile for MemfreStatement {
         };
 
         // Approximate "available budget" as isize::MAX minus current physical usage.
-        // Falls back to f64::MAX if the platform does not support the query.
+        // Always isize::MAX: Rosy has no COSY memory pool.
         let serialization = format!("{}{} = rosy_memfre();", dereference, output.serialization);
 
         Ok(TranspilationOutput {
