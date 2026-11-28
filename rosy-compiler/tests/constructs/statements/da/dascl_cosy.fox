@@ -4,8 +4,7 @@
   finding 36: the form did not parse; Rosy's DASCL da_var scalar, which
   multiplies the whole DA, stays for .rosy files).
   Reference: Intel COSY 10.2 prints exactly this (probe
-  fx_daforms_c_scl.fox; this file is that program), reals in Rosy's
-  layout (finding 16).
+  fx_daforms_c_scl.fox; this file is that program).
   By hand, F = 2 + 3x1 + 5x1^2x2 + x2x3 - 4x3^3:
     i=1, a=2: 2 + 6x1 + 20x1^2x2 + x2x3 - 4x3^3;
     i=3 (= nv), a=-1: x2x3 -> -x2x3, -4x3^3 -> 4x3^3;
@@ -129,7 +128,7 @@ SAME
      2   7.000000000000000       1   0 1  0
      --------------------------------------
 ELEM
- 8.000000000000000
+  8.000000000000000
 PROC
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       1   1 0  0
@@ -146,4 +145,3 @@ EPSDROP
      1   1.000000000000000       0   0 0  0
      2  0.1000000000000000E-03   2   1 0  1
      --------------------------------------
-
