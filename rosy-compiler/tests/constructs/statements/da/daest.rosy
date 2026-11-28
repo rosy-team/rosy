@@ -1,3 +1,13 @@
+{
+  DAEST A 0 2 R for A = x1 + 2x1x2 + 3x2^2: order norms 1 and 5, so the
+  least-squares line through (1, log 1), (2, log 5) gives R = exp(log 5)
+  (rosy-team/rosy#123 finding 37; see daest_cosy.fox). Hand computation
+  of COSY's formula in IEEE double: 5.000000000000005 (LSLINE's b =
+  5 log 5 - 6 log 5 loses the last digits). Intel COSY 10.2 prints
+  4.999999999999999 (the fox section, probe fx_normal_daest_old.fox; its
+  build fuses LSLINE's multiply-adds). The old expected value, exactly
+  5, was Rosy's exact order-2 norm.
+}
 BEGIN;
     DAINI 3 2 0 0;
     VARIABLE (DA 1) A;
@@ -9,7 +19,7 @@ BEGIN;
 END;
 
 ======= expect
- 5.000000000000000
+ 5.000000000000005
 daest ok
 
 ======= fox
