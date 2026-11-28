@@ -1,23 +1,198 @@
+{
+  CDNF with typed variables (VARIABLE (CD) A ...), COSY's argument list:
+  CDNF A MU1 MU2 MU3 IRES 3 NRES B. Each monomial of A, exponents
+  n1..n6, is multiplied by 1/(1 - exp(i*phi)), phi = (n1-n2)*MU1 +
+  (n3-n4)*MU2 + (n5-n6)*MU3; it is dropped when |1 - exp(i*phi)| is below
+  DAEPS, or when (n1-n2, n3-n4, n5-n6) is one of the first NRES triplets
+  of IRES (COSY 10.2, mpi_dafox.f SUBROUTINE CDNF). rosy-team/rosy#123
+  finding 58: Rosy divided by exp(i*phi) - exp(+-i*MU_j), which drops x1
+  and gives x2 -4.0104i (COSY 0.5 - 7.9896i), and took a vector of
+  dimensions where COSY takes the real 3. The old version of this case
+  expected an empty listing for A = x1, tune pi/4.
+  Reference: X1, GENERIC, SMALLMU1, COMBO and ARR2 are Intel COSY 10.2
+  (the fox section, probe fx_normal_cdnf3.fox): e.g. X1 = 1/(1 - e^{i pi/4})
+  = 0.5 + 1.207106781186548i. All values are also the hand computation of
+  the formula above in IEEE double, the Fortran's operation order
+  (CCRI = 1-cos phi, CCII = -sin phi, coefficient times (CCRI - i CCII)/
+  (CCRI^2 + CCII^2)); every printed value equals it to all 16 digits.
+  COSY's own digits differ in the last place on 6 lines of SMALLMU1/COMBO
+  (relative 4.4e-16 at most: its cos/sin), so these lines show the hand
+  values. The constant, x1x2 and x1^2 x4 (phi = 0) are dropped; COMBO's
+  x1^2 x4 has phi = -1e-9 and stays (about -1e9 i).
+  RES1, RES2, RES2D, ARR1: COSY's CDNF stops for any NRES > 0 (its loop
+  reads IRES through a memory address, "VARIABLE 450836 HAS WRONG TYPE"),
+  so these are hand values: the GENERIC terms minus the listed triplets.
+  RES = (1,0,0),(0,1,-1): NRES 1 drops x1; NRES 2 also drops x3x6. The
+  2-D array R2(3,2) gives triplet I = R2(1..3, I): (0,-1,0) drops x4,
+  (0,1,-1) x3x6 (reading it row by row would drop neither). ARR1/ARR2: a
+  CD array is treated element by element with the same factor (a Rosy
+  extension; ARR2 is checked against COSY on a plain CD).
+}
 BEGIN;
-    { CDNF: Solve homological equation 1/(1-exp(:f2:)) }
-    VARIABLE (CD 1) A;
-    VARIABLE (CD 1) R;
-    VARIABLE (VE) resonances;
-    VARIABLE (VE) res_dims;
-    VARIABLE (DA 1) rp;
-    DAINI 3 4 0 0;
-
-    A(1) := CD(1);
-    resonances := 0&0&0;
-    res_dims := 0&0&0;
-
-    CDNF A 0.7853981633974483 0.0 0.0 resonances res_dims 0 R;
-
-    rp(1) := REAL(R(1));
-    DAPRV rp 1 4 4 6;
-    WRITE 6 'cdnf ok';
+VARIABLE (RE) NM; VARIABLE (CD) A; VARIABLE (CD) Q; VARIABLE (CD) X;
+VARIABLE (VE) RES; VARIABLE (RE 3 4) R2; VARIABLE (RE) RD; VARIABLE (RE) NR;
+VARIABLE (CD 2) AA; VARIABLE (CD 2) QQ;
+PROCEDURE SHOW L T1 T2 T3;
+  CDNF A T1 T2 T3 RES RD NR Q;
+  WRITE 6 L Q;
+ENDPROCEDURE;
+DAINI 3 6 0 NM;
+X := CD(1);
+RES := 1&0&0&0&1&-1;
+CDNF X 0.7853981633974483 0 0 RES 3 0 Q;
+WRITE 6 'X1' Q;
+A := 2 + CD(1) + 3*CD(2) + CD(3) + CD(4);
+A := A + CD(5) + CD(6) + CD(1)*CD(2) + CD(1)*CD(1);
+A := A + CD(1)*CD(3) + CD(2)*CD(4) + CD(1)*CD(1)*CD(4);
+A := A + CD(3)*CD(6) + CD(1)*CD(1)*CD(1);
+A := A + CD(1)*CD(1)*CD(5) + CD(2)*CD(3)*CD(6);
+RD := 3; NR := 0;
+SHOW 'GENERIC' 0.125 0.25 0.375;
+SHOW 'SMALLMU1' 1E-5 0.3 2;
+SHOW 'COMBO' 0.2 0.4+1E-9 0.7;
+NR := 1;
+SHOW 'RES1' 0.125 0.25 0.375;
+NR := 2;
+SHOW 'RES2' 0.125 0.25 0.375;
+R2(1,1) := 0; R2(2,1) := -1; R2(3,1) := 0;
+R2(1,2) := 0; R2(2,2) := 1; R2(3,2) := -1;
+CDNF A 0.125 0.25 0.375 R2 3 2 Q;
+WRITE 6 'RES2D' Q;
+AA(1) := X; AA(2) := CD(2) + CD(3);
+CDNF AA 0.7853981633974483 0.25 0 RES 3 0 QQ;
+WRITE 6 'ARR1' QQ(1) 'ARR2' QQ(2);
 END;
 
 ======= expect
- ------------------------------------------------------------------------------
-cdnf ok
+X1
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1 0.5000000000000000      1.207106781186548       1   1 0  0 0  0 0
+
+GENERIC
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1 0.5000000000000030      7.989580619650148       1   1 0  0 0  0 0
+     2  1.500000000000009     -23.96874185895044       1   0 1  0 0  0 0
+     3 0.5000000000000008      3.979144932933505       1   0 0  1 0  0 0
+     4 0.5000000000000008     -3.979144932933505       1   0 0  0 1  0 0
+     5 0.5000000000000000      2.635343178383417       1   0 0  0 0  1 0
+     6 0.5000000000000000     -2.635343178383417       1   0 0  0 0  0 1
+     7 0.5000000000000008      3.979144932933505       2   2 0  0 0  0 0
+     8 0.5000000000000000      2.635343178383417       2   1 0  1 0  0 0
+     9 0.5000000000000000     -2.635343178383417       2   0 1  0 1  0 0
+    10 0.5000000000000030     -7.989580619650148       2   0 0  1 0  0 1
+    11 0.5000000000000000      2.635343178383417       3   3 0  0 0  0 0
+    12 0.4999999999999998      1.547574397675834       3   2 0  0 0  1 0
+    13 0.5000000000000008     -3.979144932933505       3   0 1  1 0  0 1
+
+SMALLMU1
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1 0.5000000413743522      99999.99999916667       1   1 0  0 0  0 0
+     2  1.500000124123056     -299999.9999975000       1   0 1  0 0  0 0
+     3 0.5000000000000004      3.308295752794975       1   0 0  1 0  0 0
+     4 0.5000000000000004     -3.308295752794975       1   0 0  0 1  0 0
+     5 0.5000000000000000     0.3210463079671654       1   0 0  0 0  1 0
+     6 0.5000000000000000     -.3210463079671654       1   0 0  0 0  0 1
+     7 0.5000000413868522      49999.99999833333       2   2 0  0 0  0 0
+     8 0.5000000000000007      3.308183808290550       2   1 0  1 0  0 0
+     9 0.5000000000000007     -3.308183808290550       2   0 1  0 1  0 0
+    10 0.5000000000000000     -.4392388922760059       2   0 0  1 0  0 1
+    11 0.5000000414076854      33333.33333083333       3   3 0  0 0  0 0
+    12 0.4999999999999996     -3.308519664026034       3   2 0  0 1  0 0
+    13 0.4999999999999999     0.3210392465978684       3   2 0  0 0  1 0
+    14 0.5000000000000001     -.4392344629874162       3   0 1  1 0  0 1
+
+COMBO
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1 0.5000000000000002      4.983322211629620       1   1 0  0 0  0 0
+     2  1.500000000000001     -14.94996663488886       1   0 1  0 0  0 0
+     3 0.5000000000000000      2.466577431459442       1   0 0  1 0  0 0
+     4 0.5000000000000000     -2.466577431459442       1   0 0  0 1  0 0
+     5 0.4999999999999999      1.369756079541892       1   0 0  0 0  1 0
+     6 0.4999999999999999     -1.369756079541892       1   0 0  0 0  0 1
+     7 0.4999999999999998      2.466577437793447       2   2 0  0 0  0 0
+     8 0.4999999999999999      1.616364069020281       2   1 0  1 0  0 0
+     9 0.4999999999999999     -1.616364069020281       2   0 1  0 1  0 0
+    10 0.4999999999999999     -3.308295763989797       2   0 0  1 0  0 1
+    11 0.5000000000000000      1.616364071882913       3   3 0  0 0  0 0
+    12  0.000000000000000     -999999972.7707809       3   2 0  0 1  0 0
+    13 0.5000000000000000     0.8155207118831321       3   2 0  0 0  1 0
+    14 0.5000000000000001     -1.958158686407355       3   0 1  1 0  0 1
+
+RES1
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.500000000000009     -23.96874185895044       1   0 1  0 0  0 0
+     2 0.5000000000000008      3.979144932933505       1   0 0  1 0  0 0
+     3 0.5000000000000008     -3.979144932933505       1   0 0  0 1  0 0
+     4 0.5000000000000000      2.635343178383417       1   0 0  0 0  1 0
+     5 0.5000000000000000     -2.635343178383417       1   0 0  0 0  0 1
+     6 0.5000000000000008      3.979144932933505       2   2 0  0 0  0 0
+     7 0.5000000000000000      2.635343178383417       2   1 0  1 0  0 0
+     8 0.5000000000000000     -2.635343178383417       2   0 1  0 1  0 0
+     9 0.5000000000000030     -7.989580619650148       2   0 0  1 0  0 1
+    10 0.5000000000000000      2.635343178383417       3   3 0  0 0  0 0
+    11 0.4999999999999998      1.547574397675834       3   2 0  0 0  1 0
+    12 0.5000000000000008     -3.979144932933505       3   0 1  1 0  0 1
+
+RES2
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.500000000000009     -23.96874185895044       1   0 1  0 0  0 0
+     2 0.5000000000000008      3.979144932933505       1   0 0  1 0  0 0
+     3 0.5000000000000008     -3.979144932933505       1   0 0  0 1  0 0
+     4 0.5000000000000000      2.635343178383417       1   0 0  0 0  1 0
+     5 0.5000000000000000     -2.635343178383417       1   0 0  0 0  0 1
+     6 0.5000000000000008      3.979144932933505       2   2 0  0 0  0 0
+     7 0.5000000000000000      2.635343178383417       2   1 0  1 0  0 0
+     8 0.5000000000000000     -2.635343178383417       2   0 1  0 1  0 0
+     9 0.5000000000000000      2.635343178383417       3   3 0  0 0  0 0
+    10 0.4999999999999998      1.547574397675834       3   2 0  0 0  1 0
+    11 0.5000000000000008     -3.979144932933505       3   0 1  1 0  0 1
+
+RES2D
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1 0.5000000000000030      7.989580619650148       1   1 0  0 0  0 0
+     2  1.500000000000009     -23.96874185895044       1   0 1  0 0  0 0
+     3 0.5000000000000008      3.979144932933505       1   0 0  1 0  0 0
+     4 0.5000000000000000      2.635343178383417       1   0 0  0 0  1 0
+     5 0.5000000000000000     -2.635343178383417       1   0 0  0 0  0 1
+     6 0.5000000000000008      3.979144932933505       2   2 0  0 0  0 0
+     7 0.5000000000000000      2.635343178383417       2   1 0  1 0  0 0
+     8 0.5000000000000000     -2.635343178383417       2   0 1  0 1  0 0
+     9 0.5000000000000000      2.635343178383417       3   3 0  0 0  0 0
+    10 0.4999999999999998      1.547574397675834       3   2 0  0 0  1 0
+    11 0.5000000000000008     -3.979144932933505       3   0 1  1 0  0 1
+
+ARR1
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1 0.5000000000000000      1.207106781186548       1   1 0  0 0  0 0
+
+ARR2
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1 0.5000000000000000     -1.207106781186548       1   0 1  0 0  0 0
+     2 0.5000000000000008      3.979144932933505       1   0 0  1 0  0 0
+
+======= fox
+BEGIN;
+VARIABLE NM 1; VARIABLE A 2000; VARIABLE Q 2000; VARIABLE X 2000;
+VARIABLE RES 1 10; VARIABLE RD 1; VARIABLE NR 1;
+PROCEDURE SHOW L T1 T2 T3;
+  CDNF A T1 T2 T3 RES RD NR Q;
+  WRITE 6 L Q;
+ENDPROCEDURE;
+DAINI 3 6 0 NM;
+X := CD(1);
+RES(1) := 1; RES(2) := 0; RES(3) := 0; RES(4) := 0; RES(5) := 1; RES(6) := -1;
+CDNF X 0.7853981633974483 0 0 RES 3 0 Q;
+WRITE 6 'X1' Q;
+A := 2 + CD(1) + 3*CD(2) + CD(3) + CD(4);
+A := A + CD(5) + CD(6) + CD(1)*CD(2) + CD(1)*CD(1);
+A := A + CD(1)*CD(3) + CD(2)*CD(4) + CD(1)*CD(1)*CD(4);
+A := A + CD(3)*CD(6) + CD(1)*CD(1)*CD(1);
+A := A + CD(1)*CD(1)*CD(5) + CD(2)*CD(3)*CD(6);
+RD := 3; NR := 0;
+SHOW 'GENERIC' 0.125 0.25 0.375;
+SHOW 'SMALLMU1' 1E-5 0.3 2;
+SHOW 'COMBO' 0.2 0.4+1E-9 0.7;
+X := CD(2) + CD(3);
+CDNF X 0.7853981633974483 0.25 0 RES 3 0 Q;
+WRITE 6 'ARR2' Q;
+END;

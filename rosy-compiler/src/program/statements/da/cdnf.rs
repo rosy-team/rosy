@@ -1,13 +1,17 @@
 //! # CDNF Statement (Complex DA Normal Form — Homological Equation)
 //!
-//! Applies the resolvent operator 1/(1-exp(:f2:)) to a CD vector in Floquet
-//! variables, solving the homological equation for normal form analysis.
-//! Resonant terms (small denominators or matching the resonance list) are zeroed.
+//! Applies the resolvent operator 1/(1-exp(:f2:)) to a CD in Floquet
+//! variables, solving the homological equation for normal form analysis:
+//! each monomial is multiplied by 1/(1 - exp(i*phi)), phi = (n1-n2)*tune1 +
+//! (n3-n4)*tune2 + (n5-n6)*tune3. Resonant terms (a denominator below the DA
+//! epsilon, or a triplet (n1-n2, n3-n4, n5-n6) in the resonance list) are
+//! dropped. COSY's argument list: the resonance array holds `n_res`
+//! triplets, and `first_dim` is its first dimension, which must be 3.
 //!
 //! ## Syntax
 //!
 //! ```text
-//! CDNF input tune1 tune2 tune3 resonances res_dims n_res result;
+//! CDNF input tune1 tune2 tune3 resonances first_dim n_res result;
 //! ```
 //!
 //! ## Example
@@ -27,7 +31,7 @@ use crate::{
     },
 };
 
-/// AST node for `CDNF input t1 t2 t3 resonances res_dims n_res result;`.
+/// AST node for `CDNF input t1 t2 t3 resonances first_dim n_res result;`.
 #[derive(Debug)]
 pub struct CdnfStatement {
     pub input: Expr,
@@ -35,7 +39,7 @@ pub struct CdnfStatement {
     pub tune2: Expr,
     pub tune3: Expr,
     pub resonances: Expr,
-    pub res_dims: Expr,
+    pub first_dim: Expr,
     pub n_res: Expr,
     pub result: Expr,
 }
@@ -70,9 +74,9 @@ impl FromRule for CdnfStatement {
             .context("Failed to build resonances expression in CDNF")?
             .ok_or_else(|| anyhow::anyhow!("Expected resonances expression in CDNF"))?;
 
-        let res_dims = Expr::from_rule(inner.next().context("Missing res_dims in CDNF")?)
-            .context("Failed to build res_dims expression in CDNF")?
-            .ok_or_else(|| anyhow::anyhow!("Expected res_dims expression in CDNF"))?;
+        let first_dim = Expr::from_rule(inner.next().context("Missing first_dim in CDNF")?)
+            .context("Failed to build first_dim expression in CDNF")?
+            .ok_or_else(|| anyhow::anyhow!("Expected first_dim expression in CDNF"))?;
 
         let n_res = Expr::from_rule(inner.next().context("Missing n_res in CDNF")?)
             .context("Failed to build n_res expression in CDNF")?
@@ -88,7 +92,7 @@ impl FromRule for CdnfStatement {
             tune2,
             tune3,
             resonances,
-            res_dims,
+            first_dim,
             n_res,
             result,
         }))
@@ -131,8 +135,8 @@ impl Transpile for CdnfStatement {
         })?;
         requested_variables.extend(res_output.requested_variables.iter().cloned());
 
-        let dims_output = self.res_dims.transpile(context).map_err(|e| {
-            add_context_to_all(e, "...while transpiling res_dims in CDNF".to_string())
+        let dims_output = self.first_dim.transpile(context).map_err(|e| {
+            add_context_to_all(e, "...while transpiling first_dim in CDNF".to_string())
         })?;
         requested_variables.extend(dims_output.requested_variables.iter().cloned());
 
@@ -150,13 +154,13 @@ impl Transpile for CdnfStatement {
         let result_ref = result_output.as_mut_ref();
 
         let serialization = format!(
-            "rosy_lib::core::da_ops::rosy_cdnf({}, {}, {}, {}, {}, {}, rosy_as_usize(&({})), {})?;",
+            "rosy_lib::core::da_ops::rosy_cdnf({}, {}, {}, {}, {}, {}, {}, {})?;",
             input_output.as_ref(),
             t1_output.as_value(),
             t2_output.as_value(),
             t3_output.as_value(),
             res_output.as_ref(),
-            dims_output.as_ref(),
+            dims_output.as_value(),
             nres_output.as_value(),
             result_ref,
         );

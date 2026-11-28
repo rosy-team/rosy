@@ -85,6 +85,19 @@ impl PolvalAnySrc for Vec<Vec<f64>> {
     }
 }
 
+// Typed CM and CD argument arrays (COSY: the result has the arguments'
+// type). rosy-team/rosy#123 finding 37.
+impl PolvalAnySrc for Vec<num_complex::Complex64> {
+    fn polval_any_cells(&self) -> Vec<RosyValue> {
+        self.iter().copied().map(RosyValue::CM).collect()
+    }
+}
+impl PolvalAnySrc for Vec<CD> {
+    fn polval_any_cells(&self) -> Vec<RosyValue> {
+        self.iter().cloned().map(RosyValue::CD).collect()
+    }
+}
+
 pub trait PolvalAnyDst {
     fn store_polval_any(&mut self, v: Vec<RosyValue>) -> Result<()>;
 }
@@ -149,6 +162,28 @@ impl PolvalAnyDst for Vec<f64> {
         Ok(())
     }
 }
+impl PolvalAnyDst for Vec<num_complex::Complex64> {
+    fn store_polval_any(&mut self, v: Vec<RosyValue>) -> Result<()> {
+        if v.len() > self.len() {
+            self.resize(v.len(), num_complex::Complex64::new(0.0, 0.0));
+        }
+        for (i, x) in v.into_iter().enumerate() {
+            self[i] = x.expect_cm()?;
+        }
+        Ok(())
+    }
+}
+impl PolvalAnyDst for Vec<CD> {
+    fn store_polval_any(&mut self, v: Vec<RosyValue>) -> Result<()> {
+        if v.len() > self.len() {
+            self.resize(v.len(), CD::zero());
+        }
+        for (i, x) in v.into_iter().enumerate() {
+            self[i] = x.expect_cd()?;
+        }
+        Ok(())
+    }
+}
 impl PolvalAnyDst for Vec<Vec<f64>> {
     fn store_polval_any(&mut self, v: Vec<RosyValue>) -> Result<()> {
         *self = v
@@ -197,7 +232,21 @@ pub fn rosy_polval_any(
     if p_cells.iter().any(rosy_value_is_cd) || a_cells.iter().any(rosy_value_is_cd) {
         let mut out: Vec<CD> = Vec::new();
         rosy_polval_cd(lv, &p_cells, np, &a_cells, na, &mut out, nr)?;
-        r_array.store_polval_any(out.into_iter().map(RosyValue::CD).collect())?;
+        // COSY's result has the arguments' type: complex numbers (CM) in,
+        // complex numbers out (COSY 10.2 POLVAL, NTA = NCM: CMCOP into the
+        // results). Rosy returned CDs (rosy-team/rosy#123 finding 37).
+        let cm_args = matches!(a_cells.first(), Some(RosyValue::CM(_)));
+        let results = out
+            .into_iter()
+            .map(|cd| {
+                if cm_args {
+                    RosyValue::CM(cd.constant_part())
+                } else {
+                    RosyValue::CD(cd)
+                }
+            })
+            .collect();
+        r_array.store_polval_any(results)?;
         return Ok(());
     }
     match a_cells.first() {

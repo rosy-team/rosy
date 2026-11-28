@@ -144,7 +144,7 @@ impl Transpile for DAInitStatement {
 
         // Base: init DA and capture monomial count
         let mut serialization = format!(
-            "taylor::cleanup_taylor();\n\t\tlet __daini_nm = taylor::init_taylor(rosy_as_u32(&({})), rosy_as_usize(&({})))?;",
+            "taylor::cleanup_taylor();\n\t\trosy_lib::taylor::config::note_daini();\n\t\tlet __daini_nm = taylor::init_taylor(rosy_as_u32(&({})), rosy_as_usize(&({})))?;",
             order_output.as_value(),
             num_vars_output.as_value()
         );
