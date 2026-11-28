@@ -1,12 +1,35 @@
+{ MEMDPV can't dump COSY's memory pool in Rosy (rosy-team/rosy#123 finding
+  25). COSY writes a `** FOXDMP ** DUMP OF INA ...` block for the variable
+  on the unit; Rosy used to print `MEMDPV: 42.0` to stderr and nothing on
+  the unit. Now it writes one line naming the procedure as unsupported to
+  the unit it was given: the screen (6) or an open file, read back here.
+  Expected: Rosy's documented text (rosy_lib::core::memory), not COSY's
+  dump, by design. Lines before and after show nothing else is written. }
 BEGIN;
     VARIABLE (RE) X;
+    VARIABLE (ST) L;
     X := 42;
+    WRITE 6 'before';
     MEMDPV 6 X;
-    WRITE 6 'memdpv ok';
+    WRITE 6 'after';
+    OPENF 31 'memdpv_tmp.dat' 'UNKNOWN';
+    WRITE 31 'first';
+    MEMDPV 31 X;
+    WRITE 31 'last';
+    REWF 31;
+    READS 31 L; WRITE 6 L;
+    READS 31 L; WRITE 6 L;
+    READS 31 L; WRITE 6 L;
+    CLOSEF 31;
 END;
 
 ======= expect
-memdpv ok
+before
+MEMDPV is not supported in Rosy (no COSY memory pool to dump)
+after
+first
+MEMDPV is not supported in Rosy (no COSY memory pool to dump)
+last
 
 ======= fox
 BEGIN;

@@ -1,22 +1,37 @@
+{ MEMALL has no meaning in Rosy (rosy-team/rosy#123 finding 25): COSY gives
+  the words in use in its memory pool (Intel COSY 10.2: 100034 for the fox
+  program below), Rosy has no such pool and always gives 0, plus a one-time
+  warning on stderr, instead of the process's resident bytes it used to
+  return (1884160, a plausible-looking number). Expected: Rosy's documented
+  value (rosy_lib::core::memory), not COSY's, by design; MEMALL + MEMFRE is
+  isize::MAX (9223372036854775807 rounds to the double 2^63). Also through
+  a procedure argument. }
 BEGIN;
     VARIABLE (RE) M;
+    VARIABLE (RE) F;
+    PROCEDURE GET A;
+        MEMALL A;
+    ENDPROCEDURE;
     MEMALL M;
-    IF M >= 0;
-        WRITE 6 'memall ok';
-    ENDIF;
+    WRITE 6 M;
+    MEMFRE F;
+    WRITE 6 M+F;
+    M := 7;
+    GET M;
+    WRITE 6 M;
 END;
 
 ======= expect
-memall ok
+0.000000000000000
+ 0.9223372036854776E+019
+  0.000000000000000
 
 ======= fox
 BEGIN;
 PROCEDURE RUN;
     VARIABLE M 1;
     MEMALL M;
-    IF M >= 0;
-        WRITE 6 'memall ok';
-    ENDIF;
+    WRITE 6 M;
 ENDPROCEDURE;
 RUN;
 END;
