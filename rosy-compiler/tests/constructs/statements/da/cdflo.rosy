@@ -15,23 +15,17 @@ BEGIN;
 END;
 
 ======= expect
-   2.718282     100000
+   2.718281828459     1
  ------------------------------------------------------------------------------
 cdflo ok
 
 ======= fox
 BEGIN;
-PROCEDURE RUN;
-    VARIABLE NM 1;
-    VARIABLE rhs 2000 1;
-    VARIABLE ic 2000;
-    VARIABLE result 2000;
-    DAINI 3 1 0 NM;
-    rhs(1) := DA(1);
-    ic := DA(1);
-    DAFLO rhs ic result 1;
-    WRITE 6 result;
-    WRITE 6 'cdflo ok';
-ENDPROCEDURE;
-RUN;
+VARIABLE NM 1; VARIABLE RHS 2000 1; VARIABLE IC 2000; VARIABLE RES 2000; VARIABLE RP 2000 1;
+DAINI 3 1 0 NM;
+RHS(1) := CD(1); IC := CD(1);
+CDFLO RHS IC RES 1;
+RP(1) := REAL(RES);
+DAPRV RP 1 1 1 6;
+WRITE 6 'cdflo ok';
 END;

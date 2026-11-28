@@ -18,35 +18,24 @@ BEGIN;
 END;
 
 ======= expect
-  0.5403023     100000
-  0.8414710     010000
+  0.5403023058681     10
+  0.8414709848079     01
  ------------------------------------------------------------------------------
 ---
-  0.5403023    -0.8414710     100000
-  0.8414710     0.5403023     010000
+  0.5403023058681    -0.8414709848079     10
+  0.8414709848079     0.5403023058681     01
  ------------------------------------------------------------------------------
 daflo ok
 
 ======= fox
 BEGIN;
-PROCEDURE RUN;
-    VARIABLE NM 1;
-    VARIABLE rhs 2000 2;
-    VARIABLE ic 2000;
-    VARIABLE result 2000;
-    DAINI 5 2 0 NM;
-    rhs(1) := DA(2);
-    rhs(2) := -1*DA(1);
-    { Component 1: ic = x1 }
-    ic := DA(1);
-    DAFLO rhs ic result 2;
-    WRITE 6 result;
-    WRITE 6 '---';
-    { Component 2: ic = x2 }
-    ic := DA(2);
-    DAFLO rhs ic result 2;
-    WRITE 6 result;
-    WRITE 6 'daflo ok';
-ENDPROCEDURE;
-RUN;
+VARIABLE NM 1; VARIABLE RHS 2000 2; VARIABLE IC 2000; VARIABLE RES 2000; VARIABLE R 2000 2;
+DAINI 5 2 0 NM;
+RHS(1) := DA(2); RHS(2) := -1*DA(1);
+IC := DA(1); DAFLO RHS IC RES 2; R(1) := RES;
+IC := DA(2); DAFLO RHS IC RES 2; R(2) := RES;
+DAPRV R 1 2 2 6;
+WRITE 6 '---';
+DAPRV R 2 2 2 6;
+WRITE 6 'daflo ok';
 END;

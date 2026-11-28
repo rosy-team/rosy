@@ -19,16 +19,16 @@ use crate::taylor::{DA, cosy_display_rank, get_config, get_runtime};
 pub fn rosy_daprv(
     array: &impl crate::AsDaRef,
     num_components: impl crate::IntoF64,
-    _max_vars: impl crate::IntoF64,
+    max_vars: impl crate::IntoF64,
     current_vars: impl crate::IntoF64,
     unit: impl crate::AsF64,
 ) -> Result<()> {
     let array = array.as_da_vec();
-    let num_components = crate::rosy_as_usize(&num_components.into_f64());
-    let _max_vars = crate::rosy_as_usize(&_max_vars.into_f64());
-    let current_vars = crate::rosy_as_usize(&current_vars.into_f64());
+    let num_components = num_components.into_f64().round().max(0.0) as usize;
+    let mp = max_vars.into_f64().round() as i64;
+    let np = current_vars.into_f64().round() as i64;
     let unit = crate::rosy_as_u64(&unit);
-    let output = format_daprv(&array, num_components, _max_vars, current_vars)?;
+    let output = format_daprv(&array, num_components, mp, np)?;
 
     if unit == 6 {
         crate::output::write_stdout(&output);
@@ -43,88 +43,112 @@ pub fn rosy_daprv(
     Ok(())
 }
 
-/// Format DAPRV output in COSY INFINITY-compatible format.
-///
-/// COSY format (one row per monomial):
-///   - No header line
-///   - One 14-column G14.7 coefficient field per component
-///   - Concatenated exponents after the coefficient fields
-///   - Separator: ` ` + 78 dashes + `\n`
-/// Exponent columns COSY prints.
-///
-/// Below a full 6-plane vector, COSY pads out to 6 and then adds every
-/// variable past the phase-space planes (parameters, the wedge slot).
-/// `OV 2 2 0` is 6 wide, `OV 2 2 1` is 7, and that plus `WAS 1` is 8.
-/// At 6 or more phase-space variables the width is just the variable count.
-fn daprv_exponent_digits(current_vars: usize, num_vars: usize) -> usize {
-    if current_vars < 6 {
-        6 + num_vars.saturating_sub(current_vars)
-    } else {
-        num_vars.max(current_vars)
+/// What DAPRV writes at each position of its exponent field, COSY's
+/// layout (mpi_dafox.f SUBROUTINE DAPRV): positions 1..NP hold the
+/// exponents of x1..x_NP, positions NP+1..MP a '0', and the positions
+/// after MP the exponents of x_{NP+1}..x_NVMAX; the field is
+/// NVMAX - NP + MP wide (MP is DAPRV's third argument, NP its fourth).
+/// Entries are 0-based variable indices, None for a '0' slot.
+fn daprv_layout(mp: i64, np: i64, nvmax: i64) -> Vec<Option<usize>> {
+    let width = (nvmax - np + mp).max(0) as usize;
+    let len = width.max(np.max(0) as usize).max(mp.max(0) as usize);
+    let mut cout: Vec<Option<usize>> = vec![None; len];
+    for p in 1..=np.max(0) {
+        cout[p as usize - 1] = Some(p as usize - 1);
     }
+    for p in (np + 1).max(1)..=mp {
+        cout[p as usize - 1] = None;
+    }
+    for p in (mp + 1).max(1)..=width as i64 {
+        cout[p as usize - 1] = Some((p - mp + np) as usize - 1);
+    }
+    cout.truncate(width);
+    cout
 }
 
-/// Format the subset of Fortran `G14.7` used by COSY's DAPRV output.
-///
-/// In its fixed-point range, Fortran reserves four trailing columns where an
-/// exponent would otherwise be printed. Outside that range it uses a
-/// normalized `0.xxxxxxxE+xx` mantissa rather than Rust's `1.xxxxxxxe+xx`.
-fn format_cosy_g14_7(value: f64) -> String {
-    const WIDTH: usize = 14;
-    const SIGNIFICANT_DIGITS: i32 = 7;
-
+/// Fortran `Gw.d` output of a REAL*8 as Intel Fortran writes it (checked
+/// against Intel COSY 10.2's DAPRV, probe fx_normal_daprv1.fox): the value
+/// rounded to d significant digits is 0.ddd x 10^e (e = 0 also when it
+/// rounds to 0.1 at d decimals); for 0 <= e <= d it is
+/// written F(w-4).(d-e) followed by four blanks, otherwise Ew.d
+/// (0.ddd...E+xx, or 0.ddd...+xxx when |e| > 99). Zero is F(w-4).(d-1).
+/// A value that does not fit is w asterisks.
+pub(crate) fn format_fortran_g(value: f64, w: usize, d: usize) -> String {
     if !value.is_finite() {
-        return format!("{value:>WIDTH$}");
+        return format!("{value:>w$}");
     }
-
-    let magnitude = value.abs();
-    if (0.1..10_000_000.0).contains(&magnitude) {
-        let digits_before_decimal = magnitude.log10().floor() as i32 + 1;
-        let precision = (SIGNIFICANT_DIGITS - digits_before_decimal).max(0) as usize;
-        let fixed = format!("{value:>width$.precision$}", width = WIDTH - 4);
-        let result = format!("{fixed}    ");
-        if result.len() <= WIDTH {
-            return result;
-        }
-    }
-
-    let (mut mantissa, mut exponent) = if magnitude == 0.0 {
-        (0.0, 0)
+    let e = if value == 0.0 {
+        1
     } else {
-        let exponent = magnitude.log10().floor() as i32 + 1;
-        (value / 10_f64.powi(exponent), exponent)
+        // d significant digits, rounded: m.mmm e(k) -> 0.mmmm x 10^(k+1)
+        let sci = format!("{:.*e}", d - 1, value.abs());
+        let k: i64 = sci
+            .split_once('e')
+            .map_or(0, |(_, k)| k.parse().unwrap_or(0));
+        k + 1
     };
-
-    // Account for a mantissa which rounds across the normalization boundary.
-    mantissa = (mantissa * 10_000_000.0).round() / 10_000_000.0;
-    if mantissa.abs() >= 1.0 {
-        mantissa /= 10.0;
-        exponent += 1;
-    }
-
-    let exponent_field = format!(
-        "E{}{:02}",
-        if exponent < 0 { '-' } else { '+' },
-        exponent.abs()
-    );
-    let scientific = format!("{mantissa:.7}{exponent_field}");
-    if scientific.len() > WIDTH {
-        "*".repeat(WIDTH)
+    // Intel Fortran takes the F form for a value below 0.1 that rounds to
+    // 0.1 at d decimals (COSY: -0.09999999999999 in G20.13 is
+    // -0.1000000000000, though its 13-digit mantissa does not round up).
+    let e = if value != 0.0 && e <= 0 {
+        let f: f64 = format!("{:.*}", d, value.abs()).parse().unwrap_or(0.0);
+        if f >= 0.1 { 0 } else { e }
     } else {
-        format!("{scientific:>WIDTH$}")
+        e
+    };
+    let out = if (0..=d as i64).contains(&e) {
+        let decimals = if value == 0.0 { d - 1 } else { d - e as usize };
+        let mut f = format!("{:.*}", decimals, value.abs());
+        if decimals == 0 {
+            f.push('.');
+        }
+        let f = if value < 0.0 { format!("-{f}") } else { f };
+        format!("{f:>width$}    ", width = w - 4)
+    } else {
+        let sci = format!("{:.*e}", d - 1, value.abs());
+        let (mant, _) = sci.split_once('e').unwrap_or((&sci, "0"));
+        let digits: String = mant.chars().filter(|c| c.is_ascii_digit()).collect();
+        let exp = if e.abs() > 99 {
+            format!("{}{:03}", if e < 0 { '-' } else { '+' }, e.abs())
+        } else {
+            format!("E{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
+        };
+        let sign = if value < 0.0 { "-" } else { "" };
+        format!("{:>w$}", format!("{sign}0.{digits}{exp}"))
+    };
+    if out.len() > w { "*".repeat(w) } else { out }
+}
+
+/// Fortran `G14.7`, the field of a five-component DAPRV (and of DAREV).
+fn format_cosy_g14_7(value: f64) -> String {
+    format_fortran_g(value, 14, 7)
+}
+
+/// DAPRV's coefficient field for `na` components: G20.13 for one to three,
+/// G16.9 for four, G14.7 for five (COSY 10.2); any other count stops COSY.
+fn daprv_field(na: usize) -> Result<(usize, usize)> {
+    match na {
+        1..=3 => Ok((20, 13)),
+        4 => Ok((16, 9)),
+        5 => Ok((14, 7)),
+        _ => bail!(
+            "$$$ ERROR IN DAPRV, ILLEGAL NUMBER OF VECTORS (2ND ARGUMENT): {na}\n    BOUND = 5"
+        ),
     }
 }
 
-fn format_daprv(
-    array: &Vec<DA>,
-    num_components: usize,
-    _max_vars: usize,
-    current_vars: usize,
-) -> Result<String> {
-    let epsilon = get_runtime()
-        .context("DAPRV requires DA to be initialized (call OV first)")?
-        .config
-        .epsilon;
+/// Format DAPRV output the way COSY 10.2 does: one row per monomial (no
+/// header), a leading blank, one Fortran G field per component (see
+/// `daprv_field`), a blank, the exponents in hexadecimal in COSY's layout
+/// (`daprv_layout`), and a line of 78 dashes. rosy-team/rosy#123 finding
+/// 37: Rosy always wrote G14.7 and a field of max(6, ...) exponents,
+/// ignoring the third argument.
+fn format_daprv(array: &Vec<DA>, num_components: usize, mp: i64, np: i64) -> Result<String> {
+    let rt = get_runtime().context("DAPRV requires DA to be initialized (call OV first)")?;
+    let epsilon = rt.config.epsilon;
+    let num_vars = rt.config.num_vars;
+    let (w, d) = daprv_field(num_components)?;
+    let layout = daprv_layout(mp, np, num_vars as i64);
 
     let mut output = String::new();
 
@@ -138,7 +162,10 @@ fn format_daprv(
         }
     }
 
-    let sort_vars = current_vars.max(1).min(6);
+    // Rows within an order follow COSY's monomial numbering, which depends
+    // on the DAINI variable count, not on NP (probe fx_normal_daprv1.fox:
+    // the same row order for NP = 1, 2 and 3 with three variables).
+    let sort_vars = num_vars.max(1);
     all_monomials.sort_by_cached_key(|m| {
         (
             m.total_order,
@@ -147,11 +174,6 @@ fn format_daprv(
         )
     });
 
-    // One row per monomial; each component is one G14.7 field.
-    let num_vars = get_runtime()
-        .map(|rt| rt.config.num_vars)
-        .unwrap_or(_max_vars);
-    let nv = daprv_exponent_digits(current_vars, num_vars);
     let components = num_components.min(array.len());
     for monomial in &all_monomials {
         if !(0..components).any(|comp_idx| array[comp_idx].get_coeff(monomial).abs() > epsilon) {
@@ -162,12 +184,22 @@ fn format_daprv(
         for component in array.iter().take(components) {
             let coeff = component.get_coeff(monomial);
             let coeff = if coeff.abs() <= epsilon { 0.0 } else { coeff };
-            output.push_str(&format_cosy_g14_7(coeff));
+            output.push_str(&format_fortran_g(coeff, w, d));
         }
         output.push(' ');
-        for i in 0..nv {
-            let exponent = monomial.exponents.get(i).copied().unwrap_or(0);
-            output.push(char::from_digit(exponent as u32, 10).unwrap_or('?'));
+        for slot in &layout {
+            let exponent = match slot {
+                Some(v) if *v < num_vars => monomial.exponents.get(*v).copied().unwrap_or(0),
+                _ => 0,
+            };
+            if exponent > 15 {
+                bail!("$$$ ERROR IN DAPRV, EXPONENTS TOO LARGE");
+            }
+            output.push(
+                char::from_digit(exponent as u32, 16)
+                    .unwrap()
+                    .to_ascii_uppercase(),
+            );
         }
         output.push('\n');
     }
@@ -181,39 +213,63 @@ fn is_daprv_separator(line: &str) -> bool {
     !trimmed.is_empty() && trimmed.chars().all(|c| c == '-')
 }
 
-fn daprv_exponents(token: &str, nv: usize) -> Monomial {
+/// Exponents of a DAPRV row's exponent field, read with `daprv_layout`
+/// (hexadecimal digits, as DAPRV writes them).
+fn daprv_exponents(token: &str, layout: &[Option<usize>]) -> Monomial {
     let mut exponents = [0u8; crate::taylor::MAX_VARS];
-    for (i, ch) in token.chars().enumerate().take(nv) {
-        exponents[i] = ch.to_digit(10).unwrap_or_else(|| {
+    for (ch, slot) in token.chars().zip(layout) {
+        let e = ch.to_digit(16).unwrap_or_else(|| {
             crate::strict::lossy(|| format!("exponent digit {ch:?} in {token:?} read as 0"));
             0
         }) as u8;
+        if let Some(v) = slot {
+            if *v < crate::taylor::MAX_VARS {
+                exponents[*v] = e;
+            }
+        }
     }
     Monomial::new(exponents)
 }
 
 fn parse_daprv_coefficient(field: &str) -> Result<f64> {
-    field
-        .trim()
-        .replace(['D', 'd'], "E")
-        .parse()
+    let mut t = field.trim().replace(['D', 'd'], "E");
+    // Fortran drops the E of a three-digit exponent: -0.1000000+101.
+    if !t.contains(['E', 'e']) {
+        if let Some(i) = t
+            .char_indices()
+            .skip(1)
+            .find(|&(_, c)| c == '+' || c == '-')
+            .map(|(i, _)| i)
+        {
+            t.insert(i, 'E');
+        }
+    }
+    t.parse()
         .with_context(|| format!("Invalid DAPRV coefficient field '{field}'"))
 }
 
 fn exponent_token_is_digits(token: &str, nv: usize) -> bool {
-    !token.is_empty() && token.len() <= nv.max(1) && token.chars().all(|c| c.is_ascii_digit())
+    !token.is_empty() && token.len() <= nv.max(1) && token.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// COSY row: optional leading pad, `components` G14.7 fields, then `nv` digit exponents.
+/// Width of one coefficient field of a DAPRV row with `components`
+/// components (G20.13, G16.9 or G14.7; 14 otherwise).
+fn daprv_field_width(components: usize) -> usize {
+    daprv_field(components).map_or(14, |(w, _)| w)
+}
+
+/// COSY row: optional leading pad, `components` G fields, then the
+/// exponent field of the layout's width.
 fn is_cosy_daprv_row(line: &str, components: usize, nv: usize) -> bool {
     let line = line.trim_end();
     let body = line.strip_prefix(' ').unwrap_or(line);
-    let coeff_end = 14 * components;
+    let fw = daprv_field_width(components);
+    let coeff_end = fw * components;
     if body.len() < coeff_end {
         return false;
     }
     for i in 0..components {
-        let field = &body[i * 14..(i + 1) * 14];
+        let field = &body[i * fw..(i + 1) * fw];
         if field.chars().all(|c| c == '*') {
             continue;
         }
@@ -222,7 +278,7 @@ fn is_cosy_daprv_row(line: &str, components: usize, nv: usize) -> bool {
         }
     }
     let rest = body[coeff_end..].trim();
-    rest.len() == nv && rest.chars().all(|c| c.is_ascii_digit())
+    rest.len() == nv && rest.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Legacy Rosy row: whitespace-separated coefficient and exponent token.
@@ -233,10 +289,16 @@ fn is_legacy_daprv_row(line: &str, nv: usize) -> bool {
         && exponent_token_is_digits(tokens[1], nv)
 }
 
-fn parse_cosy_daprv_row(line: &str, components: usize, nv: usize) -> Result<(Monomial, Vec<f64>)> {
+fn parse_cosy_daprv_row(
+    line: &str,
+    components: usize,
+    layout: &[Option<usize>],
+) -> Result<(Monomial, Vec<f64>)> {
+    let nv = layout.len();
     let line = line.trim_end();
     let body = line.strip_prefix(' ').unwrap_or(line);
-    let coeff_end = 14 * components;
+    let fw = daprv_field_width(components);
+    let coeff_end = fw * components;
     if body.len() < coeff_end {
         bail!("DAPRV row is too short for {components} components: '{line}'");
     }
@@ -247,15 +309,16 @@ fn parse_cosy_daprv_row(line: &str, components: usize, nv: usize) -> Result<(Mon
     if !exponent_token_is_digits(exponent_token, nv) && exponent_token.len() != nv {
         bail!("DAPRV row has a malformed exponent field '{exponent_token}'");
     }
-    let monomial = daprv_exponents(exponent_token, nv);
+    let monomial = daprv_exponents(exponent_token, layout);
     let mut coeffs = Vec::with_capacity(components);
     for i in 0..components {
-        coeffs.push(parse_daprv_coefficient(&body[i * 14..(i + 1) * 14])?);
+        coeffs.push(parse_daprv_coefficient(&body[i * fw..(i + 1) * fw])?);
     }
     Ok((monomial, coeffs))
 }
 
-fn parse_legacy_daprv_row(line: &str, nv: usize) -> Result<(Monomial, f64)> {
+fn parse_legacy_daprv_row(line: &str, layout: &[Option<usize>]) -> Result<(Monomial, f64)> {
+    let nv = layout.len();
     let tokens: Vec<&str> = line.split_whitespace().collect();
     if tokens.len() < 2 {
         bail!("Legacy DAPRV row needs a coefficient and an exponent: '{line}'");
@@ -267,7 +330,7 @@ fn parse_legacy_daprv_row(line: &str, nv: usize) -> Result<(Monomial, f64)> {
         );
     }
     let coeff = parse_daprv_coefficient(tokens[0])?;
-    Ok((daprv_exponents(tokens[1], nv), coeff))
+    Ok((daprv_exponents(tokens[1], layout), coeff))
 }
 
 /// Read an array of DA vectors from COSY DAPRV format.
@@ -286,8 +349,8 @@ pub fn rosy_darev(
     unit: impl crate::AsF64,
 ) -> Result<()> {
     let num_components = crate::rosy_as_usize(&num_components.into_f64());
-    let _max_vars = crate::rosy_as_usize(&_max_vars.into_f64());
-    let _current_vars = crate::rosy_as_usize(&current_vars.into_f64());
+    let _max_vars = _max_vars.into_f64().round() as i64;
+    let _current_vars = current_vars.into_f64().round() as i64;
     let unit = crate::rosy_as_u64(&unit);
     let dest = array;
     let mut array = dest.load_da_vec();
@@ -299,10 +362,11 @@ pub fn rosy_darev(
         array[i] = DA::zero();
     }
 
-    let num_vars = get_runtime()
-        .map(|rt| rt.config.num_vars)
-        .unwrap_or(_max_vars);
-    let nv = daprv_exponent_digits(_current_vars, num_vars);
+    let num_vars = get_runtime().map(|rt| rt.config.num_vars).unwrap_or(0);
+    // COSY's DAREV reads the exponent field in DAPRV's layout, with its
+    // third and fourth arguments in the same roles.
+    let layout = daprv_layout(_max_vars, _current_vars, num_vars as i64);
+    let nv = layout.len();
 
     let components = num_components.min(array.len());
     let first_data_line = loop {
@@ -336,8 +400,8 @@ pub fn rosy_darev(
                     break;
                 }
             } else if !line.trim().is_empty() {
-                let (monomial, coeff) = parse_legacy_daprv_row(&line, nv)?;
-                if coeff.abs() > 1e-15 {
+                let (monomial, coeff) = parse_legacy_daprv_row(&line, &layout)?;
+                if coeff != 0.0 {
                     array[comp_idx].set_coeff(monomial, coeff);
                 }
             }
@@ -351,9 +415,9 @@ pub fn rosy_darev(
                 break;
             }
             if !line.trim().is_empty() {
-                let (monomial, coeffs) = parse_cosy_daprv_row(&line, components, nv)?;
+                let (monomial, coeffs) = parse_cosy_daprv_row(&line, components, &layout)?;
                 for (comp_idx, coeff) in coeffs.into_iter().enumerate() {
-                    if coeff.abs() > 1e-15 {
+                    if coeff != 0.0 {
                         array[comp_idx].set_coeff(monomial, coeff);
                     }
                 }
@@ -795,12 +859,48 @@ mod tests {
     use crate::taylor::{cleanup_taylor, init_taylor};
 
     #[test]
-    fn exponent_digits_follow_cosy_padding() {
-        // current_vars, num_vars
-        assert_eq!(daprv_exponent_digits(4, 4), 6);
-        assert_eq!(daprv_exponent_digits(4, 5), 7);
-        assert_eq!(daprv_exponent_digits(4, 6), 8);
-        assert_eq!(daprv_exponent_digits(6, 6), 6);
+    fn exponent_layout_follows_cosy() {
+        // COSY 10.2 DAPRV (mp, np, nvmax): positions 1..np hold x1..x_np,
+        // np+1..mp a '0', then x_{np+1}..x_nvmax; width nvmax - np + mp
+        // (probe fx_normal_daprv1.fox: widths 3, 5, 2 and 8 for nvmax 3).
+        let (z, v) = (None, Some);
+        assert_eq!(daprv_layout(6, 2, 2), vec![v(0), v(1), z, z, z, z]);
+        assert_eq!(
+            daprv_layout(6, 4, 6),
+            vec![v(0), v(1), v(2), v(3), z, z, v(4), v(5)]
+        );
+        assert_eq!(daprv_layout(6, 6, 6).len(), 6);
+        assert_eq!(daprv_layout(3, 3, 3), vec![v(0), v(1), v(2)]);
+        assert_eq!(daprv_layout(4, 2, 3), vec![v(0), v(1), z, z, v(2)]);
+        assert_eq!(daprv_layout(2, 3, 3), vec![v(0), v(1)]);
+        assert_eq!(daprv_layout(6, 1, 3), vec![v(0), z, z, z, z, z, v(1), v(2)]);
+    }
+
+    // Fields of Intel COSY 10.2's DAPRV (probe fx_normal_daprv1.fox).
+    #[test]
+    fn fortran_g_matches_cosy_daprv_fields() {
+        let g20 = |x| format_fortran_g(x, 20, 13);
+        assert_eq!(g20(1.0), "  1.000000000000    ");
+        assert_eq!(g20(0.1), " 0.1000000000000    ");
+        assert_eq!(g20(-0.09999999999999), "-0.1000000000000    ");
+        assert_eq!(g20(123456.789012345678), "  123456.7890123    ");
+        assert_eq!(g20(1e13), " 0.1000000000000E+14");
+        assert_eq!(g20(9999999999999.4), "  9999999999999.    ");
+        assert_eq!(g20(-1.5e-7), "-0.1500000000000E-06");
+        assert_eq!(g20(0.0), "  0.000000000000    ");
+        assert_eq!(g20(7.25e-20), " 0.7250000000000E-19");
+        assert_eq!(g20(-0.999999999999999), " -1.000000000000    ");
+        let g16 = |x| format_fortran_g(x, 16, 9);
+        assert_eq!(g16(1e9), " 0.100000000E+10");
+        assert_eq!(g16(999999999.4), "  999999999.    ");
+        assert_eq!(g16(-0.12345678912345), "-0.123456789    ");
+        assert_eq!(g16(0.0), "  0.00000000    ");
+        assert_eq!(format_cosy_g14_7(-1e100), "-0.1000000+101");
+        assert_eq!(parse_daprv_coefficient("-0.1000000+101").unwrap(), -1e100);
+        assert_eq!(parse_daprv_coefficient(" 0.1000000E+08").unwrap(), 1e7);
+        assert_eq!(format_cosy_g14_7(9999999.4), "  9999999.    ");
+        assert_eq!(format_cosy_g14_7(-1e7), "-0.1000000E+08");
+        assert_eq!(format_cosy_g14_7(123456.789012), "  123456.8    ");
     }
 
     #[test]
@@ -809,7 +909,7 @@ mod tests {
         assert_eq!(format_cosy_g14_7(-0.0001785528), "-0.1785528E-03");
         assert_eq!(format_cosy_g14_7(-0.01059182), "-0.1059182E-01");
         assert_eq!(format_cosy_g14_7(0.000001891319), " 0.1891319E-05");
-        assert_eq!(format_cosy_g14_7(0.0), " 0.0000000E+00");
+        assert_eq!(format_cosy_g14_7(0.0), "  0.000000    ");
     }
 
     #[test]
@@ -831,7 +931,7 @@ mod tests {
         assert_eq!(
             out,
             concat!(
-                "  0.9999439    -0.1785528E-03-0.1059182E-01 0.1891319E-05 0.0000000E+00 100000\n",
+                "  0.9999439    -0.1785528E-03-0.1059182E-01 0.1891319E-05  0.000000     100000\n",
                 " ------------------------------------------------------------------------------\n"
             )
         );
@@ -863,15 +963,14 @@ mod tests {
         cleanup_taylor();
         init_taylor(2, 2).unwrap();
 
-        let nv = daprv_exponent_digits(2, 2);
-        let token = "100000";
-        let mut exponents = [0u8; crate::taylor::MAX_VARS];
-        for (i, ch) in token.chars().enumerate().take(nv) {
-            exponents[i] = ch.to_digit(10).unwrap_or(0) as u8;
-        }
-        assert_eq!(nv, 6);
-        assert_eq!(exponents[0], 1);
-        assert!(exponents[1..].iter().all(|&e| e == 0));
+        let layout = daprv_layout(6, 2, 2);
+        let m = daprv_exponents("100000", &layout);
+        assert_eq!(layout.len(), 6);
+        assert_eq!(m.exponents[0], 1);
+        assert!(m.exponents[1..].iter().all(|&e| e == 0));
+        // Hex digits, and the slots after NP land on the later variables.
+        let m = daprv_exponents("B1002", &daprv_layout(4, 2, 3));
+        assert_eq!(&m.exponents[..3], &[11, 1, 2]);
 
         cleanup_taylor();
     }
