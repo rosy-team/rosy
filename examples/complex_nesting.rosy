@@ -250,7 +250,7 @@ PROCEDURE VEC_FROM_FUNCS;
 
     v := DOUBLE(1) & DOUBLE(2) & DOUBLE(3);
 
-    WRITE 6 "VE from funcs (expected 2 4 6): " ST(v);
+    WRITE 6 "VE from funcs (expected 2 4 6): " v;
 ENDPROCEDURE;
 
 { ================================================================== }
@@ -269,7 +269,7 @@ PROCEDURE RUN;
     WRITE 6 "--- VE from function ---";
     VARIABLE (VE) vec_result;
     vec_result := MAKE_VEC(1, 2, 3);
-    WRITE 6 "MAKE_VEC(1,2,3): " ST(vec_result);
+    WRITE 6 "MAKE_VEC(1,2,3): " vec_result;
     WRITE 6 "";
 
     WRITE 6 "--- Deep call chain ---";

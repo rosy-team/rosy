@@ -1,7 +1,10 @@
 //! # ST() — String Conversion
 //!
-//! Converts any value to its string representation.
-//! Commonly used in `WRITE` statements for output formatting.
+//! Converts a real, string, logical or complex number to its string
+//! representation, as COSY does. Commonly used in `WRITE` statements for
+//! output formatting. COSY's ST takes no vector, DA or CD: those stop the
+//! program with `$$$ ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: <type>`
+//! (`WRITE` itself prints them).
 //!
 //! ## Syntax
 //!

@@ -16,7 +16,7 @@ BEGIN;
     VARIABLE (VE) vr;
     v := 4.0&9.0&16.0;
     vr := ISRT(v);
-    WRITE 6 ST(vr);
+    WRITE 6 vr;
 
     { ISRT3 - x^(-3/2) }
     x := 4.0;
@@ -30,7 +30,7 @@ BEGIN;
     { ISRT3 of VE }
     v := 4.0&8.0&16.0;
     vr := ISRT3(v);
-    WRITE 6 ST(vr);
+    WRITE 6 vr;
 
     { CMPLX - convert to complex }
     VARIABLE (CM) c;
@@ -63,11 +63,11 @@ BEGIN;
 
     { VE() conversion from CM }
     vr := VE(c);
-    WRITE 6 ST(vr);
+    WRITE 6 vr;
 
     { VE() from VE identity }
     v := 1.0&2.0&3.0;
     vr := VE(v);
-    WRITE 6 ST(vr);
+    WRITE 6 vr;
 
 END;

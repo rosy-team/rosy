@@ -653,3 +653,110 @@ fn dasgn_cosy_signs_exact_length() {
         ["-1.000000000000000", "1.000000000000000"]
     );
 }
+
+// ---- ST of a VE, DA or CD (fmt2 fixes) -----------------------------------
+// COSY's ST converts only RE, ST, LO and CM. Intel COSY 10.2 stops with
+// `$$$ ERROR IN FUNCTION ST    , ARGUMENT HAS WRONG TYPE: DA` (probe
+// fx_fmt2_stda.fox), `...: CD` (fx_fmt2_stcd.fox) and `...: VE`
+// (fx_fmt2_ve.fox); Rosy returned the WRITE text of the value.
+
+#[test]
+#[should_panic(expected = "ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: DA")]
+fn st_of_da() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 100; VARIABLE S 80;
+         DAINI 2 2 0 NM; F := 1 + DA(1); S := ST(F); WRITE 6 S; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: DA")]
+fn st_of_da_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 100; VARIABLE S 80;
+         DAINI 2 2 0 NM; F := 1 + DA(1); S := ST(F); WRITE 6 S; END;"
+    );
+}
+
+/// A zero DA is still a DA.
+#[test]
+#[should_panic(expected = "ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: DA")]
+fn st_of_zero_da_in_write() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 100;
+         DAINI 2 2 0 NM; F := DA(1) - DA(1); WRITE 6 'A'&ST(F); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: CD")]
+fn st_of_cd() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE S 80;
+         DAINI 2 2 0 NM; F := CD(1) - CD(1); S := ST(F); WRITE 6 S; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: CD")]
+fn st_of_cd_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE S 80;
+         DAINI 2 2 0 NM; F := CM(1&2)*CD(1); S := ST(F); WRITE 6 S; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: VE")]
+fn st_of_ve() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE V 4; VARIABLE S 80; V := 1&2&3; S := ST(V); WRITE 6 S; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: VE")]
+fn st_of_ve_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE V 4; VARIABLE S 80; V := 1&2&3; S := ST(V); WRITE 6 S; END;"
+    );
+}
+
+/// The controls: ST of a real, a logical, a CM and a string in the same
+/// program run, with COSY's text (probe fx_fmt2_c_st.fox), typed and
+/// dynamic; a DA and a vector are still written by WRITE.
+#[test]
+fn st_of_re_lo_cm_st_runs() {
+    let want = "| 1.500000000000000|TRUE |(  1.00000000     ,-0.250000000     )|AB|\n";
+    let typed = rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 100; VARIABLE V 3; DAINI 2 2 0 NM;
+         F := 1 + DA(1); V := 1&2;
+         WRITE 6 '|'&ST(1.5)&'|'&ST(LO(1))&'|'&ST(CM(1&-0.25))&'|'&ST('AB')&'|';
+         WRITE 6 F V; END;"
+    );
+    assert!(typed.starts_with(want), "{typed:?}");
+    assert!(
+        typed.contains("   1.000000       2.000000       \n"),
+        "{typed:?}"
+    );
+    let dynamic = rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 100; VARIABLE V 3; DAINI 2 2 0 NM;
+         F := 1 + DA(1); V := 1&2;
+         WRITE 6 '|'&ST(1.5)&'|'&ST(LO(1))&'|'&ST(CM(1&-0.25))&'|'&ST('AB')&'|';
+         WRITE 6 F V; END;"
+    );
+    assert_eq!(dynamic, typed);
+}

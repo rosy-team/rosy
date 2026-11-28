@@ -21,12 +21,15 @@ pub trait RosyST {
     fn rosy_to_string(self) -> String;
 
     /// `ST(x)`. Same text as [`rosy_to_string`] except a positive real below 1
-    /// drops the sign column. `WRITE` keeps that column, matching COSY.
-    fn rosy_st(self) -> String
+    /// drops the sign column (`WRITE` keeps that column, matching COSY), a
+    /// logical is 5 columns and a CM has no leading blank. COSY's ST takes
+    /// only RE, ST, LO and CM: a VE, DA or CD stops the program with
+    /// `$$$ ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: <type>`.
+    fn rosy_st(self) -> anyhow::Result<String>
     where
         Self: Sized,
     {
-        self.rosy_to_string()
+        Ok(self.rosy_to_string())
     }
 
     /// The text `WRITE` prints for one argument (one line). Same as
@@ -51,22 +54,22 @@ impl RosyST for &RE {
         display_non_finite(*self, 24).unwrap_or_else(|| display_re(*self, 16, 4, 0))
     }
 
-    fn rosy_st(self) -> String {
+    fn rosy_st(self) -> anyhow::Result<String> {
         // COSY's ST is G23.16E3 without the 1X: 23 columns for a NaN.
         if let Some(text) = display_non_finite(*self, 23) {
-            return text;
+            return Ok(text);
         }
         let s = display_re(*self, 16, 4, 0);
         // `0` keeps the sign column (` 0.000...`). A positive number in
         // exponent form (below 1, or from 1E16 up) does not: COSY prints
         // `0.1000...`, not ` 0.1000...`, since that form fills all 23 columns.
-        if *self > 0.0 {
+        Ok(if *self > 0.0 {
             s.strip_prefix(" 0.")
                 .map(|rest| format!("0.{rest}"))
                 .unwrap_or(s)
         } else {
             s
-        }
+        })
     }
 
     fn rosy_write_text(self) -> String {
@@ -94,16 +97,31 @@ impl RosyST for &LO {
         self.rosy_display()
     }
 
+    fn rosy_st(self) -> anyhow::Result<String> {
+        // COSY's ST of a logical is 5 columns: `TRUE `, `FALSE`.
+        Ok(format!("{:<5}", self.rosy_display()))
+    }
+
     fn rosy_write_text(self) -> String {
         // COSY's WRITE gives a logical 7 columns: ` TRUE  `, ` FALSE `.
         format!(" {:<6}", self.rosy_display())
     }
 }
 
+/// COSY's error for ST of a type it does not convert (Intel COSY 10.2:
+/// `$$$ ERROR IN FUNCTION ST    , ARGUMENT HAS WRONG TYPE: DA`).
+pub(crate) fn st_wrong_type(kind: &str) -> anyhow::Error {
+    anyhow::anyhow!("$$$ ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: {kind}")
+}
+
 /// Convert vectors to strings
 impl RosyST for &VE {
     fn rosy_to_string(self) -> String {
         self.rosy_display()
+    }
+
+    fn rosy_st(self) -> anyhow::Result<String> {
+        Err(st_wrong_type("VE"))
     }
 }
 
@@ -113,10 +131,10 @@ impl RosyST for &CM {
         self.rosy_display()
     }
 
-    fn rosy_st(self) -> String {
+    fn rosy_st(self) -> anyhow::Result<String> {
         // WRITE's text without its leading blank: `(  1.00000000     ,-0.250000000     )`.
         let text = self.rosy_display();
-        text.strip_prefix(' ').map(str::to_string).unwrap_or(text)
+        Ok(text.strip_prefix(' ').map(str::to_string).unwrap_or(text))
     }
 }
 
@@ -125,12 +143,20 @@ impl RosyST for &DA {
     fn rosy_to_string(self) -> String {
         self.rosy_display()
     }
+
+    fn rosy_st(self) -> anyhow::Result<String> {
+        Err(st_wrong_type("DA"))
+    }
 }
 
 /// Convert Complex Differential Algebra (CD) to strings
 impl RosyST for &CD {
     fn rosy_to_string(self) -> String {
         self.rosy_display()
+    }
+
+    fn rosy_st(self) -> anyhow::Result<String> {
+        Err(st_wrong_type("CD"))
     }
 }
 

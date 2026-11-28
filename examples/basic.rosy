@@ -14,7 +14,7 @@ BEGIN;
         VARIABLE Z;
         Y := VE(8);
         X := (0 + 1) & 2 & 3 & 4 & 5 & 6 & 7 & Y;
-        WRITE 6 ST(X);
+        WRITE 6 X;
         WRITE 6 ST(Z) ' <- Defaults to RE';
     ENDPROCEDURE;
 

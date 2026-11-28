@@ -290,11 +290,20 @@ impl RosyST for &RosyValue {
         }
     }
 
-    fn rosy_st(self) -> String {
+    fn rosy_st(self) -> anyhow::Result<String> {
         match self {
             RosyValue::RE(v) => v.rosy_st(),
+            RosyValue::ST(v) => v.rosy_st(),
+            RosyValue::LO(v) => v.rosy_st(),
             RosyValue::CM(v) => v.rosy_st(),
-            other => other.rosy_to_string(),
+            RosyValue::VE(v) => v.rosy_st(),
+            RosyValue::DA(v) => v.rosy_st(),
+            RosyValue::CD(v) => v.rosy_st(),
+            // A VE held in an ANY cell is an `Arr` of reals (`From<VE>`).
+            RosyValue::Arr(v) if v.iter().all(|x| matches!(x, RosyValue::RE(_))) => {
+                Err(crate::intrinsics::st::st_wrong_type("VE"))
+            }
+            other => Ok(other.rosy_to_string()),
         }
     }
 

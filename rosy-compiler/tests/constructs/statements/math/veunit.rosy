@@ -3,7 +3,7 @@ BEGIN;
     VARIABLE (VE) U;
     V := 3&4;
     VEUNIT V U;
-    WRITE 6 ST(U);
+    WRITE 6 U;
 END;
 
 ======= expect
