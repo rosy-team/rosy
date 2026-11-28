@@ -500,14 +500,14 @@ impl RosyValue {
 impl std::ops::Neg for RosyValue {
     type Output = RosyValue;
     fn neg(self) -> Self {
-        rosy_dyn_binary(BinaryOp::Sub, &RosyValue::RE(0.0), &self).unwrap_or(RosyValue::RE(0.0))
+        self.rosy_neg().unwrap_or(RosyValue::RE(0.0))
     }
 }
 
 impl std::ops::Neg for &RosyValue {
     type Output = RosyValue;
     fn neg(self) -> RosyValue {
-        rosy_dyn_binary(BinaryOp::Sub, &RosyValue::RE(0.0), self).unwrap_or(RosyValue::RE(0.0))
+        self.rosy_neg().unwrap_or(RosyValue::RE(0.0))
     }
 }
 
