@@ -1,6 +1,7 @@
 //! # MTREE Statement
 //!
-//! Computes the tree representation of a DA array for fast polynomial evaluation.
+//! Computes the tree representation of a DA array for fast polynomial
+//! evaluation (COSY 10.2's MTREE; see `rosy_lib::core::mtree`).
 //!
 //! ## Syntax
 //!
@@ -8,13 +9,14 @@
 //! MTREE da_array elements coeff_array steer1 steer2 elements2 tree_length;
 //! ```
 //!
-//! - `da_array`    — input DA vector (RE ** 1 containing DA values, or accessed as DA array)
-//! - `elements`    — number of elements in the DA array (RE)
-//! - `coeff_array` — variable for output coefficient array (RE ** 1)
-//! - `steer1`      — variable for steering array 1 (RE ** 1)
-//! - `steer2`      — variable for steering array 2 (RE ** 1)
-//! - `elements2`   — variable for number of tree elements (RE)
-//! - `tree_length` — variable for total tree length (RE)
+//! - `da_array`    — input DA vectors
+//! - `elements`    — number of DA vectors IB (RE)
+//! - `coeff_array` — output C: C(I + (J-1)*elements2) is node I's
+//!   coefficient in vector J
+//! - `steer1`      — output L: node levels (orders); L(TL+1) = 1
+//! - `steer2`      — output V: the variable each node multiplies by
+//! - `elements2`   — input LARR: C's stride between vectors (RE)
+//! - `tree_length` — output TL: the number of nodes (RE)
 //!
 //! ## Example
 //! ```text
@@ -153,27 +155,18 @@ impl Transpile for MtreeStatement {
         })?;
         requested_variables.extend(tree_length_output.requested_variables.clone());
 
-        // Outputs go through the store traits, so typed VE / RE variables and
-        // untyped (ANY) COSY cells both take them.
-        let vec_store = |out: &TranspilationOutput, v: &str| {
-            format!(
-                "rosy_lib::PolvalReDst::store_re_vec({}, {v})",
-                out.as_mut_ref()
-            )
-        };
-        let re_store = |out: &TranspilationOutput, v: &str| {
-            format!("rosy_lib::SetF64::set_f64({}, {v})", out.as_mut_ref())
-        };
-        let coeff_assign = vec_store(&coeff_output, "rosy_mtree_c");
-        let steer1_assign = vec_store(&steer1_output, "rosy_mtree_s1");
-        let steer2_assign = vec_store(&steer2_output, "rosy_mtree_s2");
-        let elements2_assign = re_store(&elements2_output, "rosy_mtree_ne");
-        let tree_length_assign = re_store(&tree_length_output, "rosy_mtree_tl");
-
+        // C, L and V are written element by element (the other elements
+        // stay), so typed VE / RE arrays and untyped (ANY) COSY cells all
+        // take them; LARR (the sixth argument) is an input, C's stride.
         let serialization = format!(
-            "{{ let (rosy_mtree_c, rosy_mtree_s1, rosy_mtree_s2, rosy_mtree_ne, rosy_mtree_tl) = rosy_lib::core::mtree::rosy_mtree(&rosy_lib::rosy_da_input({da_array}), rosy_as_usize(&({elements})))?; {coeff_assign}; {steer1_assign}; {steer2_assign}; {elements2_assign}; {tree_length_assign}; }}",
+            "{{ let rosy_mtree_out = rosy_lib::core::mtree::rosy_mtree(&rosy_lib::rosy_da_input({da_array}), {elements}, {larr})?; rosy_lib::core::mtree::rosy_store_entries({c}, &rosy_mtree_out.coeffs); rosy_lib::core::mtree::rosy_store_prefix({l}, &rosy_mtree_out.levels); rosy_lib::core::mtree::rosy_store_prefix({v}, &rosy_mtree_out.vars); rosy_lib::SetF64::set_f64({tl}, rosy_mtree_out.nterm); }}",
             da_array = da_array_output.as_ref(),
             elements = elements_output.as_value(),
+            larr = elements2_output.as_value(),
+            c = coeff_output.as_mut_ref(),
+            l = steer1_output.as_mut_ref(),
+            v = steer2_output.as_mut_ref(),
+            tl = tree_length_output.as_mut_ref(),
         );
 
         Ok(TranspilationOutput {
