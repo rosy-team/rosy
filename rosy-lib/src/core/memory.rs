@@ -30,7 +30,14 @@ static MEM_WARNING: Once = Once::new();
 pub const MEM_WARNING_TEXT: &str = "Rosy: MEMALL and MEMFRE are not supported (Rosy has no \
      COSY memory pool); MEMALL gives 0 and MEMFRE gives 9.2E18, so free-memory checks pass.";
 
+/// How often MEMALL/MEMFRE asked for the warning (tests only: the warning
+/// itself is printed once per process, so this shows each call asks).
+#[cfg(test)]
+static WARN_REQUESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn warn_once() {
+    #[cfg(test)]
+    WARN_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     MEM_WARNING.call_once(|| eprintln!("{MEM_WARNING_TEXT}"));
 }
 
@@ -81,6 +88,14 @@ mod tests {
         // realistic N, up to COSY's whole 2E8-word pool and far beyond.
         assert!(rosy_memfre() > 1e18);
         assert!(MEM_WARNING.is_completed(), "the stderr warning was printed");
+        // Each of MEMALL and MEMFRE goes through the warning, so whichever a
+        // program calls first prints it (no other test calls them).
+        use std::sync::atomic::Ordering::SeqCst;
+        let before = WARN_REQUESTS.load(SeqCst);
+        rosy_memall();
+        assert_eq!(WARN_REQUESTS.load(SeqCst), before + 1, "MEMALL warns");
+        rosy_memfre();
+        assert_eq!(WARN_REQUESTS.load(SeqCst), before + 2, "MEMFRE warns");
         assert!(MEM_WARNING_TEXT.contains("MEMALL and MEMFRE are not supported"));
     }
 
