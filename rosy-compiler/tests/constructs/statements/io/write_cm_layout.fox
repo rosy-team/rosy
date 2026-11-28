@@ -1,0 +1,54 @@
+{
+  WRITE and ST of complex numbers (CM) in COSY's layout (rosy-team/rosy#123
+  finding 16, CM part): COSY writes (1X,'(',G17.9E3,',',G17.9E3,')'), each
+  part right-justified in 17 columns, so `( 0.240000000     ,-0.320000000     )`
+  where Rosy wrote `(  0.240000000     , -.320000000     )`. ST is the same
+  text without the leading blank. Covers positive, negative, zero and -0
+  parts; 0.5; the 0.1 switch (0.1, 0.0999999999 which rounds to 0.1 and
+  stays in F form, 0.0999999994 which goes to the exponent form); the 1E9
+  switch (999999999.4 stays F, 999999999.6 rounds to 1E9 and goes to the
+  exponent form, 1E9); 3-digit exponents; NaN and infinities in either
+  part; a procedure argument; an array element; ST in a concatenation.
+  Expected: Intel COSY 10.2 running this program (probe fx_fmt2_c_cm,
+  Nov 28 2026), byte for byte including trailing blanks (bytes on screen
+  and in a file: rosy-macros/tests/write_bytes.rs).
+}
+BEGIN;
+VARIABLE Z 1; VARIABLE X 1; VARIABLE Y 1; VARIABLE W 1; VARIABLE A 2 2; VARIABLE S 80;
+PROCEDURE SHOW Q; WRITE 6 Q; ENDPROCEDURE;
+X := SQRT(-1); Y := LOG(0); W := EXP(1000); Z := -1E-200*1E-200;
+WRITE 6 CM(1&0.25) CM(-1&-0.25) CM(0&0) CM(Z&Z) CM(-Z&-Z) CM(0.5&-0.5);
+WRITE 6 CM(0.1&-0.1) CM(0.0999999999&-0.0999999999) CM(0.0999999994&-0.0999999994);
+WRITE 6 CM(999999999.4&-999999999.4) CM(999999999.6&-999999999.6) CM(1E9&-1E9);
+WRITE 6 CM(123.456&-0.001) CM(1E-5&-1E-5) CM(1E100&-1E-100) CM(1E16&-1.5E16);
+WRITE 6 CM(X&1) CM(-1&Y) CM(W&-W) CM(-W&X);
+SHOW CM(3&-4); A(2) := CM(-7.5&8); WRITE 6 A(2);
+S := ST(CM(1&-0.25)); WRITE 6 '|'&S&'|';
+WRITE 6 '|'&ST(CM(Z&1E16))&'|'&ST(CM(-0.5&X))&'|';
+END;
+
+======= expect
+ (  1.00000000     , 0.250000000     )
+ ( -1.00000000     ,-0.250000000     )
+ (  0.00000000     ,  0.00000000     )
+ (  0.00000000     ,  0.00000000     )
+ (  0.00000000     ,  0.00000000     )
+ ( 0.500000000     ,-0.500000000     )
+ ( 0.100000000     ,-0.100000000     )
+ ( 0.100000000     ,-0.100000000     )
+ ( 0.999999994E-001,-0.999999994E-001)
+ (  999999999.     , -999999999.     )
+ ( 1000000000.     ,-1000000000.     )
+ ( 0.100000000E+010,-0.100000000E+010)
+ (  123.456000     ,-0.100000000E-002)
+ ( 0.100000000E-004,-0.100000000E-004)
+ ( 0.100000000E+101,-0.100000000E-099)
+ ( 0.100000000E+017,-0.150000000E+017)
+ (              NaN,  1.00000000     )
+ ( -1.00000000     ,        -Infinity)
+ (         Infinity,        -Infinity)
+ (        -Infinity,              NaN)
+ (  3.00000000     , -4.00000000     )
+ ( -7.50000000     ,  8.00000000     )
+|(  1.00000000     ,-0.250000000     )|
+|(  0.00000000     , 0.100000000E+017)|(-0.500000000     ,              NaN)|

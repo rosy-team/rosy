@@ -387,14 +387,7 @@ pub static INTRINSICS: &[Intrinsic] = &[
         intrinsics::isrt3::get_return_type
     ),
     unary!("CM", 1, "RosyCM::rosy_cm", intrinsics::cm::get_return_type),
-    unary!(
-        "ST",
-        1,
-        "RosyST::rosy_st",
-        intrinsics::st::get_return_type,
-        None,
-        false
-    ),
+    unary!("ST", 1, "RosyST::rosy_st", intrinsics::st::get_return_type),
     unary!(
         "LO",
         1,

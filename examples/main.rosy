@@ -42,7 +42,7 @@ BEGIN;
 
         {Concatenate values into vector}
         vec := 1 & 2 & 3 & 4 & 5;
-        WRITE 6 "Vector: " ST(vec);
+        WRITE 6 "Vector: " vec;
 
         {Access and assign array elements}
         matrix[1, 2] := 42;

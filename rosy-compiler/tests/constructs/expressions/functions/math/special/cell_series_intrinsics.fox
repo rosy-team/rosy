@@ -12,9 +12,9 @@
   compile (the result was unwrapped as if it were a cell). Expected:
   Intel COSY 10.2 for this program (probe fx_dynrt_dynintr), with COSY's
   warnings "$$$ WARNING IN REERF / DAERF, THIS ROUTINE IS UNDER
-  DEVELOPMENT" left out; the CM line keeps Rosy's spacing inside the
-  parentheses (a known format difference, finding 16); every other line
-  is COSY's text (probe l_cell_series_intrinsics.fox, Nov 27 2026).
+  DEVELOPMENT" left out; every line, the CM line included (its spacing
+  was fixed with rosy-team/rosy#123 finding 16), is COSY's text (probe
+  l_cell_series_intrinsics.fox, Nov 27 2026).
   ERF is taken at +-0.5 and ISRT3 of a series at 1 and 4 on purpose: COSY's
   ERF(1) is 0.8427006897 against the true 0.8427007929, and at 0.5 Rosy's
   ISRT3 slope differs from COSY's in the last digit, both unrelated. }
@@ -81,7 +81,7 @@ R1
   8.000000000000000
   7.000000000000000
 C1
- (  0.500000000     ,  0.00000000     )
+ ( 0.500000000     ,  0.00000000     )
  (  3.00000000     ,  4.00000000     )
    3.000000       4.000000
  TRUE

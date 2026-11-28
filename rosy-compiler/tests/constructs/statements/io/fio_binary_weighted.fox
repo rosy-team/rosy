@@ -1,0 +1,95 @@
+{ Binary files (WRITEB/READB) of a DA and a CD under DANOTW weights.
+  Found by an earlier fix agent of rosy-team/rosy#123: Rosy refused both
+  ("Binary I/O of a DA with DANOTW weights is not supported").
+  COSY's format (mpi_dafox.f WRITEB/READB; decoded from cosy_bin/w121.bin,
+  which Intel COSY 10.2 wrote with this program's X and C): after the
+  cells, a record (DAINI order, number of variables, LEW) with LEW = 1
+  when a weight is not 1, then the weights; each cell's monomial number
+  is COSY's weighted numbering. Weights (1,2,1), DAINI 4 3: X has terms
+  of every weighted order 0..4, in the weighted variable x2 (stored and
+  printed as exponent 2 per power), the first (constant) and the last
+  monomial number (x3^4), and three terms at the top order 4; C is a CD
+  with a term at order 4 (x2^2).
+  Rosy must write COSY's 456 bytes exactly, and read COSY's file back to
+  X and C (printed; TYPE 8 and 9 into untyped cells). After DANOT 2 READB
+  still gives every term (COSY copies the cells: nothing truncated).
+  COSY also reads the file Rosy writes (probe fx_daio2_wbc.fox; the two
+  files are identical). READB's checks with weights (DAINI setup, weights
+  on or off, each weight) are unit tests in rosy-lib core/file_io.rs.
+  Expected output: Intel COSY 10.2 running this program (probe
+  fx_daio2_wb2.fox), identical line for line. }
+BEGIN;
+VARIABLE NM 1; VARIABLE X 400; VARIABLE C 400; VARIABLE R 400; VARIABLE D 400; VARIABLE W 1 3;
+W(1) := 1; W(2) := 2; W(3) := 1; DANOTW W 3; DAINI 4 3 0 NM;
+X := 1 + 2*DA(1) + 3*DA(2) + 5*DA(3) + 7*DA(2)*DA(3) + 11*DA(1)*DA(1)*DA(2) + 13*DA(2)*DA(2) + 17*DA(3)*DA(3)*DA(3)*DA(3);
+C := CM(1&2)*DA(2) + 3 + CM(5&-4)*DA(1)*DA(3) + CM(-6&7)*DA(2)*DA(2);
+OPENFB 21 'test_fio_w121.bin' 'UNKNOWN'; WRITEB 21 X; WRITEB 21 C; CLOSEF 21;
+OS 'wc -c < test_fio_w121.bin | tr -d " "';
+OS 'cmp test_fio_w121.bin cosy_bin/w121.bin && echo "same bytes as COSY"';
+OPENFB 21 'cosy_bin/w121.bin' 'OLD'; READB 21 R; READB 21 D; CLOSEF 21;
+WRITE 6 'R' R 'D' D;
+WRITE 6 'TYPES '&ST(TYPE(R))&ST(TYPE(D));
+DANOT 2;
+OPENFB 21 'cosy_bin/w121.bin' 'OLD'; READB 21 R; READB 21 D; CLOSEF 21;
+WRITE 6 'R N2' R 'D N2' D;
+OS 'rm -f test_fio_w121.bin';
+END;
+
+======= expect
+456
+same bytes as COSY
+R
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2   2.000000000000000       1   1 0  0
+     3   5.000000000000000       1   0 0  1
+     4   3.000000000000000       2   0 2  0
+     5   7.000000000000000       3   0 2  1
+     6   11.00000000000000       4   2 2  0
+     7   13.00000000000000       4   0 4  0
+     8   17.00000000000000       4   0 0  4
+     --------------------------------------
+D
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  3.000000000000000      0.000000000000000       0   0 0  0
+     2  1.000000000000000      2.000000000000000       2   0 2  0
+     3  5.000000000000000     -4.000000000000000       2   1 0  1
+     4 -6.000000000000000      7.000000000000000       4   0 4  0
+                                      
+TYPES  8.000000000000000 9.000000000000000
+R N2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2   2.000000000000000       1   1 0  0
+     3   5.000000000000000       1   0 0  1
+     4   3.000000000000000       2   0 2  0
+     5   7.000000000000000       3   0 2  1
+     6   11.00000000000000       4   2 2  0
+     7   13.00000000000000       4   0 4  0
+     8   17.00000000000000       4   0 0  4
+     --------------------------------------
+D N2
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  3.000000000000000      0.000000000000000       0   0 0  0
+     2  1.000000000000000      2.000000000000000       2   0 2  0
+     3  5.000000000000000     -4.000000000000000       2   1 0  1
+     4 -6.000000000000000      7.000000000000000       4   0 4  0
+                                      
+
+======= fox
+BEGIN;
+VARIABLE NM 1; VARIABLE X 400; VARIABLE C 400; VARIABLE R 400; VARIABLE D 400; VARIABLE W 1 3;
+W(1) := 1; W(2) := 2; W(3) := 1; DANOTW W 3; DAINI 4 3 0 NM;
+X := 1 + 2*DA(1) + 3*DA(2) + 5*DA(3) + 7*DA(2)*DA(3) + 11*DA(1)*DA(1)*DA(2) + 13*DA(2)*DA(2) + 17*DA(3)*DA(3)*DA(3)*DA(3);
+C := CM(1&2)*DA(2) + 3 + CM(5&-4)*DA(1)*DA(3) + CM(-6&7)*DA(2)*DA(2);
+OPENFB 21 'test_fio_w121.bin' 'UNKNOWN'; WRITEB 21 X; WRITEB 21 C; CLOSEF 21;
+OS 'wc -c < test_fio_w121.bin | tr -d " "';
+OS 'cmp test_fio_w121.bin cosy_bin/w121.bin && echo "same bytes as COSY"';
+OPENFB 21 'cosy_bin/w121.bin' 'OLD'; READB 21 R; READB 21 D; CLOSEF 21;
+WRITE 6 'R' R 'D' D;
+WRITE 6 'TYPES '&ST(TYPE(R))&ST(TYPE(D));
+DANOT 2;
+OPENFB 21 'cosy_bin/w121.bin' 'OLD'; READB 21 R; READB 21 D; CLOSEF 21;
+WRITE 6 'R N2' R 'D N2' D;
+OS 'rm -f test_fio_w121.bin';
+END;

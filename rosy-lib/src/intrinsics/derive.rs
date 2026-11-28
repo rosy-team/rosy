@@ -104,6 +104,46 @@ pub(crate) fn da_antiderivative<T: DACoefficient>(
     Ok(crate::taylor::da::DA { coeffs, nonzero })
 }
 
+/// COSY's DAINT statement (mpi_dafox.f SUBROUTINE DAINT): a term whose
+/// order is at or above the momentary DANOT order is dropped; every other
+/// term c x^m gives c/(p+1) x^m x_i, p being its power of x_i (the stored
+/// exponent divided by the DANOTW weight). Nothing else is truncated:
+/// under weights the new term may be above DANOT (a weight-2 variable
+/// raises the order by 2), and no coefficient is dropped below DAEPS. A
+/// new term above the DAINI order cannot be stored and is dropped (COSY
+/// writes it to a wrong monomial there).
+///
+/// `F%(-i)` keeps `da_antiderivative`: in COSY its result goes through an
+/// assignment or another operation, which truncates at DANOT and DAEPS.
+pub(crate) fn da_integral_cosy<T: DACoefficient>(
+    da: &crate::taylor::da::DA<T>,
+    var_idx: usize,
+) -> anyhow::Result<crate::taylor::da::DA<T>> {
+    let rt = get_runtime()?;
+    let n = rt.num_monomials;
+    let max_order = rt.config.max_order;
+    let base = var_idx * n;
+    let mut coeffs = T::pool_alloc(n);
+    let mut nonzero = Vec::with_capacity(da.nonzero.len());
+    for &idx in &da.nonzero {
+        let i = idx as usize;
+        if (rt.monomial_orders[i] as u32) >= max_order {
+            continue;
+        }
+        let target = rt.integ_target[base + i];
+        if target == DERIV_INVALID {
+            continue;
+        }
+        let power = rt.deriv_exponent[base + i] as usize;
+        // Distinct terms integrate to distinct terms.
+        coeffs[target as usize] = da.coeffs[i] / T::from_usize(power + 1);
+        nonzero.push(target);
+    }
+    nonzero.sort_unstable();
+    nonzero.retain(|&k| coeffs[k as usize].abs() != 0.0);
+    Ok(crate::taylor::da::DA { coeffs, nonzero })
+}
+
 impl RosyDerive for DA {
     type Output = DA;
     fn rosy_derive(&self, var_index: i64) -> anyhow::Result<Self::Output> {

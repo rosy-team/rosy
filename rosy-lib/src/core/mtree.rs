@@ -14,7 +14,9 @@
 //! ancestors, the parent of a monomial being it divided by its
 //! highest-numbered variable (COSY's NFATH). They are listed depth first
 //! from the constant, trying x1, x2, ... in turn at each level and
-//! visiting a monomial once, the first time it is reached.
+//! visiting a monomial once, the first time it is reached. Under DANOTW
+//! the variables are tried by increasing weight, in the order COSY's
+//! exchange sort leaves them, and a step costs the variable's weight.
 //!
 //! (Rosy used to emit one chain of nodes per term and to write the sixth
 //! argument as an output: rosy-team/rosy#123 finding 37.)
@@ -60,9 +62,17 @@ pub fn rosy_mtree(
             (rt.monomial_list[idx].exponents[v] as u32).max(1)
         })
         .collect();
-    // Variables in order of weight (stable), as COSY sorts them.
+    // Variables by increasing weight, sorted as MTREEF sorts them (loop
+    // 90: for each I, swap with every later J of smaller weight). This is
+    // not a stable sort: weights (2,2,1) give x3, x2, x1.
     let mut order: Vec<usize> = (0..num_vars).collect();
-    order.sort_by_key(|&v| weight[v]);
+    for i in 0..num_vars {
+        for j in i + 1..num_vars {
+            if weight[order[i]] > weight[order[j]] {
+                order.swap(i, j);
+            }
+        }
+    }
 
     let constant = Monomial::new([0u8; MAX_VARS]);
     let mut needed: HashSet<Monomial> = HashSet::new();
