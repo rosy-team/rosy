@@ -27,7 +27,7 @@ use crate::{
     program::expressions::Expr,
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, ValueKind, add_context_to_all,
+        TranspileableStatement, add_context_to_all,
     },
 };
 
@@ -127,14 +127,8 @@ impl Transpile for LinvStatement {
         // - Owned (Copy local): name is plain var → assign directly
         // - Ref with & prefix (non-Copy local): strip & → assign to bare name
         // - Ref without & (arg/higher): deref → *name = value
-        fn make_lvalue(ser: &str, value_kind: ValueKind, rhs: &str) -> String {
-            if value_kind == ValueKind::Owned {
-                format!("{ser} = {rhs}")
-            } else if let Some(bare) = ser.strip_prefix('&') {
-                format!("{bare} = {rhs}")
-            } else {
-                format!("*{ser} = {rhs}")
-            }
+        fn make_lvalue(out: &TranspilationOutput, rhs: &str) -> String {
+            format!("{} = {rhs}", out.as_place())
         }
         // Only the leading N x N block of the inverse is written; COSY leaves
         // the rest of a larger array as it was.
@@ -153,11 +147,7 @@ impl Transpile for LinvStatement {
         } else {
             "rosy_linv_err"
         };
-        let error_assign = make_lvalue(
-            &error_flag_output.serialization,
-            error_flag_output.value_kind,
-            err_rhs,
-        );
+        let error_assign = make_lvalue(&error_flag_output, err_rhs);
 
         let serialization = format!(
             "{{ let (rosy_linv_inv, rosy_linv_err) = rosy_lib::core::linv::rosy_linv({matrix}, rosy_as_usize(&({n})), rosy_as_usize(&({alloc_dim})))?; {inverse_assign}; {error_assign}; }}",

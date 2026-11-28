@@ -21,7 +21,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, VariableScope, add_context_to_all,
+        TranspileableStatement, add_context_to_all,
     },
 };
 
@@ -71,8 +71,9 @@ impl Transpile for ReadbStatement {
         // Serialize the identifier
         let serialized_variable_identifier = match self.identifier.transpile(context) {
             Ok(output) => {
+                let place = output.as_place();
                 requested_variables.extend(output.requested_variables);
-                output.serialization
+                place
             }
             Err(vec_err) => {
                 for err in vec_err {
@@ -114,23 +115,9 @@ impl Transpile for ReadbStatement {
         })?;
         requested_variables.extend(unit_output.requested_variables.iter().cloned());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .map(|v| v.scope.clone())
-        {
-            Some(VariableScope::Arg) => "*".to_string(),
-            Some(VariableScope::Higher) => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*".to_string()
-            }
-            _ => String::new(),
-        };
-
         let serialization = format!(
-            "{{\n\tlet __rosy_unit = ({}).round() as u64;\n\tlet _readb_data = rosy_lib::core::file_io::rosy_readb_from_unit(__rosy_unit)?;\n\t{deref}{dest} = <{typ} as rosy_lib::core::file_io::RosyFromBinary>::from_binary(&_readb_data)?;\n}}",
+            "{{\n\tlet __rosy_unit = ({}).round() as u64;\n\tlet _readb_data = rosy_lib::core::file_io::rosy_readb_from_unit(__rosy_unit)?;\n\t{dest} = <{typ} as rosy_lib::core::file_io::RosyFromBinary>::from_binary(&_readb_data)?;\n}}",
             unit_output.as_value(),
-            deref = dereference,
             dest = serialized_variable_identifier,
             typ = serialized_variable_type,
         );

@@ -296,6 +296,38 @@ fn complex_extract_rounds_to_three() {
     );
 }
 
+// ---- An array element as an intrinsic procedure's output (finding 61) ----
+// The element is handed over as a copy, but its index is still checked:
+// COSY stops with `$$$ ARRAY INDEX 1 OUT OF BOUND / INDEX, BOUND = 5, 4`
+// for `DAPEE X 1 Z(5)` after `DAPEE X 1 Z(4)` ran, and with
+// `INDEX, BOUND = 0, 4` for `STCRE '1' Z(0)`.
+
+#[test]
+#[should_panic(expected = "ARRAY INDEX OUT OF BOUND: index 5 of 'Z', bound 4")]
+fn element_output_past_end() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE Z 1 4; VARIABLE X 100; VARIABLE NM 1; DAINI 2 1 0 NM; \
+         X := 1+DA(1); DAPEE X 1 Z(4); DAPEE X 1 Z(5); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ARRAY INDEX OUT OF BOUND: index 0 of 'Z', bound 4")]
+fn element_output_index_zero() {
+    rosy_macros::rosy!(cosy, "BEGIN; VARIABLE Z 1 4; STCRE '1' Z(0); END;");
+}
+
+#[test]
+#[should_panic(expected = "ARRAY INDEX OUT OF BOUND: index 5 of 'Z', bound 4")]
+fn element_output_past_end_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE Z 1 4; VARIABLE I 1; I := 4; STCRE '1' Z(I); STCRE '1' Z(I+1); END;"
+    );
+}
+
 // ---- DA|r / CD|r with a negative exponent (finding 59) ------------------
 // COSY's DAPIC rounds each exponent with NINT and stops on one below zero:
 // `$$$ ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN` (Intel COSY 10.2, probes

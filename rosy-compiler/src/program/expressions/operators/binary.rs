@@ -147,6 +147,7 @@ impl BinaryExpr {
             serialization,
             requested_variables,
             value_kind: ValueKind::Owned,
+            element: None,
         }))
     }
 }
@@ -497,6 +498,7 @@ impl Transpile for BinaryExpr {
                 serialization,
                 requested_variables,
                 value_kind: ValueKind::Owned,
+                element: None,
             })
         } else {
             Err(errors)

@@ -61,27 +61,17 @@ impl Transpile for MemallStatement {
         })?;
         requested_variables.extend(output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
         // Always 0: Rosy has no COSY memory pool.
-        let serialization = format!("{}{} = rosy_memall();", dereference, output.serialization);
+        // An ANY destination (an untyped cell or an element of an ANY array)
+        // takes a RosyValue.
+        let rhs = if crate::transpile::TranspileableExpr::type_of(&self.identifier, context)
+            .is_ok_and(|t| t.is_any())
+        {
+            "RosyValue::from(rosy_memall())"
+        } else {
+            "rosy_memall()"
+        };
+        let serialization = format!("{} = {rhs};", output.as_place());
 
         Ok(TranspilationOutput {
             serialization,

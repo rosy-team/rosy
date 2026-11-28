@@ -1189,7 +1189,16 @@ impl Transpile for Statement {
         &self,
         context: &mut TranspilationInputContext,
     ) -> Result<TranspilationOutput, Vec<Error>> {
-        crate::syntax_config::with_path(self.source_location.file.as_deref(), || {
+        // The keyword, for the report of an element output (ElementArg).
+        let keyword: String = self
+            .source_location
+            .snippet
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<String>()
+            .to_ascii_uppercase();
+        let outer_statement = std::mem::replace(&mut context.statement, keyword);
+        let result = crate::syntax_config::with_path(self.source_location.file.as_deref(), || {
             self.inner.transpile(context).map_err(|err_vec| {
                 let loc = self.source_location.clone();
                 err_vec
@@ -1216,6 +1225,8 @@ impl Transpile for Statement {
                     })
                     .collect()
             })
-        })
+        });
+        context.statement = outer_statement;
+        result
     }
 }

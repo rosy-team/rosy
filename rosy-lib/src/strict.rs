@@ -27,3 +27,35 @@ pub fn lossy(what: impl FnOnce() -> String) {
         panic!("ROSY_STRICT: lossy coercion: {}", what());
     }
 }
+
+/// An array element given to an intrinsic procedure as an output argument.
+///
+/// COSY hands a procedure a copy of an array element, so whatever the
+/// procedure writes there is lost: `STCRE '5' Z(2)` leaves `Z(2)` as it was.
+/// The generated code passes `&mut element_copy(Z(2), ...)`, a temporary the
+/// procedure writes into and Rust drops afterwards. Strict mode reports the
+/// discarded write, naming the procedure and the element as written.
+#[track_caller]
+pub fn element_copy<T>(value: T, procedure: &str, element: &str) -> T {
+    lossy(|| {
+        format!(
+            "{procedure} writes into the array element {element}, which COSY \
+             passes as a copy: the write is discarded and {element} keeps its value"
+        )
+    });
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn element_copy_returns_the_value_unchanged() {
+        // The suite does not run with ROSY_STRICT set, so no report here.
+        if !enabled() {
+            assert_eq!(element_copy(12.5_f64, "STCRE", "Z(2)"), 12.5);
+            assert_eq!(element_copy(String::from("A"), "SUBSTR", "S(I)"), "A");
+        }
+    }
+}

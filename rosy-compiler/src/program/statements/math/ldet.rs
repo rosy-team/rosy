@@ -27,7 +27,7 @@ use crate::{
     program::expressions::Expr,
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, ValueKind, add_context_to_all,
+        TranspileableStatement, add_context_to_all,
     },
 };
 
@@ -127,13 +127,7 @@ impl Transpile for LdetStatement {
         {
             rhs = format!("RosyValue::from({rhs})");
         }
-        let result_assign = if result_output.value_kind == ValueKind::Owned {
-            format!("{} = {rhs}", result_output.serialization)
-        } else if let Some(bare) = result_output.serialization.strip_prefix('&') {
-            format!("{bare} = {rhs}")
-        } else {
-            format!("*{} = {rhs}", result_output.serialization)
-        };
+        let result_assign = format!("{} = {rhs}", result_output.as_place());
 
         let serialization = format!("{result_assign};");
 

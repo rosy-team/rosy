@@ -41,6 +41,8 @@ pub struct VariableIdentifier {
     pub paren_groups: Vec<Vec<Expr>>,
     /// Optional bracket indices `[expr, expr, ...]`
     pub bracket_indices: Vec<Expr>,
+    /// The identifier as written, e.g. `Z(I+1)`, for messages.
+    pub source: String,
 }
 
 impl VariableIdentifier {
@@ -77,6 +79,7 @@ impl FromRule for VariableIdentifier {
             pair.as_rule()
         );
 
+        let source = pair.as_str().trim().to_string();
         let mut inner = pair.into_inner();
         let name = inner
             .next()
@@ -117,6 +120,7 @@ impl FromRule for VariableIdentifier {
             name,
             paren_groups,
             bracket_indices,
+            source,
         }))
     }
 }
@@ -333,11 +337,17 @@ impl Transpile for VariableIdentifier {
             }
             _ => ValueKind::Owned,
         };
+        // An element is a copy when a procedure writes into it (ElementArg).
+        let element = (!transpiled_indices.is_empty()).then(|| ElementArg {
+            statement: context.statement.clone(),
+            source: self.source.clone(),
+        });
         if errors.is_empty() {
             Ok(TranspilationOutput {
                 serialization,
                 requested_variables,
                 value_kind,
+                element,
             })
         } else {
             Err(errors)

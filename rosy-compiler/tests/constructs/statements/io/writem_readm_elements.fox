@@ -5,8 +5,8 @@
   are still read and written afterwards.
   COSY does not keep what an intrinsic procedure writes into an array
   element (CELLS(2), PARS(1), Y(3) stay 0 in COSY; the same for STCRE and
-  VELGET into Z(2)); Rosy stores it. That difference is general, not
-  WRITEM's, so this case prints only elements both agree on.
+  VELGET into Z(2)). Rosy now does the same (finding 61); those elements
+  are printed by elemcopy_file.fox.
   Expected values: Intel COSY 10.2 on Metis, this program (fox section),
   line for line (trailing blanks aside). }
 BEGIN;

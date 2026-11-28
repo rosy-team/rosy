@@ -31,7 +31,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        VariableScope, add_context_to_all,
+        add_context_to_all,
     },
 };
 
@@ -97,33 +97,13 @@ impl Transpile for IntpolStatement {
         })?;
         requested_variables.extend(n_out.requested_variables.iter().cloned());
 
-        let dereference = match context
-            .variables
-            .get(&self.coeff_var.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.coeff_var.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.coeff_var.name.clone());
-                "*"
-            }
-        };
-
         // The polynomial and COSY's bound and length checks are in
-        // rosy_lib::core::intpol. Parens around `({deref}{dest})` matter when
+        // rosy_lib::core::intpol. Parens around `({dest})` matter when
         // scope is Arg/Higher.
         let serialization = format!(
-            "rosy_lib::core::intpol::rosy_intpol(&mut ({deref}{dest}), rosy_as_f64(&({n})))?;",
+            "rosy_lib::core::intpol::rosy_intpol(&mut ({dest}), rosy_as_f64(&({n})))?;",
             n = n_out.as_value(),
-            deref = dereference,
-            dest = coeff_out.serialization,
+            dest = coeff_out.as_place(),
         );
 
         Ok(TranspilationOutput {

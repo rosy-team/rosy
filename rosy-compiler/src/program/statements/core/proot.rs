@@ -62,25 +62,6 @@ impl Transpile for ProotStatement {
         })?;
         requested_variables.extend(output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
         // Fox procedure arguments are ANY cells, so the real has to be boxed.
         let ty = self.identifier.type_of(context).map_err(|e| vec![e])?;
         if ty != RosyType::RE() && !ty.is_any() {
@@ -96,7 +77,7 @@ impl Transpile for ProotStatement {
             "rosy_mpi_context.proot()"
         };
         requested_variables.insert(crate::transpile::MPI_CONTEXT_KEY.to_string());
-        let serialization = format!("{dereference}{} = {rhs};", output.serialization);
+        let serialization = format!("{} = {rhs};", output.as_place());
 
         Ok(TranspilationOutput {
             serialization,

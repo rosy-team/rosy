@@ -102,14 +102,6 @@ impl Transpile for RecstStatement {
                     self.output_var.name
                 )]
             })?;
-        let dereference = match dest_var.scope {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.output_var.name.clone());
-                "*"
-            }
-        };
         let rhs = format!(
             "rosy_lib::core::recst::rosy_recst({}, {})",
             value_output.as_value(),
@@ -121,9 +113,8 @@ impl Transpile for RecstStatement {
             rhs
         };
         let serialization = format!(
-            "{deref}{dest} = {rhs};",
-            deref = dereference,
-            dest = output_id_output.serialization,
+            "{dest} = {rhs};",
+            dest = output_id_output.as_place(),
             rhs = rhs,
         );
 

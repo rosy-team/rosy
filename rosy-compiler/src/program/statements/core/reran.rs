@@ -67,31 +67,17 @@ impl Transpile for ReranStatement {
         })?;
         requested_variables.extend(output_id_output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.output_var.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.output_var.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.output_var.name.clone());
-                "*"
-            }
-        };
-
         // Generate random f64 in [-1, 1] using thread_rng
-        let serialization = format!(
-            "{deref}{dest} = rosy_lib::core::rng::rosy_reran();",
-            deref = dereference,
-            dest = output_id_output.serialization,
-        );
+        // An ANY destination (an untyped cell or an element of an ANY array)
+        // takes a RosyValue.
+        let rhs = if crate::transpile::TranspileableExpr::type_of(&self.output_var, context)
+            .is_ok_and(|t| t.is_any())
+        {
+            "RosyValue::from(rosy_lib::core::rng::rosy_reran())"
+        } else {
+            "rosy_lib::core::rng::rosy_reran()"
+        };
+        let serialization = format!("{} = {rhs};", output_id_output.as_place());
 
         Ok(TranspilationOutput {
             serialization,
