@@ -11,10 +11,16 @@
     dF/dx2 = 1 + x1 + 2x2;  dF/dx1 = 1 + x2;
     for 3 + x1^2x2 + x2^2: d/dx2 = x1^2 + 2x2, d/dx1 = 2x1x2;
     int dx1 = x1^2/2 (order 2) + x1x2 (3) + x1^2x2/2 (4), x1x2^2 (5) dropped.
-  IX2 and DAINT2 are hand values only: COSY 10.2 is wrong there (it prints
-  x1^2 + 2x1x2 + x1^2x2, which is 2 int F dx1; finding 32). By hand,
-  int F dx2 = x1x2 (order 3) + x2^2/2 (order 4); x1x2^2/2 (order 5) and
-  x2^3/3 (order 6) are above the order 4.
+  IX2 checks COSY's parse of `F%-2`: COSY reads a unary minus as `-1 *`
+  (finding 11), so `F%-2` is (F%-1)*2 = 2 int F dx1 =
+  x1^2 + 2x1x2 + x1^2x2; Intel COSY 10.2 prints exactly that, and so does
+  Rosy for .fox source. (Finding 32 first took this for a COSY integration
+  bug; it is the parse rule.) The weighted integral in x2 is `F%(-2)`:
+  IX2P and DAINT2 are hand values, int F dx2 = x1x2 (order 3) + x2^2/2
+  (order 4); x1x2^2/2 (order 5) and x2^3/3 (order 6) are above order 4.
+  For `F%(-2)` COSY 10.2 prints an extra constant term 0.5, which is not
+  part of the integral (probe l_danotw.fox, Nov 27 2026), so there the hand
+  value is the reference.
 }
 BEGIN;
 VARIABLE W 10 2; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200;
@@ -32,6 +38,7 @@ F := DA(1) + DA(2) + DA(1)*DA(2) + DA(2)*DA(2);
 G := F%-1; WRITE 6 'IX1' G;
 DAINT 1 F G; WRITE 6 'DAINT1' G;
 G := F%-2; WRITE 6 'IX2' G;
+G := F%(-2); WRITE 6 'IX2P' G;
 DAINT 2 F G; WRITE 6 'DAINT2' G;
 END;
 
@@ -71,6 +78,12 @@ DAINT1
      3  0.5000000000000000       4   2 2
      -----------------------------------
 IX2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       2   2 0
+     2   2.000000000000000       3   1 2
+     3   1.000000000000000       4   2 2
+     -----------------------------------
+IX2P
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       3   1 2
      2  0.5000000000000000       4   0 4

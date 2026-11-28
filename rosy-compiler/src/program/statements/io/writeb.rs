@@ -20,7 +20,7 @@ use crate::{
     ast::*,
     program::expressions::Expr,
     transpile::{
-        TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
+        TranspilationInputContext, TranspilationOutput, Transpile,
         TranspileableStatement, add_context_to_all,
     },
 };
