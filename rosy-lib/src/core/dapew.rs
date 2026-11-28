@@ -385,8 +385,10 @@ pub fn rosy_dapep(
 /// Y(k) of the terms of order k = 1, 2, ... (with I = 0, the total order;
 /// with I > 0, the power of x_I) are fitted by a least-squares line
 /// through (k, log Y(k)) over the orders with Y(k) > 0, and R = exp(a J +
-/// b). Special cases, as in COSY: R = 0 when A has no term of order 1 or
-/// more (or after DANOT 0); R = Y(1) after DANOT 1, whatever J is; with a
+/// b). Under DANOTW a power is divided by the variable's weight (and the
+/// total order is the sum of those powers). Special cases, as in COSY:
+/// R = 0 when A has no term of order 1 or more (or after DANOT 0);
+/// R = Y(1) after DANOT 1, whatever J is; with a
 /// single nonzero order k, R = Y(k) when J rounds to k, else COSY's
 /// warning and 0. I outside 0..number of variables stops the program.
 ///
@@ -439,19 +441,28 @@ fn daest_vec(da: &[DA], i: f64, j: f64) -> Result<f64> {
             "$$$ ERROR IN DAEST, VARIABLE IS OUT OF RANGE\n    VARIABLE INDEX, BOUND = {iv}, {num_vars}"
         );
     }
-    // Summation norms by order (DANORS): norms[k] for k = 0..=nm.
+    // Summation norms by order (DANORS): norms[k] for k = 0..=nm. Under
+    // DANOTW a power is the stored exponent divided by the weight ("FOR
+    // WEIGHTED DA COMPUTATION, THE POWER IS DIVIDED BY THE WEIGHT"), and
+    // with I = 0 the order is the sum of those powers.
+    let n = rt.num_monomials;
+    let power_of = |k: usize| -> usize {
+        if iv == 0 {
+            (0..num_vars)
+                .map(|v| rt.deriv_exponent[v * n + k] as usize)
+                .sum()
+        } else {
+            rt.deriv_exponent[(iv as usize - 1) * n + k] as usize
+        }
+    };
     let mut norms = vec![0.0_f64; 1];
     if let Some(a) = da.first() {
-        for (monomial, coeff) in a.coeffs_iter() {
-            let k = if iv == 0 {
-                monomial.total_order as usize
-            } else {
-                monomial.exponents[iv as usize - 1] as usize
-            };
+        for &i in &a.nonzero {
+            let k = power_of(i as usize);
             if k >= norms.len() {
                 norms.resize(k + 1, 0.0);
             }
-            norms[k] += coeff.abs();
+            norms[k] += a.coeffs[i as usize].abs();
         }
     }
     let nm = norms.len() as i64 - 1;

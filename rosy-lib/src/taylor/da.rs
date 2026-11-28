@@ -534,6 +534,27 @@ impl<T: DACoefficient> DA<T> {
         Self { coeffs, nonzero }
     }
 
+    /// A DA holding exactly the given terms (Rosy monomial index,
+    /// coefficient), as COSY's READM and READB copy memory cells: no
+    /// truncation at the DANOT order and no DAEPS filter. A zero
+    /// coefficient stores nothing (a Rosy DA keeps only nonzero terms);
+    /// a repeated index adds up.
+    pub fn from_cells(cells: impl IntoIterator<Item = (u32, T)>) -> Self {
+        let n = get_runtime()
+            .expect("Taylor system not initialized")
+            .num_monomials;
+        let mut coeffs = T::pool_alloc(n);
+        let mut nonzero = Vec::new();
+        for (i, c) in cells {
+            coeffs[i as usize] = coeffs[i as usize] + c;
+            nonzero.push(i);
+        }
+        nonzero.sort_unstable();
+        nonzero.dedup();
+        nonzero.retain(|&i| coeffs[i as usize].abs() != 0.0);
+        Self { coeffs, nonzero }
+    }
+
     pub fn coeffs_entries<'a>(
         &'a self,
         rt: &'a TaylorRuntime,

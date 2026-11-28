@@ -345,7 +345,8 @@ fn cosy_terms<T: crate::taylor::DACoefficient>(
 }
 
 /// Builds a DA/CD from (COSY number, coefficient) pairs after checking the
-/// DA setup `da_params` against DAINI's (COSY's DACHK).
+/// DA setup `da_params` against DAINI's (COSY's DACHK). Every term is
+/// kept, whatever DANOT and DAEPS are, as COSY copies the cells.
 fn from_cosy_terms<T: crate::taylor::DACoefficient>(
     da_params: &[f64],
     terms: impl Iterator<Item = (f64, T)>,
@@ -355,17 +356,18 @@ fn from_cosy_terms<T: crate::taylor::DACoefficient>(
         .map_err(|e| anyhow::anyhow!("READM: Taylor system not initialized: {e}"))?;
     check_da_setup(&rt, da_params, "READM")?;
     let numbering = cosy_numbering(&rt)?;
-    let mut coeffs = rustc_hash::FxHashMap::default();
+    drop(rt);
+    let n = numbering.rosy_index.len();
+    let mut cells = Vec::new();
     for (k, c) in terms {
-        let n = numbering.rosy_index.len();
         if k.fract() != 0.0 || !(1.0..=n as f64).contains(&k) {
             bail!("READM: monomial number {k} is not one of this DAINI setup's 1..{n}");
         }
-        let mono = rt.monomial_list[numbering.rosy_index[k as usize - 1] as usize];
-        coeffs.insert(mono, c);
+        cells.push((numbering.rosy_index[k as usize - 1], c));
     }
-    drop(rt);
-    Ok(crate::taylor::da::DA::from_coeffs(coeffs))
+    // COSY's READM copies the cells as they are: a term above the
+    // momentary DANOT order or below DAEPS stays in the DA.
+    Ok(crate::taylor::da::DA::from_cells(cells))
 }
 
 /// dp_array and int_array must hold the n cells READM reads.
