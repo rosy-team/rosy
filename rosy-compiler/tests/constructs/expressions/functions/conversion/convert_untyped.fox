@@ -1,0 +1,43 @@
+{ The conversions CM, RE, ST and LO of an untyped cell (rosy-team/rosy#123
+  finding 60, "loud, related"). Z holds a string and later numbers, so it
+  is an untyped cell in the typed build too; P := CM(-1&Z) did not compile
+  (`expect_cm` called on a Complex64), nor did LO(Z). Covered: CM of a
+  two-element vector built with the cell first and second (including a
+  zero part), of a real (1.25 gives (1.25, 0)), and of a vector held in the
+  cell; RE, ST and LO (0 gives FALSE, 1 gives TRUE).
+  Expected values: Intel COSY 10.2 run of this program, unchanged (probe
+  fx_aliascap_cv, Metis, Nov 27 2026), line by line; Rosy prints a real
+  with one leading blank where COSY prints two plus trailing blanks, and a
+  logical without COSY's surrounding blanks (finding 16), so the layout of
+  those is Rosy's. }
+BEGIN;
+VARIABLE Z 100; VARIABLE P 100; VARIABLE V 100;
+Z := 'S'; WRITE 6 Z;
+Z := 2; P := CM(-1&Z); WRITE 6 'P' P;
+Z := 0; P := CM(Z&(-3.5)); WRITE 6 'P' P;
+Z := 1.25; P := CM(Z); WRITE 6 'P' P;
+V := 4&5; Z := V; P := CM(Z); WRITE 6 'P' P;
+Z := 2; P := RE(Z); WRITE 6 'P' P;
+Z := 7; P := ST(Z); WRITE 6 'P' P;
+Z := 0; P := LO(Z); WRITE 6 'P' P;
+Z := 1; P := LO(Z); WRITE 6 'P' P;
+END;
+
+======= expect
+S
+P
+ ( -1.00000000     ,  2.00000000     )
+P
+ (  0.00000000     , -3.50000000     )
+P
+ (  1.25000000     ,  0.00000000     )
+P
+ (  4.00000000     ,  5.00000000     )
+P
+ 2.000000000000000
+P
+ 7.000000000000000
+P
+FALSE
+P
+TRUE
