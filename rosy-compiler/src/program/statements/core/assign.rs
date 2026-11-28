@@ -847,6 +847,22 @@ impl Transpile for AssignStatement {
         } else {
             value_output.as_owned(&variable_type)
         };
+        // COSY copies the value into the variable (foxy's COPY: DACOP for a
+        // DA, CDCOP for a CD), which drops the terms above the momentary
+        // DANOT order and, for a DA, the coefficients below DAEPS.
+        // A value that cannot hold such terms (see `expr_is_copy_clean`)
+        // skips the check: PHAD's SIMO loop assigns products of array
+        // elements on every pair.
+        let copies_series = ((variable_type.dimensions == 0
+            && matches!(variable_type.base_type, RosyBaseType::DA | RosyBaseType::CD))
+            || ((variable_type.is_any() || (num_indices > 0 && container_rosyvalue))
+                && !serialized_value.starts_with("vec![")))
+            && !expr_is_copy_clean(value, context);
+        let serialized_value = if copies_series {
+            format!("rosy_lib::rosy_cosy_copy({serialized_value})")
+        } else {
+            serialized_value
+        };
 
         // Serialize the entire assignment
         let var_scope = context
@@ -954,6 +970,69 @@ impl Transpile for AssignStatement {
         } else {
             Err(errors)
         }
+    }
+}
+
+/// Whether COSY's copy (DACOP / CDCOP, `rosy_lib::rosy_cosy_copy`) would
+/// leave the value of `expr` unchanged however the program got here: no
+/// term above the momentary DANOT order and no DA coefficient below DAEPS.
+/// An array element read is itself such a copy (`rosy_get`), and every DA
+/// operation keeps a clean operand clean: a sum cuts matched terms at DAEPS
+/// and copies the rest, a product or quotient cuts at DANOT and DAEPS, a
+/// product with a real cuts at DAEPS, a derivative only lowers orders and
+/// multiplies by whole numbers, an integral cuts at DANOT and DAEPS, and
+/// SQRT, EXP, LOG, SIN, COS, SINH and COSH fill only orders up to DANOT. A
+/// bare series variable (computed before DANOT was lowered, say), a user
+/// function's result, DA(i) and anything else may not be clean.
+pub(crate) fn expr_is_copy_clean(expr: &Expr, context: &TranspilationInputContext) -> bool {
+    use crate::program::expressions::core::var_expr::VarExprKind;
+    let series = |ty: Result<RosyType>| match ty {
+        Ok(t) => t.is_any() || matches!(t.base_type, RosyBaseType::DA | RosyBaseType::CD),
+        Err(_) => true,
+    };
+    let ident_clean = |ident: &VariableIdentifier| {
+        if !ident.paren_groups.is_empty() || !ident.bracket_indices.is_empty() {
+            // An element: the read is a copy; its indices are numbers.
+            true
+        } else {
+            !series(ident.type_of(context))
+        }
+    };
+    match &expr.inner {
+        ExprKind::Number(_) | ExprKind::Boolean(_) | ExprKind::String(_) => true,
+        ExprKind::Not(_) => true,
+        ExprKind::Neg(n) => expr_is_copy_clean(&n.operand, context),
+        ExprKind::Binary(b) => match b.op {
+            rosy_lib::BinaryOp::Add
+            | rosy_lib::BinaryOp::Sub
+            | rosy_lib::BinaryOp::Mult
+            | rosy_lib::BinaryOp::Div
+            | rosy_lib::BinaryOp::Derive => {
+                expr_is_copy_clean(&b.left, context) && expr_is_copy_clean(&b.right, context)
+            }
+            rosy_lib::BinaryOp::Extract
+            | rosy_lib::BinaryOp::Eq
+            | rosy_lib::BinaryOp::Neq
+            | rosy_lib::BinaryOp::Lt
+            | rosy_lib::BinaryOp::Gt
+            | rosy_lib::BinaryOp::Lte
+            | rosy_lib::BinaryOp::Gte
+            | rosy_lib::BinaryOp::And
+            | rosy_lib::BinaryOp::Or => true,
+            rosy_lib::BinaryOp::Pow | rosy_lib::BinaryOp::Concat => false,
+        },
+        ExprKind::Intrinsic(call) => {
+            matches!(
+                call.name.to_uppercase().as_str(),
+                "SQRT" | "EXP" | "LOG" | "SIN" | "COS" | "SINH" | "COSH" | "CONS"
+            ) && call.args.iter().all(|a| expr_is_copy_clean(a, context))
+        }
+        ExprKind::Var(v) => match v.classify(context) {
+            Ok(VarExprKind::Variable) => ident_clean(&v.identifier),
+            _ => false,
+        },
+        ExprKind::Ident(ident) => ident_clean(ident),
+        ExprKind::Da(_) | ExprKind::Cd(_) => false,
     }
 }
 

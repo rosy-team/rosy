@@ -33,17 +33,21 @@ impl RosyNeg for VE {
 }
 
 /// `0 - x`: a zero coefficient stays +0, as in COSY, which drops it.
+/// A product with -1 as for reals (DAMRE / CDMCM): every term's size is
+/// kept, so a term is dropped only below DAEPS and a constant exactly at
+/// DAEPS stays, which `0-X` (RESDA, a DA + real) drops; nothing is cut at
+/// DANOT (Intel COSY 10.2, construct case da_copy_daeps.fox).
 impl RosyNeg for DA {
     type Output = DA;
     fn rosy_neg(&self) -> Result<DA> {
-        crate::RosySub::rosy_sub(&0.0f64, self)
+        self * -1.0
     }
 }
 
 impl RosyNeg for CD {
     type Output = CD;
     fn rosy_neg(&self) -> Result<CD> {
-        crate::RosySub::rosy_sub(&0.0f64, self)
+        self * num_complex::Complex64::new(-1.0, 0.0)
     }
 }
 
@@ -54,6 +58,8 @@ impl RosyNeg for RosyValue {
             RosyValue::RE(x) => Ok(RosyValue::RE(-x)),
             RosyValue::CM(c) => Ok(RosyValue::CM(-c)),
             RosyValue::VE(v) => Ok(RosyValue::VE(v.rosy_neg()?)),
+            RosyValue::DA(d) => Ok(RosyValue::DA(d.rosy_neg()?)),
+            RosyValue::CD(d) => Ok(RosyValue::CD(d.rosy_neg()?)),
             // A vector in a cell is a list of reals; anything else in a list
             // (series) takes the subtraction, as before.
             RosyValue::Arr(items) if items.iter().all(|x| matches!(x, RosyValue::RE(_))) => {

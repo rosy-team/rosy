@@ -133,7 +133,7 @@ impl FixedMultiplier {
             let sum =
                 Self::accumulate(&lhs.coeffs, &self.lhs_indices, &self.rhs_coeffs, start, end);
 
-            if sum.abs() > epsilon {
+            if sum.kept(epsilon) {
                 coeffs[k] = sum;
                 nonzero.push(k as u32);
             }

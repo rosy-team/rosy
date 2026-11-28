@@ -1253,6 +1253,100 @@ pub fn rosy_index_out_of_bound(name: &str, idx: usize, len: usize) -> ! {
     panic!("ARRAY INDEX OUT OF BOUND: index {idx} of '{name}', bound {len}");
 }
 
+/// COSY's copy of a value (`COPY` in foxy.f: DACOP for a DA, CDCOP for a
+/// CD, a plain copy for everything else). COSY copies on every assignment
+/// (`Y := X`, `A(I) := X`), on every array lookup (an `A(I)` read anywhere),
+/// and for every procedure argument that is not a bare variable. The copy
+/// of a DA drops the terms above the momentary DANOT order and the
+/// coefficients below DAEPS; the copy of a CD only the terms above DANOT
+/// ([`DA::cosy_cut`]). The arithmetic between copies does not cut: COSY
+/// keeps `X+0`'s terms above DANOT until the sum is copied.
+pub trait CosyCopy: Clone {
+    /// The copy as a new value.
+    #[inline(always)]
+    fn cosy_copy(&self) -> Self {
+        self.clone()
+    }
+    /// The copy, borrowing `self` when the copy would equal it.
+    #[inline(always)]
+    fn cosy_copy_ref(&self) -> std::borrow::Cow<'_, Self> {
+        std::borrow::Cow::Borrowed(self)
+    }
+    /// The copy, reusing `self`.
+    #[inline(always)]
+    fn cosy_copy_owned(self) -> Self {
+        self
+    }
+}
+impl CosyCopy for f64 {}
+impl CosyCopy for String {}
+impl CosyCopy for bool {}
+impl CosyCopy for num_complex::Complex64 {}
+/// A nested array is walked level by level; the copy happens at the cell.
+impl<T: CosyCopy> CosyCopy for Vec<T> {}
+impl<T: taylor::DACoefficient> CosyCopy for taylor::da::DA<T> {
+    #[inline]
+    fn cosy_copy(&self) -> Self {
+        if self.cosy_clean() {
+            self.clone()
+        } else {
+            self.cosy_copied()
+        }
+    }
+    #[inline(always)]
+    fn cosy_copy_ref(&self) -> std::borrow::Cow<'_, Self> {
+        if self.cosy_clean() {
+            std::borrow::Cow::Borrowed(self)
+        } else {
+            std::borrow::Cow::Owned(self.cosy_copied())
+        }
+    }
+    #[inline(always)]
+    fn cosy_copy_owned(self) -> Self {
+        self.cosy_cut_owned()
+    }
+}
+impl CosyCopy for RosyValue {
+    #[inline]
+    fn cosy_copy(&self) -> Self {
+        match self {
+            RosyValue::DA(d) => RosyValue::DA(d.cosy_copy()),
+            RosyValue::CD(d) => RosyValue::CD(d.cosy_copy()),
+            other => other.clone(),
+        }
+    }
+    #[inline(always)]
+    fn cosy_copy_ref(&self) -> std::borrow::Cow<'_, Self> {
+        let clean = match self {
+            RosyValue::DA(d) => d.cosy_clean(),
+            RosyValue::CD(d) => d.cosy_clean(),
+            _ => true,
+        };
+        if clean {
+            std::borrow::Cow::Borrowed(self)
+        } else {
+            std::borrow::Cow::Owned(self.cosy_copy())
+        }
+    }
+    #[inline(always)]
+    fn cosy_copy_owned(mut self) -> Self {
+        match &mut self {
+            RosyValue::DA(d) => d.cosy_cut(),
+            RosyValue::CD(d) => d.cosy_cut(),
+            _ => {}
+        }
+        self
+    }
+}
+
+/// `value` as COSY's copy leaves it ([`CosyCopy`]): the generated code wraps
+/// the value of an assignment, and an expression passed to a procedure, in
+/// this.
+#[inline(always)]
+pub fn rosy_cosy_copy<T: CosyCopy>(value: T) -> T {
+    value.cosy_copy_owned()
+}
+
 /// Read an element: `A(I)` for an array, `V(I)` for a vector. An index
 /// outside 1..=len stops the program ([`rosy_index_out_of_bound`]).
 pub trait RosyIndexable {
@@ -1260,21 +1354,21 @@ pub trait RosyIndexable {
     fn rosy_index(&self, idx: usize, name: &str) -> Self::Out;
 }
 
-impl<T: Clone> RosyIndexable for Vec<T> {
+impl<T: CosyCopy> RosyIndexable for Vec<T> {
     type Out = T;
     fn rosy_index(&self, idx: usize, name: &str) -> T {
         match self.get(idx.wrapping_sub(1)) {
-            Some(found) => found.clone(),
+            Some(found) => found.cosy_copy(),
             None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
 }
 
-impl<T: Clone> RosyIndexable for [T] {
+impl<T: CosyCopy> RosyIndexable for [T] {
     type Out = T;
     fn rosy_index(&self, idx: usize, name: &str) -> T {
         match self.get(idx.wrapping_sub(1)) {
-            Some(found) => found.clone(),
+            Some(found) => found.cosy_copy(),
             None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
@@ -1311,7 +1405,7 @@ impl RosyIndexable for RosyValue {
         match self {
             RosyValue::Arr(v) => v.rosy_index(idx, name),
             RosyValue::VE(v) => RosyValue::RE(v.rosy_index(idx, name)),
-            other if idx == 1 => other.clone(),
+            other if idx == 1 => other.cosy_copy(),
             _ => rosy_index_out_of_bound(name, idx, 1),
         }
     }
@@ -1371,20 +1465,21 @@ pub trait RosyIndexRef {
     type Out: Clone;
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, Self::Out>;
 }
-impl<T: Clone> RosyIndexRef for Vec<T> {
+impl<T: CosyCopy> RosyIndexRef for Vec<T> {
     type Out = T;
+    #[inline]
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, T> {
         match self.get(idx.wrapping_sub(1)) {
-            Some(found) => std::borrow::Cow::Borrowed(found),
+            Some(found) => found.cosy_copy_ref(),
             None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
 }
-impl<T: Clone> RosyIndexRef for [T] {
+impl<T: CosyCopy> RosyIndexRef for [T] {
     type Out = T;
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, T> {
         match self.get(idx.wrapping_sub(1)) {
-            Some(found) => std::borrow::Cow::Borrowed(found),
+            Some(found) => found.cosy_copy_ref(),
             None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
@@ -1397,12 +1492,11 @@ impl RosyIndexRef for f64 {
 }
 impl RosyIndexRef for RosyValue {
     type Out = RosyValue;
+    #[inline]
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, RosyValue> {
         match self {
             RosyValue::Arr(v) => v.rosy_index_ref(idx, name),
-            other if idx == 1 && !matches!(other, RosyValue::VE(_)) => {
-                std::borrow::Cow::Borrowed(other)
-            }
+            other if idx == 1 && !matches!(other, RosyValue::VE(_)) => other.cosy_copy_ref(),
             other => std::borrow::Cow::Owned(other.rosy_index(idx, name)),
         }
     }

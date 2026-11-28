@@ -258,8 +258,14 @@ impl TranspileableExpr for BinaryExpr {
                 return None;
             }
             let rhs = format!("let __rhs: DA = {};", right_output.serialization);
+            // An element on the left is read through COSY's copy first.
+            let method = if target_indices.is_empty() {
+                "add_assign_exact"
+            } else {
+                "add_assign_element"
+            };
             return Some(Ok(TranspilationOutput {
-                serialization: format!("{{ {rhs} ({dest}).add_assign_exact(&__rhs)?; }}"),
+                serialization: format!("{{ {rhs} ({dest}).{method}(&__rhs)?; }}"),
                 requested_variables,
                 ..Default::default()
             }));

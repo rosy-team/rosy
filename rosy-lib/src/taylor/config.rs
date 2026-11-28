@@ -117,6 +117,110 @@ pub struct TaylorRuntime {
     /// DAFILT and DA/CD multiplication. `None` when filtering is off, so a
     /// multiplication pays one branch for it.
     pub filter_mask: Option<Vec<bool>>,
+    /// The monomials of order at most the momentary DANOT order are the
+    /// first `order_limit` (the list is graded); `usize::MAX` when the
+    /// orders are not sorted and each term's order must be looked up.
+    /// COSY's copy ([`super::da::DA::cosy_cut`]) uses it on every
+    /// assignment and array read.
+    pub order_limit: usize,
+}
+
+impl TaylorRuntime {
+    /// [`TaylorRuntime::order_limit`] for truncation order `max_order`.
+    fn compute_order_limit(&self, max_order: u32) -> usize {
+        let orders = &self.monomial_orders;
+        if orders.windows(2).all(|w| w[0] <= w[1]) {
+            orders.partition_point(|&o| o as u32 <= max_order)
+        } else {
+            usize::MAX
+        }
+    }
+}
+
+/// What COSY's copy ([`super::da::DA::cosy_cut`]) needs, kept apart from
+/// the runtime so the check on every assignment and array read is one
+/// thread-local load. A series is unchanged by the copy when it has
+/// `num_monomials` coefficients, every term index is below `order_limit`
+/// and (for a DA) every coefficient is kept at `epsilon`. `check_order` and
+/// `check_eps` say whether any series can fail the first or the last test.
+#[derive(Clone, Copy)]
+pub struct CopyParams {
+    pub num_monomials: usize,
+    pub order_limit: usize,
+    pub epsilon: f64,
+    /// DANOT is below the highest order in effect since DAINI, or a series
+    /// was read raw: a series may hold a term above DANOT.
+    pub check_order: bool,
+    /// DAEPS is above the lowest value in effect since DAINI, or a series
+    /// was read raw: a DA may hold a coefficient below DAEPS.
+    pub check_eps: bool,
+    max_order: u32,
+    high_order: u32,
+    low_eps: f64,
+    raw: bool,
+}
+
+impl CopyParams {
+    fn settle(&mut self) {
+        self.check_order = self.raw || self.max_order < self.high_order;
+        self.check_eps = self.raw || !(self.epsilon <= self.low_eps);
+    }
+}
+
+thread_local! {
+    static COPY_PARAMS: std::cell::Cell<Option<CopyParams>> = const { std::cell::Cell::new(None) };
+    /// The part of [`CopyParams`] every check reads, in one word:
+    /// bit 0 `check_order`, bit 1 `check_eps`, bits 2..33 `num_monomials`,
+    /// bits 33.. `order_limit` (all ones when it is `usize::MAX`).
+    static COPY_HOT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// [`CopyParams`] of this thread's runtime, `None` before DAINI.
+#[inline(always)]
+pub fn copy_params() -> Option<CopyParams> {
+    COPY_PARAMS.with(|c| c.get())
+}
+
+/// The packed word of [`COPY_HOT`]; 0 (nothing to check) before DAINI.
+#[inline(always)]
+pub fn copy_hot() -> u64 {
+    COPY_HOT.with(|c| c.get())
+}
+
+fn store_copy_params(p: Option<CopyParams>) {
+    COPY_PARAMS.with(|c| c.set(p));
+    let hot = match p {
+        Some(p) if p.num_monomials < (1 << 31) => {
+            let limit = if p.order_limit < (1 << 31) {
+                p.order_limit as u64
+            } else {
+                (1u64 << 31) - 1
+            };
+            (p.check_order as u64)
+                | ((p.check_eps as u64) << 1)
+                | ((p.num_monomials as u64) << 2)
+                | (limit << 33)
+        }
+        // Too large to pack: always take the full check.
+        Some(_) => 3,
+        None => 0,
+    };
+    COPY_HOT.with(|c| c.set(hot));
+}
+
+fn update_copy_params(f: impl FnOnce(&mut CopyParams)) {
+    if let Some(mut p) = copy_params() {
+        f(&mut p);
+        p.settle();
+        store_copy_params(Some(p));
+    }
+}
+
+/// A series was made from stored cells (READM, READB, an MPI exchange)
+/// rather than computed: it may hold terms above DANOT or below DAEPS, so
+/// COSY's copy checks every series from now until the next DAINI.
+pub fn note_raw_series() {
+    update_copy_params(|p| p.raw = true);
 }
 
 /// Read guard wrapper that dereferences directly to `TaylorRuntime`.
@@ -518,7 +622,22 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
         dense_group_k,
         quot_table,
         filter_mask,
+        order_limit: usize::MAX,
     };
+    let mut runtime = runtime;
+    runtime.order_limit = runtime.compute_order_limit(runtime.config.max_order);
+    let p = CopyParams {
+        num_monomials: runtime.num_monomials,
+        order_limit: runtime.order_limit,
+        epsilon: runtime.config.epsilon,
+        check_order: false,
+        check_eps: false,
+        max_order: runtime.config.max_order,
+        high_order: runtime.config.max_order,
+        low_eps: runtime.config.epsilon,
+        raw: false,
+    };
+    store_copy_params(Some(p));
     TAYLOR_RUNTIME.with(|cell| *cell.borrow_mut() = Some(Rc::new(runtime)));
 
     Ok(num_monomials)
@@ -594,6 +713,13 @@ pub fn set_epsilon(epsilon: f64) -> Result<f64> {
     with_runtime_mut(|rt| {
         let old = rt.config.epsilon;
         rt.config.epsilon = epsilon;
+        // A raised (or NaN) DAEPS can make a clean series unclean.
+        update_copy_params(|p| {
+            p.epsilon = epsilon;
+            if epsilon < p.low_eps {
+                p.low_eps = epsilon;
+            }
+        });
         CURRENT_EPSILON.store(epsilon.to_bits(), std::sync::atomic::Ordering::Relaxed);
         Ok(old)
     })
@@ -616,6 +742,13 @@ pub fn set_truncation_order(order: u32) -> Result<u32> {
         }
         let old = rt.config.max_order;
         rt.config.max_order = order;
+        rt.order_limit = rt.compute_order_limit(order);
+        let limit = rt.order_limit;
+        update_copy_params(|p| {
+            p.max_order = order;
+            p.high_order = p.high_order.max(order);
+            p.order_limit = limit;
+        });
         Ok(old)
     })
 }
@@ -651,6 +784,7 @@ pub fn is_initialized() -> bool {
 /// Clean up the Taylor system (for re-initialization).
 pub fn cleanup_taylor() {
     TAYLOR_RUNTIME.with(|cell| *cell.borrow_mut() = None);
+    store_copy_params(None);
 }
 
 #[cfg(test)]
