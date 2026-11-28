@@ -6,19 +6,22 @@
 //!
 //! ## Rosy serialization format
 //!
-//! WRITEM fills four outputs, laid out as Intel COSY 10.2 does for RE, ST,
-//! LO, CM and VE (rosy-team/rosy#123 finding 23):
+//! WRITEM fills four outputs, laid out as Intel COSY 10.2 does
+//! (rosy-team/rosy#123 finding 23):
 //!
 //! - `var_info` (a VE) — `[type_code, n, 201309]`
 //! - `dp_array` (an array) — elements 1..n: the numbers (RE: the value, CM:
-//!   re and im, VE: the elements, ST and LO: zeros); later elements untouched
+//!   re and im, VE: the elements, DA: the coefficients, CD: re and im of
+//!   each coefficient, ST and LO: zeros); later elements untouched
 //! - `int_array` (an array) — elements 1..n: ST character codes, LO 1/0,
-//!   zeros otherwise
-//! - `da_params` — RE 0 for every type but DA/CD, which give `[order, nv]`
+//!   DA the COSY monomial number of each coefficient, CD the number
+//!   followed by 0, zeros otherwise
+//! - `da_params` — RE 0 for every type but DA/CD, which give the DAINI
+//!   setup `[order, nv]` (then the DANOTW weights, if any is not 1)
 //!
-//! DA and CD keep Rosy's own layout (one coefficient per term in
-//! `dp_array`, MAX_VARS exponents per term in `int_array`), which round-trips
-//! through READM but is not COSY's: COSY stores one monomial number per term.
+//! A DA stores its nonzero terms by increasing monomial number in COSY's
+//! numbering (`taylor::cosy_numbering`), not in Rosy's storage order, so
+//! READM reads arrays COSY's WRITEM filled.
 //!
 //! Type codes (mirroring COSY conventions):
 //! - 1 = RE (f64)
@@ -29,8 +32,7 @@
 //! - 8 = DA
 //! - 9 = CD
 //!
-//! These equal `TYPE` of the same value. Rosy before 1.15.6 wrote 6 for DA
-//! and 7 for CD; READM still accepts those.
+//! These equal `TYPE` of the same value.
 //!
 //! The version word is COSY's, 201309 (Rosy before this wrote 1).
 
@@ -56,13 +58,8 @@ pub trait RosyWritem {
 pub trait RosyReadm: Sized {
     /// Expected type code for this type (used for validation).
     fn expected_type_code() -> f64;
-    /// A code older Rosy versions wrote for this type, still accepted.
-    fn legacy_type_code() -> Option<f64> {
-        None
-    }
     fn accepts_type_code(code: f64) -> bool {
         (code - Self::expected_type_code()).abs() <= 0.5
-            || Self::legacy_type_code().is_some_and(|l| (code - l).abs() <= 0.5)
     }
 
     fn readm(
@@ -307,35 +304,82 @@ impl RosyReadm for Vec<f64> {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-// DA (DA<f64>)
-//
-// Serialization format:
-//   dp_array  = [coeff_0, coeff_1, ...]    (one entry per nonzero term)
-//   int_array = [exp_0_0, exp_0_1, ..., exp_0_{MAX_VARS-1},
-//                exp_1_0, ..., ...]         (MAX_VARS entries per term)
-//   da_params = [max_order, num_vars]
+// DA and CD, laid out as COSY lays them out in its memory (WRITEM copies
+// a variable's memory cells: CC into dp_array, NC into int_array):
+//   DA: one cell per nonzero term, by increasing COSY monomial number:
+//       dp = coefficient, int = monomial number
+//   CD: two cells per nonzero term: (real part, number), (imaginary part, 0)
+//   var_info[1] = number of cells; da_params = DAINI order, number of
+//   variables, and the weights if DANOTW set any (see
+//   `taylor::cosy_numbering`, which also gives the numbering)
+// Measured with Intel COSY 10.2 (rosy-team/rosy#123 finding 23).
 // ──────────────────────────────────────────────────────────────────────────────
+
+/// The nonzero terms of a DA/CD as (COSY number, coefficient), by
+/// increasing number, and the DA setup WRITEM stores.
+fn cosy_terms<T: crate::taylor::DACoefficient>(
+    da: &crate::taylor::da::DA<T>,
+) -> (Vec<(u32, T)>, Vec<f64>) {
+    use crate::taylor::cosy_numbering::{cosy_numbering, da_setup};
+    let rt = crate::taylor::get_runtime().expect("Taylor system not initialized");
+    let numbering = cosy_numbering(&rt).expect("WRITEM: COSY numbering of this DAINI setup");
+    let mut terms: Vec<(u32, T)> = da
+        .nonzero
+        .iter()
+        .map(|&i| (numbering.cosy_number[i as usize], da.coeffs[i as usize]))
+        .filter(|(_, c)| c.abs() != 0.0)
+        .collect();
+    terms.sort_by_key(|&(k, _)| k);
+    (terms, da_setup(&rt))
+}
+
+/// Builds a DA/CD from (COSY number, coefficient) pairs after checking the
+/// DA setup `da_params` against DAINI's (COSY's DACHK).
+fn from_cosy_terms<T: crate::taylor::DACoefficient>(
+    da_params: &[f64],
+    terms: impl Iterator<Item = (f64, T)>,
+) -> Result<crate::taylor::da::DA<T>> {
+    use crate::taylor::cosy_numbering::{check_da_setup, cosy_numbering};
+    let rt = crate::taylor::get_runtime()
+        .map_err(|e| anyhow::anyhow!("READM: Taylor system not initialized: {e}"))?;
+    check_da_setup(&rt, da_params, "READM")?;
+    let numbering = cosy_numbering(&rt)?;
+    let mut coeffs = rustc_hash::FxHashMap::default();
+    for (k, c) in terms {
+        let n = numbering.rosy_index.len();
+        if k.fract() != 0.0 || !(1.0..=n as f64).contains(&k) {
+            bail!("READM: monomial number {k} is not one of this DAINI setup's 1..{n}");
+        }
+        let mono = rt.monomial_list[numbering.rosy_index[k as usize - 1] as usize];
+        coeffs.insert(mono, c);
+    }
+    drop(rt);
+    Ok(crate::taylor::da::DA::from_coeffs(coeffs))
+}
+
+/// The number of cells READM reads (var_info[1]), checked against the
+/// lengths of dp_array and int_array.
+fn cell_count(var_info: &[f64], dp_array: &[f64], int_array: &[f64]) -> Result<usize> {
+    let n = var_info[1];
+    if n.fract() != 0.0 || n < 0.0 {
+        bail!("READM: the length {n} in var_info is not a count");
+    }
+    let n = n as usize;
+    if dp_array.len() < n || int_array.len() < n {
+        bail!(
+            "READM: the arrays have {} and {} elements but {n} are needed",
+            dp_array.len(),
+            int_array.len()
+        );
+    }
+    Ok(n)
+}
 
 impl RosyWritem for crate::taylor::DA {
     fn writem(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
-        use crate::taylor::{MAX_VARS, get_config};
-
-        let rt_cfg = get_config().expect("Taylor system not initialized");
-        let order = rt_cfg.max_order as f64;
-        let nv = rt_cfg.num_vars as f64;
-
-        let terms = self.coeffs_iter();
-        let mut dp: Vec<f64> = Vec::with_capacity(terms.len());
-        let mut int: Vec<f64> = Vec::with_capacity(terms.len() * MAX_VARS);
-
-        for (monomial, coeff) in &terms {
-            dp.push(*coeff);
-            for i in 0..MAX_VARS {
-                int.push(monomial.exponents[i] as f64);
-            }
-        }
-
-        let da_params = vec![order, nv];
+        let (terms, da_params) = cosy_terms(self);
+        let dp: Vec<f64> = terms.iter().map(|&(_, c)| c).collect();
+        let int: Vec<f64> = terms.iter().map(|&(k, _)| k as f64).collect();
         let var_info = vec![8.0, dp.len() as f64, WRITEM_VERSION];
         (var_info, dp, int, da_params)
     }
@@ -345,9 +389,6 @@ impl RosyReadm for crate::taylor::DA {
     fn expected_type_code() -> f64 {
         8.0
     }
-    fn legacy_type_code() -> Option<f64> {
-        Some(6.0)
-    }
 
     fn readm(
         var_info: &[f64],
@@ -356,14 +397,9 @@ impl RosyReadm for crate::taylor::DA {
         int_array: &[f64],
         da_params: &[f64],
     ) -> Result<Self> {
-        use crate::taylor::{DA, MAX_VARS, Monomial, get_config};
-        use rustc_hash::FxHashMap;
-
-        // Fix #1: bounds check before var_info[1] access
         if var_info.len() < 2 {
             bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
         }
-        // Fix #2: type code validation
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -371,87 +407,21 @@ impl RosyReadm for crate::taylor::DA {
                 Self::expected_type_code()
             );
         }
-
-        // Fix #3: DA config compatibility check
-        if da_params.len() >= 2 {
-            let buf_order = da_params[0] as u32;
-            let buf_nv = da_params[1] as usize;
-            let rt_cfg = get_config()
-                .map_err(|e| anyhow::anyhow!("READM: Taylor system not initialized: {}", e))?;
-            if buf_order != rt_cfg.max_order || buf_nv != rt_cfg.num_vars {
-                bail!(
-                    "READM: DA config mismatch — buffer has order={buf_order}, nv={buf_nv} \
-                     but current DAINI has order={}, nv={}",
-                    rt_cfg.max_order,
-                    rt_cfg.num_vars
-                );
-            }
-        }
-
-        let n_terms = var_info[1] as usize;
-        let expected_int_len = n_terms * MAX_VARS;
-
-        if dp_array.len() < n_terms {
-            bail!(
-                "READM: dp_array has {} entries but expected {} DA terms",
-                dp_array.len(),
-                n_terms
-            );
-        }
-        if int_array.len() < expected_int_len {
-            bail!(
-                "READM: int_array has {} entries but expected {} ({}*{})",
-                int_array.len(),
-                expected_int_len,
-                n_terms,
-                MAX_VARS
-            );
-        }
-
-        let mut hash_coeffs: FxHashMap<Monomial, f64> = FxHashMap::default();
-        for i in 0..n_terms {
-            let coeff = dp_array[i];
-            let base = i * MAX_VARS;
-            let mut exponents = [0u8; MAX_VARS];
-            for j in 0..MAX_VARS {
-                exponents[j] = int_array[base + j] as u8;
-            }
-            let mono = Monomial::new(exponents);
-            hash_coeffs.insert(mono, coeff);
-        }
-
-        Ok(DA::from_coeffs(hash_coeffs))
+        let n = cell_count(var_info, dp_array, int_array)?;
+        from_cosy_terms(da_params, (0..n).map(|i| (int_array[i], dp_array[i])))
     }
 }
 
-// ──────────────────────────────────────────────────────────────────────────────
-// CD (DA<Complex64>) — analogous to DA but stores (re, im) pairs in dp_array
-// ──────────────────────────────────────────────────────────────────────────────
-
 impl RosyWritem for crate::taylor::CD {
     fn writem(&self) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
-        use crate::taylor::{MAX_VARS, get_config};
-
-        let rt_cfg = get_config().expect("Taylor system not initialized");
-        let order = rt_cfg.max_order as f64;
-        let nv = rt_cfg.num_vars as f64;
-
-        let terms = self.coeffs_iter();
-        let mut dp: Vec<f64> = Vec::with_capacity(terms.len() * 2);
-        let mut int: Vec<f64> = Vec::with_capacity(terms.len() * MAX_VARS);
-
-        for (monomial, coeff) in &terms {
-            dp.push(coeff.re);
-            dp.push(coeff.im);
-            for i in 0..MAX_VARS {
-                int.push(monomial.exponents[i] as f64);
-            }
+        let (terms, da_params) = cosy_terms(self);
+        let mut dp = Vec::with_capacity(2 * terms.len());
+        let mut int = Vec::with_capacity(2 * terms.len());
+        for (k, c) in terms {
+            dp.extend([c.re, c.im]);
+            int.extend([k as f64, 0.0]);
         }
-
-        // n_terms = dp.len() / 2  — store that as the payload length
-        let n_terms = terms.len() as f64;
-        let da_params = vec![order, nv];
-        let var_info = vec![9.0, n_terms, WRITEM_VERSION];
+        let var_info = vec![9.0, dp.len() as f64, WRITEM_VERSION];
         (var_info, dp, int, da_params)
     }
 }
@@ -460,9 +430,6 @@ impl RosyReadm for crate::taylor::CD {
     fn expected_type_code() -> f64 {
         9.0
     }
-    fn legacy_type_code() -> Option<f64> {
-        Some(7.0)
-    }
 
     fn readm(
         var_info: &[f64],
@@ -471,15 +438,9 @@ impl RosyReadm for crate::taylor::CD {
         int_array: &[f64],
         da_params: &[f64],
     ) -> Result<Self> {
-        use crate::taylor::{CD, MAX_VARS, Monomial, get_config};
-        use num_complex::Complex64;
-        use rustc_hash::FxHashMap;
-
-        // Fix #1: bounds check before var_info[1] access
         if var_info.len() < 2 {
             bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
         }
-        // Fix #2: type code validation
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -487,58 +448,17 @@ impl RosyReadm for crate::taylor::CD {
                 Self::expected_type_code()
             );
         }
-
-        // Fix #3: CD config compatibility check
-        if da_params.len() >= 2 {
-            let buf_order = da_params[0] as u32;
-            let buf_nv = da_params[1] as usize;
-            let rt_cfg = get_config()
-                .map_err(|e| anyhow::anyhow!("READM: Taylor system not initialized: {}", e))?;
-            if buf_order != rt_cfg.max_order || buf_nv != rt_cfg.num_vars {
-                bail!(
-                    "READM: CD config mismatch — buffer has order={buf_order}, nv={buf_nv} \
-                     but current DAINI has order={}, nv={}",
-                    rt_cfg.max_order,
-                    rt_cfg.num_vars
-                );
-            }
+        let n = cell_count(var_info, dp_array, int_array)?;
+        if n % 2 != 0 {
+            bail!("READM: a CD takes two cells per term, but the length is {n}");
         }
-
-        let n_terms = var_info[1] as usize;
-        let expected_dp = n_terms * 2;
-        let expected_int = n_terms * MAX_VARS;
-
-        if dp_array.len() < expected_dp {
-            bail!(
-                "READM: dp_array has {} entries but expected {} for CD ({} terms * 2)",
-                dp_array.len(),
-                expected_dp,
-                n_terms
-            );
-        }
-        if int_array.len() < expected_int {
-            bail!(
-                "READM: int_array has {} entries but expected {} for CD",
-                int_array.len(),
-                expected_int
-            );
-        }
-
-        let mut hash_coeffs: FxHashMap<Monomial, Complex64> = FxHashMap::default();
-        for i in 0..n_terms {
-            let re = dp_array[i * 2];
-            let im = dp_array[i * 2 + 1];
-            let coeff = Complex64::new(re, im);
-            let base = i * MAX_VARS;
-            let mut exponents = [0u8; MAX_VARS];
-            for j in 0..MAX_VARS {
-                exponents[j] = int_array[base + j] as u8;
-            }
-            let mono = Monomial::new(exponents);
-            hash_coeffs.insert(mono, coeff);
-        }
-
-        Ok(CD::from_coeffs(hash_coeffs))
+        from_cosy_terms(
+            da_params,
+            (0..n / 2).map(|t| {
+                let c = num_complex::Complex64::new(dp_array[2 * t], dp_array[2 * t + 1]);
+                (int_array[2 * t], c)
+            }),
+        )
     }
 }
 
@@ -593,10 +513,10 @@ impl RosyReadm for crate::RosyValue {
                 args.0, args.1, args.2, args.3, args.4,
             )?),
             5 => V::VE(Vec::<f64>::readm(args.0, args.1, args.2, args.3, args.4)?),
-            6 | 8 => V::DA(crate::taylor::DA::readm(
+            8 => V::DA(crate::taylor::DA::readm(
                 args.0, args.1, args.2, args.3, args.4,
             )?),
-            7 | 9 => V::CD(crate::taylor::CD::readm(
+            9 => V::CD(crate::taylor::CD::readm(
                 args.0, args.1, args.2, args.3, args.4,
             )?),
             _ => bail!("READM: unknown type code {code}"),
@@ -919,41 +839,240 @@ mod tests {
         assert_eq!(y, 2.5);
     }
 
+    fn mono(e: &[u8]) -> crate::taylor::Monomial {
+        let mut x = [0u8; crate::taylor::MAX_VARS];
+        x[..e.len()].copy_from_slice(e);
+        crate::taylor::Monomial::new(x)
+    }
+
+    fn vec_of(v: &RosyValue) -> Vec<f64> {
+        match v {
+            RosyValue::VE(x) => x.clone(),
+            other => panic!("expected a VE, got {other:?}"),
+        }
+    }
+
+    /// WRITEM of `x` into arrays of 12 elements prefilled with -7.
+    fn store_any(x: &RosyValue) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+        let mut vi = RosyValue::RE(0.0);
+        let mut dp = vec![-7.0; 12];
+        let mut int = vec![-7.0; 12];
+        let mut dpar = RosyValue::RE(0.0);
+        writem_store(x, &mut vi, &mut dp, &mut int, &mut dpar).unwrap();
+        (vec_of(&vi), dp, int, vec_of(&dpar))
+    }
+
+    fn read_any(vi: &[f64], dp: &[f64], int: &[f64], dpar: &[f64]) -> Result<RosyValue> {
+        let mut y = RosyValue::RE(0.0);
+        readm_load(
+            &mut y,
+            &vi.to_vec(),
+            40.0,
+            &dp.to_vec(),
+            &int.to_vec(),
+            &dpar.to_vec(),
+        )?;
+        Ok(y)
+    }
+
+    // Intel COSY 10.2, fx_monomial_lay1.fox (rosy-team/rosy#123 finding
+    // 23): DAINI 3 2, X = 1 + 2x1 + 3x2 + 5x1x2 + 7x1^3 + 11x2^3 + 13x1x2^2
+    // gives VI = 8 7 201309, DPAR = 3 2, DP = 1 2 7 3 5 13 11 and IN = the
+    // COSY numbers 1 2 4 5 6 9 10; X = 2x2 + 3x1^2 gives DP 3 2, IN 3 5;
+    // X = 0 gives VI = 8 0; the CD 1.5 + (2+3i)x1 - 4i x2^2 gives VI = 9 6,
+    // DP = 1.5 0 2 3 0 -4, IN = 1 0 2 0 8 0.
     #[test]
     #[serial_test::serial]
-    fn da_and_cd_round_trip_through_any() {
-        use crate::taylor::{CD, DA, Monomial, cleanup_taylor, init_taylor};
+    fn da_and_cd_layouts_match_cosy() {
+        use crate::taylor::{CD, DA, cleanup_taylor, init_taylor};
+        use num_complex::Complex64 as C;
         cleanup_taylor();
-        init_taylor(2, 2).unwrap();
-        let mut d = DA::variable(1).unwrap();
-        d.set_coeff(Monomial::constant(), 1.5);
-        let mut c = CD::variable(2).unwrap();
-        c.set_coeff(Monomial::constant(), num_complex::Complex64::new(0.5, -1.0));
-        for (x, legacy) in [
-            (RosyValue::DA(d.clone()), 6.0),
-            (RosyValue::CD(c.clone()), 7.0),
+        init_taylor(3, 2).unwrap();
+        let mut x = DA::from_coeffs(Default::default());
+        for (e, c) in [
+            ([0, 0], 1.0),
+            ([1, 0], 2.0),
+            ([0, 1], 3.0),
+            ([1, 1], 5.0),
+            ([3, 0], 7.0),
+            ([0, 3], 11.0),
+            ([1, 2], 13.0),
         ] {
-            let mut vi = RosyValue::RE(0.0);
-            let mut dp = vec![0.0; 40];
-            let mut int = vec![0.0; 40];
-            let mut dpar = RosyValue::RE(0.0);
-            writem_store(&x, &mut vi, &mut dp, &mut int, &mut dpar).unwrap();
-            assert_eq!(
-                format!("{dpar:?}"),
-                format!("{:?}", RosyValue::VE(vec![2.0, 2.0]))
-            );
-            let mut y = RosyValue::RE(0.0);
-            readm_load(&mut y, &vi, 20.0, &dp, &int, &dpar).unwrap();
-            assert_eq!(format!("{y:?}"), format!("{x:?}"));
-            // Rosy before 1.15.6 wrote 6 (DA) and 7 (CD).
-            let RosyValue::VE(mut old) = vi else {
-                panic!("VI is a vector")
-            };
-            old[0] = legacy;
-            let mut z = RosyValue::RE(0.0);
-            readm_load(&mut z, &old, 20.0, &dp, &int, &dpar).unwrap();
-            assert_eq!(format!("{z:?}"), format!("{x:?}"));
+            x.set_coeff(mono(&e), c);
         }
+        let x = RosyValue::DA(x);
+        let (vi, dp, int, dpar) = store_any(&x);
+        assert_eq!(vi, [8.0, 7.0, 201309.0]);
+        assert_eq!(dpar, [3.0, 2.0]);
+        assert_eq!(dp[..8], [1.0, 2.0, 7.0, 3.0, 5.0, 13.0, 11.0, -7.0]);
+        assert_eq!(int[..8], [1.0, 2.0, 4.0, 5.0, 6.0, 9.0, 10.0, -7.0]);
+        let y = read_any(&vi, &dp, &int, &dpar).unwrap();
+        assert_eq!(format!("{y:?}"), format!("{x:?}"));
+
+        let mut x2 = DA::from_coeffs(Default::default());
+        x2.set_coeff(mono(&[0, 1]), 2.0);
+        x2.set_coeff(mono(&[2, 0]), 3.0);
+        let (vi, dp, int, _) = store_any(&RosyValue::DA(x2));
+        assert_eq!(vi[1], 2.0);
+        assert_eq!(dp[..3], [3.0, 2.0, -7.0]);
+        assert_eq!(int[..3], [3.0, 5.0, -7.0]);
+
+        let (vi, dp, int, dpar) = store_any(&RosyValue::DA(DA::from_coeffs(Default::default())));
+        assert_eq!(vi, [8.0, 0.0, 201309.0]);
+        assert_eq!((dp[0], int[0]), (-7.0, -7.0));
+        assert_eq!(dpar, [3.0, 2.0]);
+
+        let mut c = CD::from_coeffs(Default::default());
+        c.set_coeff(mono(&[0, 0]), C::new(1.5, 0.0));
+        c.set_coeff(mono(&[1, 0]), C::new(2.0, 3.0));
+        c.set_coeff(mono(&[0, 2]), C::new(0.0, -4.0));
+        let c = RosyValue::CD(c);
+        let (vi, dp, int, dpar) = store_any(&c);
+        assert_eq!(vi, [9.0, 6.0, 201309.0]);
+        assert_eq!(dpar, [3.0, 2.0]);
+        assert_eq!(dp[..7], [1.5, 0.0, 2.0, 3.0, 0.0, -4.0, -7.0]);
+        assert_eq!(int[..7], [1.0, 0.0, 2.0, 0.0, 8.0, 0.0, -7.0]);
+        let d = read_any(&vi, &dp, &int, &dpar).unwrap();
+        assert_eq!(format!("{d:?}"), format!("{c:?}"));
+        cleanup_taylor();
+    }
+
+    // Intel COSY 10.2, fx_monomial_rd.fox: READM of arrays laid out as
+    // COSY's WRITEM lays them out, DAINI 3 3. A DA from (1.5, 1), (-2, 13),
+    // (4, 20) is 1.5 - 2 x2 x3 + 4 x3^3; a CD from (1, 2), (2, 0), (3, 5),
+    // (-4, 0) is (1+2i) x1 + (3-4i) x1 x2. Then the DAINI 4 1 and 2 6
+    // WRITEM layouts of the same probe.
+    #[test]
+    #[serial_test::serial]
+    fn readm_of_cosy_arrays() {
+        use crate::taylor::{cleanup_taylor, init_taylor};
+        cleanup_taylor();
+        init_taylor(3, 3).unwrap();
+        let dpar = [3.0, 3.0];
+        let y = read_any(
+            &[8.0, 3.0, 201309.0],
+            &[1.5, -2.0, 4.0],
+            &[1.0, 13.0, 20.0],
+            &dpar,
+        )
+        .unwrap();
+        let RosyValue::DA(y) = y else { panic!("a DA") };
+        let mut terms: Vec<_> = y
+            .coeffs_iter()
+            .iter()
+            .map(|(m, c)| (m.exponents[..3].to_vec(), *c))
+            .collect();
+        terms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(
+            terms,
+            [
+                (vec![0, 0, 0], 1.5),
+                (vec![0, 0, 3], 4.0),
+                (vec![0, 1, 1], -2.0)
+            ]
+        );
+        let d = read_any(
+            &[9.0, 4.0, 201309.0],
+            &[1.0, 2.0, 3.0, -4.0],
+            &[2.0, 0.0, 5.0, 0.0],
+            &dpar,
+        )
+        .unwrap();
+        let RosyValue::CD(d) = d else { panic!("a CD") };
+        let mut terms: Vec<_> = d
+            .coeffs_iter()
+            .iter()
+            .map(|(m, c)| (m.exponents[..3].to_vec(), (c.re, c.im)))
+            .collect();
+        terms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(
+            terms,
+            [(vec![1, 0, 0], (1.0, 2.0)), (vec![1, 1, 0], (3.0, -4.0))]
+        );
+        // Errors: another setup (COSY's DACHK: "DAINI SETUP INCOMPATIBLE"),
+        // a number past the last monomial (20) or not a number, an odd CD
+        // length.
+        let e = read_any(&[8.0, 1.0, 201309.0], &[1.0], &[1.0], &[3.0, 2.0]).unwrap_err();
+        assert!(e.to_string().contains("DAINI setup incompatible"), "{e}");
+        let e = read_any(&[8.0, 1.0, 201309.0], &[1.0], &[21.0], &dpar).unwrap_err();
+        assert!(e.to_string().contains("monomial number 21"), "{e}");
+        assert!(read_any(&[8.0, 1.0, 201309.0], &[1.0], &[20.0], &dpar).is_ok());
+        let e = read_any(&[8.0, 1.0, 201309.0], &[1.0], &[0.0], &dpar).unwrap_err();
+        assert!(e.to_string().contains("monomial number 0"), "{e}");
+        let e = read_any(&[8.0, 1.0, 201309.0], &[1.0], &[2.5], &dpar).unwrap_err();
+        assert!(e.to_string().contains("monomial number 2.5"), "{e}");
+        let e = read_any(&[9.0, 3.0, 201309.0], &[1.0; 3], &[1.0, 0.0, 2.0], &dpar).unwrap_err();
+        assert!(e.to_string().contains("two cells per term"), "{e}");
+        let e = read_any(&[8.0, 3.0, 201309.0], &[1.0; 2], &[1.0; 3], &dpar).unwrap_err();
+        assert!(e.to_string().contains("3 are needed"), "{e}");
+
+        // DAINI 4 1: 2 + 3x^4 - x gives DP 2 -1 3, IN 1 2 5.
+        cleanup_taylor();
+        init_taylor(4, 1).unwrap();
+        let mut x = crate::taylor::DA::from_coeffs(Default::default());
+        x.set_coeff(mono(&[0]), 2.0);
+        x.set_coeff(mono(&[4]), 3.0);
+        x.set_coeff(mono(&[1]), -1.0);
+        let (vi, dp, int, dpar) = store_any(&RosyValue::DA(x));
+        assert_eq!((vi, dpar), (vec![8.0, 3.0, 201309.0], vec![4.0, 1.0]));
+        assert_eq!(
+            (dp[..3].to_vec(), int[..3].to_vec()),
+            (vec![2.0, -1.0, 3.0], vec![1.0, 2.0, 5.0])
+        );
+        // DAINI 2 6: x6 + 2x1x4 + 3x3x6 + 4x2 gives DP 4 2 1 3, IN 3 12 19 22.
+        cleanup_taylor();
+        init_taylor(2, 6).unwrap();
+        let mut x = crate::taylor::DA::from_coeffs(Default::default());
+        x.set_coeff(mono(&[0, 0, 0, 0, 0, 1]), 1.0);
+        x.set_coeff(mono(&[1, 0, 0, 1, 0, 0]), 2.0);
+        x.set_coeff(mono(&[0, 0, 1, 0, 0, 1]), 3.0);
+        x.set_coeff(mono(&[0, 1, 0, 0, 0, 0]), 4.0);
+        let (vi, dp, int, dpar) = store_any(&RosyValue::DA(x));
+        assert_eq!((vi[1], dpar), (4.0, vec![2.0, 6.0]));
+        assert_eq!(dp[..4], [4.0, 2.0, 1.0, 3.0]);
+        assert_eq!(int[..4], [3.0, 12.0, 19.0, 22.0]);
+        cleanup_taylor();
+    }
+
+    // Intel COSY 10.2, fx_monomial_w.fox: DANOTW 1 2 1, DAINI 4 3, X = 1 +
+    // 2x1 + 3x2 + 5x3 + 7x2x3 gives DPAR = 4 3 1 2 1, DP 1 2 3 5 7 and IN
+    // 1 2 4 10 13; DANOT 2 leaves DPAR's order at 3 (fx_monomial_rd.fox).
+    #[test]
+    #[serial_test::serial]
+    fn weights_and_danot_in_the_setup() {
+        use crate::taylor::{
+            DA, cleanup_taylor, init_taylor, set_truncation_order, set_weight_vector,
+        };
+        cleanup_taylor();
+        set_weight_vector(vec![1, 2, 1]).unwrap();
+        init_taylor(4, 3).unwrap();
+        let mut x = DA::from_coeffs(Default::default());
+        for (e, c) in [
+            ([0, 0, 0], 1.0),
+            ([1, 0, 0], 2.0),
+            ([0, 2, 0], 3.0),
+            ([0, 0, 1], 5.0),
+            ([0, 2, 1], 7.0),
+        ] {
+            x.set_coeff(mono(&e), c);
+        }
+        let x = RosyValue::DA(x);
+        let (vi, dp, int, dpar) = store_any(&x);
+        assert_eq!(dpar, [4.0, 3.0, 1.0, 2.0, 1.0]);
+        assert_eq!(vi[1], 5.0);
+        assert_eq!(dp[..5], [1.0, 2.0, 3.0, 5.0, 7.0]);
+        assert_eq!(int[..5], [1.0, 2.0, 4.0, 10.0, 13.0]);
+        assert_eq!(
+            format!("{:?}", read_any(&vi, &dp, &int, &dpar).unwrap()),
+            format!("{x:?}")
+        );
+        let e = read_any(&vi, &dp, &int, &[4.0, 3.0]).unwrap_err();
+        assert!(e.to_string().contains("weight mismatches"), "{e}");
+        cleanup_taylor();
+        init_taylor(3, 3).unwrap();
+        set_truncation_order(2).unwrap();
+        let (_, _, _, dpar) = store_any(&RosyValue::DA(DA::variable(1).unwrap()));
+        assert_eq!(dpar, [3.0, 3.0]);
         cleanup_taylor();
     }
 

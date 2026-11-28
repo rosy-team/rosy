@@ -1,0 +1,57 @@
+{ WRITEM/READM of a DA with typed cells (rosy-team/rosy#123 finding
+  23): X a DA, VI and DPAR VEs, DP and IN RE arrays of 8. COSY's layout:
+  VI = (8, 4, 201309), DPAR = (3, 3), the terms by increasing COSY
+  monomial number (DAINI 3 3: 1 = constant, 2 = x1, 13 = x2 x3, 20 =
+  x3^3), the fifth element untouched (-7). Then term 2 is rewritten as
+  number 3 (x2) with coefficient 9, and READM must give 1.5 + 9 x2 - 2
+  x2x3 + 4 x3^3 (the difference has 0 terms). Expected values: Intel
+  COSY 10.2 on Metis prints exactly this for the fox section (probe
+  fx_monomial_typed2.fox). }
+BEGIN;
+    VARIABLE (DA) X;
+    VARIABLE (DA) Y;
+    VARIABLE (DA) E;
+    VARIABLE (VE) VI;
+    VARIABLE (VE) DPAR;
+    VARIABLE (RE 8) DP;
+    VARIABLE (RE 8) IN;
+    VARIABLE (RE) I;
+    DAINI 3 3 0 0;
+    LOOP I 1 8; DP(I) := -7; IN(I) := -7; ENDLOOP;
+    X := 1.5 - 2*DA(2)*DA(3) + 4*DA(3)*DA(3)*DA(3) + 0.25*DA(1);
+    WRITEM X VI 8 DP IN DPAR;
+    WRITE 6 'VI '&ST(VI|1)&ST(VI|2)&ST(VI|3) 'DPAR '&ST(DPAR|1)&ST(DPAR|2);
+    LOOP I 1 5; WRITE 6 'T '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+    IN(2) := 3; DP(2) := 9;
+    READM Y VI 8 DP IN DPAR;
+    E := Y - (1.5 + 9*DA(2) - 2*DA(2)*DA(3) + 4*DA(3)*DA(3)*DA(3));
+    WRITEM E VI 8 DP IN DPAR;
+    WRITE 6 'Y '&ST(CONS(Y)) 'left '&ST(VI|2);
+END;
+
+======= expect
+VI  8.000000000000000 4.000000000000000 201309.0000000000
+DPAR  3.000000000000000 3.000000000000000
+T  1.500000000000000 1.000000000000000
+T 0.2500000000000000 2.000000000000000
+T -2.000000000000000 13.00000000000000
+T  4.000000000000000 20.00000000000000
+T -7.000000000000000-7.000000000000000
+Y  1.500000000000000
+left  0.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE NM 1; VARIABLE X 100; VARIABLE Y 100; VARIABLE E 100; VARIABLE VI 10; VARIABLE DP 1 8; VARIABLE IN 1 8; VARIABLE DPAR 10; VARIABLE I 1;
+DAINI 3 3 0 NM;
+LOOP I 1 8; DP(I) := -7; IN(I) := -7; ENDLOOP;
+X := 1.5 - 2*DA(2)*DA(3) + 4*DA(3)*DA(3)*DA(3) + 0.25*DA(1);
+WRITEM X VI 8 DP IN DPAR;
+WRITE 6 'VI '&ST(VI|1)&ST(VI|2)&ST(VI|3) 'DPAR '&ST(DPAR|1)&ST(DPAR|2);
+LOOP I 1 5; WRITE 6 'T '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+IN(2) := 3; DP(2) := 9;
+READM Y VI 8 DP IN DPAR;
+E := Y - (1.5 + 9*DA(2) - 2*DA(2)*DA(3) + 4*DA(3)*DA(3)*DA(3));
+WRITEM E VI 8 DP IN DPAR;
+WRITE 6 'Y '&ST(CONS(Y)) 'left '&ST(VI|2);
+END;

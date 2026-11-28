@@ -4,7 +4,7 @@
   layout for RE, VE, ST, LO (true and false) and CM: VI = (type, n,
   201309); DP(1..n) and IN(1..n) set (zeros where unused), the elements
   after n left as they were (-7); DPAR set to RE 0; and READM gives the
-  value back. (DA keeps Rosy's own layout, not COSY's: not checked here.)
+  value back. (DA and CD: writem_readm_da.fox.)
   Expected values: Intel COSY 10.2 on Metis, this program (fox section).
   Layout is Rosy's (COSY adds a leading blank); all 100 lines were checked
   value by value against COSY's output. }
