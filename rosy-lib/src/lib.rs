@@ -703,8 +703,12 @@ pub trait ReCellsDst {
 fn re_cells_too_short(n: usize, len: usize) -> anyhow::Error {
     anyhow::anyhow!("ARRAY INDEX OUT OF BOUND: index {n}, bound {len}")
 }
-/// A real where an array belongs: a run-time stop, like COSY's, rather
-/// than a compile error.
+/// A real or a vector where an array belongs is not an array: COSY stops
+/// in DANORO/DANORS (`4TH ARGUMENT IS NOT ARRAY.`, also for a vector,
+/// probe fx_daforms_e7.fox), and in DASGN it writes the signs into the
+/// variables declared after it (probes fx_daforms_e8/e9.fox), which Rosy
+/// cannot do, so Rosy stops there too. A run-time stop rather than a
+/// compile error, like COSY's.
 impl ReCellsDst for f64 {
     fn is_re_array(&self) -> bool {
         false
@@ -713,16 +717,13 @@ impl ReCellsDst for f64 {
         anyhow::bail!("a RE is not an array")
     }
 }
+/// A vector (`VARIABLE V 10; V := 1&2&3;`), not an array of reals.
 impl ReCellsDst for Vec<f64> {
     fn is_re_array(&self) -> bool {
-        true
+        false
     }
-    fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()> {
-        if values.len() > self.len() {
-            return Err(re_cells_too_short(values.len(), self.len()));
-        }
-        self[..values.len()].copy_from_slice(values);
-        Ok(())
+    fn set_re_cells(&mut self, _values: &[f64]) -> anyhow::Result<()> {
+        anyhow::bail!("a VE is not an array")
     }
 }
 impl ReCellsDst for Vec<RosyValue> {
@@ -741,12 +742,11 @@ impl ReCellsDst for Vec<RosyValue> {
 }
 impl ReCellsDst for RosyValue {
     fn is_re_array(&self) -> bool {
-        matches!(self, RosyValue::Arr(_) | RosyValue::VE(_))
+        matches!(self, RosyValue::Arr(_))
     }
     fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()> {
         match self {
             RosyValue::Arr(cells) => cells.set_re_cells(values),
-            RosyValue::VE(v) => v.set_re_cells(values),
             other => anyhow::bail!("a {} is not an array", other.kind_name()),
         }
     }

@@ -497,3 +497,74 @@ fn danors_cosy_size_exactly_highest_power_plus_one() {
         ]
     );
 }
+
+/// A vector is not an array either: COSY stops with the same message
+/// (probe fx_daforms_e7.fox). Typed only: in an untyped cell a vector is
+/// stored as an array of reals, so the dynamic path cannot tell them apart.
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DANORO, 4TH ARGUMENT IS NOT ARRAY.")]
+fn danoro_cosy_norms_vector() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE V 10; VARIABLE N 1;
+         DAINI 4 3 0 NM; F := 1 + DA(1); V := 7&8&9; DANORO F 1 6 V N; WRITE 6 N; END;"
+    );
+}
+
+/// DASGN with a vector or a real as S: COSY writes the signs into the
+/// variables declared after it (probes fx_daforms_e8.fox, e9.fox: with
+/// `VARIABLE V 10; VARIABLE N 1; VARIABLE X 1`, N and X became -1). Rosy
+/// cannot do that and stops.
+#[test]
+#[should_panic(
+    expected = "$$$ ERROR IN DASGN, 3RD ARGUMENT IS NOT AN ARRAY OF 2 ELEMENTS (a VE is not an array"
+)]
+fn dasgn_cosy_signs_vector() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE V 10;
+         DAINI 4 3 0 NM; F := 1 - DA(1) - DA(2); V := 7&8&9; DASGN F 2 V G; WRITE 6 G; END;"
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "$$$ ERROR IN DASGN, 3RD ARGUMENT IS NOT AN ARRAY OF 1 ELEMENTS (a RE is not an array"
+)]
+fn dasgn_cosy_signs_real() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE X 1;
+         DAINI 4 3 0 NM; F := 1 - DA(1) - DA(2); X := 5; DASGN F 1 X G; WRITE 6 G; END;"
+    );
+}
+
+/// The control: with n = 0 COSY writes no sign, so a real S is fine and G
+/// is a copy of F (1 - x1 - x2), X keeps 5.
+#[test]
+fn dasgn_cosy_signs_real_count_zero() {
+    let out = rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE X 1;
+         DAINI 4 3 0 NM; F := 1 - DA(1) - DA(2); X := 5; DASGN F 0 X G;
+         WRITE 6 X CONS(G) G; END;"
+    );
+    let lines: Vec<&str> = out.lines().map(str::trim).collect();
+    assert_eq!(lines[0..2], ["5.000000000000000", "1.000000000000000"]);
+    assert!(out.contains("-1.000000000000000       1   1 0  0"), "{out}");
+    assert!(out.contains("-1.000000000000000       1   0 1  0"), "{out}");
+}
+
+/// S exactly n long is enough (the bound check is not off by one).
+#[test]
+fn dasgn_cosy_signs_exact_length() {
+    let out = rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE S 1 2;
+         DAINI 4 3 0 NM; F := 1 - DA(1) + DA(2); DASGN F 2 S G; WRITE 6 S(1) S(2); END;"
+    );
+    assert_eq!(
+        out.lines().map(str::trim).collect::<Vec<_>>(),
+        ["-1.000000000000000", "1.000000000000000"]
+    );
+}

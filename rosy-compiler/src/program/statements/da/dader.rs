@@ -132,7 +132,30 @@ impl TranspileableStatement for DaderStatement {
         ctx: &mut crate::resolve::ScopeContext,
         _source_location: crate::program::statements::SourceLocation,
     ) -> Option<Result<()>> {
+        use crate::resolve::ExprRecipe;
+        use crate::transpile::TranspileableExpr;
         let dest = self.cosy_dest.as_ref()?;
+        // Record what G may receive: F's type times a DA, i.e. a DA for a
+        // DA or real F and a CD for a CD or complex F. A cell that also
+        // gets a DA elsewhere is narrowed to a DA at the end unless one of
+        // its recorded values is a CD, and a DA cell cannot take the CD
+        // derivative. Only the recipe is recorded: this alone must not
+        // make the cell (or a procedure's formal) a DA.
+        if let Some(slot) = dest
+            .as_bare_variable_name()
+            .and_then(|name| ctx.variables.get(name).cloned())
+        {
+            let mut deps = std::collections::HashSet::new();
+            let input = self.da_expr.build_expr_recipe(resolver, ctx, &mut deps);
+            let result = ExprRecipe::BinaryOp {
+                op: rosy_lib::BinaryOp::Mult,
+                left: Box::new(input),
+                right: Box::new(ExprRecipe::Literal(rosy_lib::RosyType::DA())),
+            };
+            if let Some(node) = resolver.nodes.get_mut(&slot) {
+                node.assign_recipes.push(result);
+            }
+        }
         super::wire_da_result_cell(dest, resolver, ctx, "DADER");
         Some(Ok(()))
     }

@@ -378,7 +378,14 @@ pub fn rosy_dasgn_cosy(
     }
     let flip: Vec<bool> = linear[..nsn].iter().map(|&c| c < 0.0).collect();
     let sign_values: Vec<f64> = flip.iter().map(|&b| if b { -1.0 } else { 1.0 }).collect();
-    signs.set_re_cells(&sign_values)?;
+    if nsn > 0 {
+        signs.set_re_cells(&sign_values).map_err(|e| {
+            anyhow::anyhow!(
+                "$$$ ERROR IN DASGN, 3RD ARGUMENT IS NOT AN ARRAY OF {nsn} ELEMENTS ({e}; \
+                 COSY writes the signs into the variables declared after it)"
+            )
+        })?;
+    }
 
     let n = rt.num_monomials;
     let mut coeffs = <f64 as DACoefficient>::pool_alloc(n);
@@ -1361,6 +1368,37 @@ mod tests {
     fn daflo_30x_default_eps() {
         let v = flow(30.0, crate::taylor::DEFAULT_EPSILON).unwrap();
         assert_eq!(format!("{v:.2}"), "10686474581524.46");
+    }
+
+    // The input and output adapters of the COSY forms (finding 36).
+    #[test]
+    #[serial]
+    fn cosy_form_adapters() {
+        use crate::{DaCdDst, DaCdSrc, RosyValue};
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        // A real input keeps its value and type (DADER gives zero for any
+        // real; DASCL/DASGN report its type).
+        assert!(matches!(5.0f64.da_cd_value(), RosyValue::RE(x) if x == 5.0));
+        let x1 = DA::variable(1).unwrap();
+        // A CD variable takes a DA result (as a CD) and a CD result.
+        let mut c = CD::zero();
+        c.store_da_cd(RosyValue::DA((&x1 * 2.0).unwrap())).unwrap();
+        let want = CD::from_da(&(&x1 * 2.0).unwrap());
+        assert!(c == want, "{c:?}");
+        let cd2 = CD::variable(2).unwrap();
+        c.store_da_cd(RosyValue::CD(cd2.clone())).unwrap();
+        assert!(c == cd2, "{c:?}");
+        let real = c.store_da_cd(RosyValue::RE(1.0)).unwrap_err().to_string();
+        // A DA variable cannot take a CD.
+        let mut d = DA::zero();
+        let cd = d.store_da_cd(RosyValue::CD(cd2)).unwrap_err().to_string();
+        cleanup_taylor();
+        assert!(
+            real.contains("RE result cannot be stored in a CD"),
+            "{real}"
+        );
+        assert!(cd.contains("CD result cannot be stored in a DA"), "{cd}");
     }
 
     // COSY 10.2: DAINT 0 F G stops with "$$$ ERROR IN DAINT, VARIABLE
