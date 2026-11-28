@@ -185,11 +185,8 @@ fn dapic_monomial(index: &[f64]) -> Result<Option<Monomial>> {
                 index[i]
             );
         }
-        let e = if e > u8::MAX as f64 {
-            u64::MAX / 2
-        } else {
-            e as u64
-        };
+        // Saturates for huge values; the total below catches them.
+        let e = e as u64;
         total = total.saturating_add(e);
         if let Some(slot) = exponents.get_mut(i) {
             *slot = e.min(u8::MAX as u64) as u8;
@@ -273,5 +270,38 @@ impl RosyExtract<&VE> for &CD {
             Some(monomial) => self.get_coeff(&monomial),
             None => Default::default(),
         })
+    }
+}
+
+/// rosy-team/rosy#123 finding 59, the edge of the u8 exponents: with DAINI
+/// order 255 in one variable, x^255 is a real monomial and F|255 reads its
+/// coefficient; 254.5 rounds to 255; 255.4999 too; 256 is past any order.
+/// COSY can't take this order (LNO = 99), so the values are by hand:
+/// F = 7 + 3 x^255.
+#[cfg(test)]
+mod dapic_order_255 {
+    use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn exponent_255_is_read_and_256_is_zero() {
+        crate::taylor::config::cleanup_taylor();
+        crate::taylor::config::init_taylor(255, 1).unwrap();
+        let mut f = DA::constant(7.0);
+        let mut e = [0u8; crate::taylor::MAX_VARS];
+        e[0] = 255;
+        f.set_coeff(Monomial::new(e), 3.0);
+        for (r, want) in [
+            (255.0, 3.0),
+            (254.5, 3.0),
+            (255.4999, 3.0),
+            (256.0, 0.0),
+            (0.0, 7.0),
+        ] {
+            assert_eq!(RosyExtract::rosy_extract(&f, &r).unwrap(), want, "F|{r}");
+        }
+        assert_eq!(RosyExtract::rosy_extract(&f, &vec![255.0]).unwrap(), 3.0);
+        assert_eq!(RosyExtract::rosy_extract(&f, &vec![256.0]).unwrap(), 0.0);
+        crate::taylor::config::cleanup_taylor();
     }
 }

@@ -9,18 +9,13 @@
 
 use anyhow::Result;
 
-use crate::{CD, CM, DA, RE, RosyValue, VE};
+use crate::{CD, CM, DA, RosyValue, VE};
 
+/// A typed real is negated by the transpiler itself (`(-x)`), and a real in
+/// a cell in place below, so there is no impl for RE.
 pub trait RosyNeg {
     type Output;
     fn rosy_neg(&self) -> Result<Self::Output>;
-}
-
-impl RosyNeg for RE {
-    type Output = RE;
-    fn rosy_neg(&self) -> Result<RE> {
-        Ok(-*self)
-    }
 }
 
 impl RosyNeg for CM {

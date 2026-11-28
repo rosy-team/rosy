@@ -8,12 +8,12 @@
   average 2.3333). NORM of a DA/CD cell was already right here; it stays
   as a check (max norm: 3, 4 for 0.5-4x^2, 3 for CD 0.5+3x, 5 for 5i+3x;
   the sum of absolute values 7 and 8 for vectors). T1 is the typed DA,
-  the control. C1: CM() and LO() of a cell didn't compile (the result was
-  unwrapped as if it were a cell). Expected: Intel COSY 10.2 for this
-  program (probe fx_dynrt_dynintr), with COSY's warnings "$$$ WARNING IN
-  REERF / DAERF, THIS ROUTINE IS UNDER DEVELOPMENT" left out and reals in
-  Rosy's layout (also the CM and TRUE spacing, a known format difference,
-  finding 16).
+  the control. C1: CM() and LO() (of 1 and of 0) of a cell didn't
+  compile (the result was unwrapped as if it were a cell). Expected:
+  Intel COSY 10.2 for this program (probe fx_dynrt_dynintr), with COSY's
+  warnings "$$$ WARNING IN REERF / DAERF, THIS ROUTINE IS UNDER
+  DEVELOPMENT" left out and reals in Rosy's layout (also the CM, TRUE and
+  FALSE spacing, a known format difference, finding 16).
   ERF is taken at +-0.5 and ISRT3 of a series at 1 and 4 on purpose: COSY's
   ERF(1) is 0.8427006897 against the true 0.8427007929, and at 0.5 Rosy's
   ISRT3 slope differs from COSY's in the last digit, both unrelated. }
@@ -35,7 +35,7 @@ X := CM(0&5)+3*CD(1); WRITE 6 NORM(X);
 X := 1&2&4; WRITE 6 'R1' RE(X) NORM(X);
 X := 3&0-5; WRITE 6 RE(X) NORM(X);
 X := 7; WRITE 6 RE(X);
-X := 0.5; WRITE 6 'C1' CM(X); X := 3&4; WRITE 6 CM(X) VE(X); X := 1; WRITE 6 LO(X);
+X := 0.5; WRITE 6 'C1' CM(X); X := 3&4; WRITE 6 CM(X) VE(X); X := 1; WRITE 6 LO(X); X := 0; WRITE 6 LO(X);
 SHOW 0.25 0.25; SHOW 0.5+DA(1) 4+DA(1);
 D := 0.5+DA(1); WRITE 6 'T1' ERF(D) NORM(D);
 D := 4+DA(1); WRITE 6 ISRT3(D);
@@ -84,6 +84,7 @@ C1
  (  3.00000000     ,  4.00000000     )
    3.000000       4.000000
 TRUE
+FALSE
  0.2763263901682370
  8.000000000000000
      I  COEFFICIENT            ORDER EXPONENTS
