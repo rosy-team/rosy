@@ -169,7 +169,9 @@ impl Transpile for PolvalStatement {
             .type_of(context)
             .map_err(|e| vec![e.context("...while determining type of P in POLVAL")])?;
 
-        let polval_fn = if a_type.is_any() || r_type.is_any() || p_type.is_any() {
+        let complex_args = matches!(a_type.base_type, RosyBaseType::CM | RosyBaseType::CD)
+            && a_type.dimensions > 0;
+        let polval_fn = if a_type.is_any() || r_type.is_any() || p_type.is_any() || complex_args {
             "rosy_polval_any"
         } else if a_type.base_type == RosyBaseType::DA && a_type.dimensions > 0 {
             "rosy_polval_da"
