@@ -611,6 +611,9 @@ impl<T: DACoefficient> DA<T> {
     /// coefficient stores nothing (a Rosy DA keeps only nonzero terms);
     /// a repeated index adds up.
     pub fn from_cells(cells: impl IntoIterator<Item = (u32, T)>) -> Self {
+        // May hold terms above DANOT or below DAEPS: COSY's copy checks
+        // every series from now on ([`DA::cosy_clean`]).
+        super::config::note_raw_series();
         let n = get_runtime()
             .expect("Taylor system not initialized")
             .num_monomials;

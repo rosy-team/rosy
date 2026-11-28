@@ -119,6 +119,9 @@ pub(crate) fn da_integral_cosy<T: DACoefficient>(
     da: &crate::taylor::da::DA<T>,
     var_idx: usize,
 ) -> anyhow::Result<crate::taylor::da::DA<T>> {
+    // Keeps coefficients below DAEPS (and, under DANOTW weights, terms
+    // above DANOT): COSY's copy checks every series from now on.
+    crate::taylor::config::note_raw_series();
     let rt = get_runtime()?;
     let n = rt.num_monomials;
     let max_order = rt.config.max_order;
