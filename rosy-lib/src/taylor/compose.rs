@@ -89,8 +89,15 @@ fn homog_mul_scaled_add(
 fn copy_buf_to_da(n: usize, buf: &[f64], epsilon: f64) -> DA<f64> {
     let mut coeffs = f64::pool_alloc(n);
     let mut nonzero = crate::taylor::da::nz_alloc(n);
+    // COSY's DAFUN ends with a product (DAMDA: a term stays unless below
+    // DAEPS) and then adds the constant (DAARE: kept only above DAEPS).
     for (i, &v) in buf.iter().enumerate() {
-        if v.abs() > epsilon {
+        let keep = if i == 0 {
+            v.abs() > epsilon
+        } else {
+            v.kept(epsilon)
+        };
+        if keep {
             coeffs[i] = v;
             nonzero.push(i as u32);
         }

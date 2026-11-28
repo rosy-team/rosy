@@ -19,8 +19,6 @@ fn da_derivative<T: DACoefficient>(
 ) -> anyhow::Result<crate::taylor::da::DA<T>> {
     let rt = get_runtime()?;
     let n = rt.num_monomials;
-    let epsilon = rt.config.epsilon;
-    let max_order = rt.config.max_order;
     let base = var_idx * n;
 
     let mut coeffs = T::pool_alloc(n);
@@ -37,31 +35,18 @@ fn da_derivative<T: DACoefficient>(
         if target == DERIV_INVALID {
             continue;
         }
-        // Stored terms above DANOT still count when the derivative itself
-        // is inside the order. x^3 at DANOT 2 becomes 3 x^2.
-        if (rt.monomial_orders[target as usize] as u32) > max_order {
-            continue;
-        }
-
-        let new_coeff = da.coeffs[i] * T::from_usize(exp_v as usize);
-        if new_coeff.abs() > epsilon {
-            let tu = target as usize;
-            coeffs[tu] = coeffs[tu] + new_coeff;
-            nonzero.push(target);
-        }
+        // COSY's `%` runs DADER (mpi_dafox.f), which cuts nothing: a term
+        // stored above DANOT still differentiates (x^3 at DANOT 2 gives
+        // 3 x^2, x^4 gives 4 x^3), and no coefficient is dropped at DAEPS.
+        // The copy into a variable cuts later ([`DA::cosy_cut`]).
+        let tu = target as usize;
+        coeffs[tu] = coeffs[tu] + da.coeffs[i] * T::from_usize(exp_v as usize);
+        nonzero.push(target);
     }
 
-    // Deduplicate nonzero list and filter small coefficients
+    // Distinct terms differentiate to distinct terms.
     nonzero.sort_unstable();
     nonzero.dedup();
-    nonzero.retain(|&k| {
-        if coeffs[k as usize].abs() > epsilon {
-            true
-        } else {
-            coeffs[k as usize] = T::zero();
-            false
-        }
-    });
 
     Ok(crate::taylor::da::DA { coeffs, nonzero })
 }
@@ -134,6 +119,9 @@ pub(crate) fn da_integral_cosy<T: DACoefficient>(
     da: &crate::taylor::da::DA<T>,
     var_idx: usize,
 ) -> anyhow::Result<crate::taylor::da::DA<T>> {
+    // Keeps coefficients below DAEPS (and, under DANOTW weights, terms
+    // above DANOT): COSY's copy checks every series from now on.
+    crate::taylor::config::note_raw_series();
     let rt = get_runtime()?;
     let n = rt.num_monomials;
     let max_order = rt.config.max_order;

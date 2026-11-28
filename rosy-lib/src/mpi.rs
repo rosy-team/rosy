@@ -1045,6 +1045,8 @@ impl Encode for DA {
 
 impl<C> Decode<C> for DA {
     fn decode<D: Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        // Computed under another rank's DANOT and DAEPS: COSY's copy checks it.
+        crate::taylor::config::note_raw_series();
         Ok(Self {
             coeffs: Decode::decode(decoder)?,
             nonzero: Decode::decode(decoder)?,
@@ -1066,6 +1068,7 @@ impl Encode for CD {
 
 impl<C> Decode<C> for CD {
     fn decode<D: Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        crate::taylor::config::note_raw_series();
         let nonzero: Vec<u32> = Decode::decode(decoder)?;
         let n = u64::decode(decoder)? as usize;
         let mut coeffs = Vec::with_capacity(n);

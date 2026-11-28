@@ -1,0 +1,37 @@
+{
+  COSY's DAINT statement keeps a new coefficient below DAEPS (fix/daio2):
+  at DAEPS 1E-20, F = 2 + 1.5E-20 x + 3x^2 integrates to G = 2x +
+  0.75E-20 x^2 + x^3. COSY's copy (DACOP) then drops 0.75E-20 x^2:
+  Z := G and Z := G+0 give 2x + x^3 (rosy-team/rosy#123, the DACOP
+  finding). Rosy checks series only after DANOT was lowered, DAEPS
+  raised or a series made raw (READM, READB, DAINT); here neither DANOT
+  nor DAEPS rose before DAINT (Rosy's default DAEPS is 1E-20).
+  Expected: Intel COSY 10.2 running this program (probe
+  fx_dacop_di.fox), identical line for line.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE F 100; VARIABLE G 100; VARIABLE Z 100; VARIABLE T 100;
+VARIABLE V2 10; VARIABLE DP2 1 20; VARIABLE IN2 1 20; VARIABLE P2 10; VARIABLE I 1;
+PROCEDURE DUMP LB Q; WRITEM Q V2 20 DP2 IN2 P2; WRITE 6 LB&' cells '&ST(V2|2);
+  LOOP I 1 V2|2; WRITE 6 ' '&ST(DP2(I))&ST(IN2(I)); ENDLOOP; ENDPROCEDURE;
+DAINI 3 1 0 NM;
+DAEPS 1E-20;
+T := DA(1);
+F := 2 + 1.5E-20*T + 3*T*T;
+DAINT 1 F G;
+DUMP 'G' G;
+Z := G; DUMP 'Z:=G' Z;
+Z := G+0; DUMP 'G+0' Z;
+END;
+
+======= expect
+G cells  3.000000000000000
+  2.000000000000000 2.000000000000000
+ 0.7500000000000001E-020 3.000000000000000
+  1.000000000000000 4.000000000000000
+Z:=G cells  2.000000000000000
+  2.000000000000000 2.000000000000000
+  1.000000000000000 4.000000000000000
+G+0 cells  2.000000000000000
+  2.000000000000000 2.000000000000000
+  1.000000000000000 4.000000000000000

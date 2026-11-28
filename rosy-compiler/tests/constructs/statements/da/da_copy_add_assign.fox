@@ -1,0 +1,65 @@
+{
+  `X := X + E` and `A(I) := A(I) + E` on DAs, which Rosy runs in place
+  (add_assign_exact / add_assign_element), against COSY's sum (DAADA: a
+  matched sum stays unless below DAEPS, an unmatched term is copied) and
+  copy (DACOP). A(I) on the right is an array lookup, itself a copy, so a
+  coefficient of A(I) below DAEPS takes no part in the sum; X's does.
+  rosy-team/rosy#123, the DACOP finding.
+  EP = 2^-30; set at DAEPS 1E-30: X = EP/2 x + x^2 + 2x^3 (also in A(1),
+  A(2)), H = EP/2 x, K = EP/2 x + x^2 (also in XS); then DAEPS EP.
+  H+0 and K+0 are H and K uncut (a DA + 0 copies every term), so:
+  - X := X + (H+0): EP/2 + EP/2 = EP, exactly DAEPS, kept: EP x + x^2 + 2x^3;
+  - A(1) := A(1) + (H+0), A(2) := (H+0) + A(2): A's EP/2 x is dropped by
+    the lookup, H's EP/2 x alone is below DAEPS: x^2 + 2x^3;
+  - the same with equal term lists (XS and A(2) hold K's terms): XS keeps
+    EP x + 2x^2, A(2) only 2x^2; A(1) := K at DAEPS EP has no x term;
+  - X := X + T at DANOT 2 drops 2x^3: (1+EP) x + x^2.
+  Expected: Intel COSY 10.2 running this program (probe fx_dacop_e2.fox),
+  identical line for line.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE X 100; VARIABLE Y 100; VARIABLE T 100; VARIABLE A 100 2;
+VARIABLE EP 1; VARIABLE H 100; VARIABLE K 100; VARIABLE XS 100;
+VARIABLE V2 10; VARIABLE DP2 1 20; VARIABLE IN2 1 20; VARIABLE P2 10; VARIABLE I 1;
+PROCEDURE DUMP LB Z; WRITEM Z V2 20 DP2 IN2 P2; WRITE 6 LB&' cells '&ST(V2|2);
+  LOOP I 1 V2|2; WRITE 6 ' '&ST(DP2(I))&ST(IN2(I)); ENDLOOP; ENDPROCEDURE;
+DAINI 3 1 0 NM;
+EP := 1; LOOP I 1 30; EP := EP/2; ENDLOOP;
+DAEPS 1E-30;
+T := DA(1);
+X := 0.5*EP*T + T*T + 2*T*T*T;
+A(1) := X; A(2) := X; H := 0.5*EP*T;
+K := 0.5*EP*T + T*T; XS := K; Y := K;
+DAEPS EP;
+X := X + (H+0); DUMP 'X:=X+(H+0)' X;
+A(1) := A(1) + (H+0); DUMP 'A1:=A1+(H+0)' A(1);
+A(2) := (H+0) + A(2); DUMP 'A2:=(H+0)+A2' A(2);
+XS := XS + (K+0); DUMP 'XS:=XS+(K+0)' XS;
+A(1) := K; A(1) := A(1) + (K+0); DUMP 'A1:=A1+(K+0)' A(1);
+DAEPS 1E-30; A(2) := K; DAEPS EP;
+A(2) := A(2) + (K+0); DUMP 'A2:=A2+(K+0)' A(2);
+DANOT 2;
+X := X + T; DUMP 'X:=X+T at 2' X;
+END;
+
+======= expect
+X:=X+(H+0) cells  3.000000000000000
+ 0.9313225746154785E-009 2.000000000000000
+  1.000000000000000 3.000000000000000
+  2.000000000000000 4.000000000000000
+A1:=A1+(H+0) cells  2.000000000000000
+  1.000000000000000 3.000000000000000
+  2.000000000000000 4.000000000000000
+A2:=(H+0)+A2 cells  2.000000000000000
+  1.000000000000000 3.000000000000000
+  2.000000000000000 4.000000000000000
+XS:=XS+(K+0) cells  2.000000000000000
+ 0.9313225746154785E-009 2.000000000000000
+  2.000000000000000 3.000000000000000
+A1:=A1+(K+0) cells  1.000000000000000
+  2.000000000000000 3.000000000000000
+A2:=A2+(K+0) cells  1.000000000000000
+  2.000000000000000 3.000000000000000
+X:=X+T at 2 cells  2.000000000000000
+  1.000000000931323 2.000000000000000
+  1.000000000000000 3.000000000000000
