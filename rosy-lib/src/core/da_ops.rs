@@ -724,124 +724,125 @@ fn cdf2_vec(
     Ok(())
 }
 
-/// CDNF: Apply 1/(1-exp(:f2:)) to a CD vector — homological equation solver.
-///
-/// For each monomial, divides by the resonance denominator (1 - exp(i*net_phase)).
-/// Terms with small denominators (resonant terms) are zeroed out.
-pub fn rosy_cdnf(
-    input: &impl crate::AsCdRef,
-    tune1: impl crate::IntoF64,
-    tune2: impl crate::IntoF64,
-    tune3: impl crate::IntoF64,
-    resonances: &impl crate::PolvalReSrc,
-    res_dims: &impl crate::PolvalReSrc,
-    n_resonances: usize,
-    result: &mut impl crate::AsCdDst,
-) -> Result<()> {
-    let mut out = result.load_cd_vec();
-    cdnf_vec(
-        &input.as_cd_vec(),
-        tune1.into_f64(),
-        tune2.into_f64(),
-        tune3.into_f64(),
-        &resonances.to_re_vec(),
-        &res_dims.to_re_vec(),
-        n_resonances,
-        &mut out,
-    )?;
-    result.store_cd_vec(out);
-    Ok(())
+/// COSY's NINT: round half away from zero.
+fn nint(x: f64) -> i64 {
+    x.round() as i64
 }
 
+/// Exponent of variable `k` (0-based) in `monomial`, 0 beyond the DAINI
+/// variable count (COSY's DAENC zeroes JJ past NVMAX).
+fn exponent_or_zero(monomial: &crate::taylor::Monomial, k: usize, num_vars: usize) -> i64 {
+    if k < num_vars {
+        monomial.exponents.get(k).copied().unwrap_or(0) as i64
+    } else {
+        0
+    }
+}
+
+/// cos(phi) and sin(phi) from two separate libm calls. An optimised build
+/// would otherwise merge them into one sincos call, whose sin differs from
+/// sin's in the last bit on macOS (sin(0.75)), so `rosy run` and
+/// `rosy build -r` would print different last digits.
+fn cos_sin_separate(phi: f64) -> (f64, f64) {
+    (phi.cos(), std::hint::black_box(phi).sin())
+}
+
+/// Multiply `coeff` by 1/(CCRI + i CCII) the way COSY does: drop the term
+/// (None) when |CCRI + i CCII|^2 < teps^2, else multiply by
+/// (CCRI - i CCII)/|.|^2.
+fn times_inverse(coeff: Complex64, ccri: f64, ccii: f64, teps: f64) -> Option<Complex64> {
+    let abs2 = ccri * ccri + ccii * ccii;
+    if abs2 < teps * teps {
+        return None;
+    }
+    let ccr = ccri / abs2;
+    let cci = -ccii / abs2;
+    Some(Complex64::new(
+        coeff.re * ccr - coeff.im * cci,
+        coeff.im * ccr + coeff.re * cci,
+    ))
+}
+
+/// CDNF A MU1 MU2 MU3 IRES 3 NRES B: each monomial of the CD A, with
+/// exponents n1..n6, times 1/(1 - exp(i*phi)), phi = (n1-n2)*MU1 +
+/// (n3-n4)*MU2 + (n5-n6)*MU3 (COSY 10.2, mpi_dafox.f SUBROUTINE CDNF).
+/// A monomial is dropped when |1 - exp(i*phi)| is below the DA epsilon
+/// (DAEPS), or when its triplet (n1-n2, n3-n4, n5-n6) is one of the first
+/// NRES triplets of IRES, triplet I being IRES(1..3, I) (COSY's own copy is
+/// dimensioned 3 x 100; a 1-D IRES is read three entries at a time). The sixth argument is that first dimension and
+/// must be 3. A CD array is treated element by element.
+///
+/// (Rosy used to divide by exp(i*phi) - exp(+-i*MU_j), a denominator that
+/// depended on the array element, and took other arguments:
+/// rosy-team/rosy#123 finding 58. COSY's own CDNF stops for any NRES > 0,
+/// because its loop reads IRES through a memory address; Rosy does what
+/// the routine's comment says.)
 #[allow(clippy::too_many_arguments)]
-fn cdnf_vec(
-    input: &Vec<CD>,
-    tune1: f64,
-    tune2: f64,
-    tune3: f64,
-    resonances: &Vec<f64>,
-    res_dims: &Vec<f64>,
-    n_resonances: usize,
-    result: &mut Vec<CD>,
+pub fn rosy_cdnf(
+    input: &impl crate::AsCdRef,
+    mu1: impl crate::IntoF64,
+    mu2: impl crate::IntoF64,
+    mu3: impl crate::IntoF64,
+    resonances: &impl crate::CdnfResSrc,
+    first_dim: impl crate::IntoF64,
+    n_resonances: impl crate::IntoF64,
+    result: &mut impl crate::AsCdDst,
 ) -> Result<()> {
-    let tunes = [tune1, tune2, tune3];
+    let input = input.as_cd_vec();
+    let mus = [mu1.into_f64(), mu2.into_f64(), mu3.into_f64()];
+    let first_dim = first_dim.into_f64();
+    ensure!(
+        nint(first_dim) == 3,
+        "$$$ ERROR IN CDNF, WRONG FIRST DIM OF RESONANCE ARRAY (the sixth argument is {}, it must be 3)",
+        first_dim
+    );
+    let n_res = nint(n_resonances.into_f64()).max(0) as usize;
+    ensure!(n_res <= 100, "CDNF: at most 100 resonances, got {}", n_res);
+    let flat = resonances.to_res_flat();
+    ensure!(
+        flat.len() >= 3 * n_res,
+        "CDNF: {} resonances need {} entries in the resonance array, it has {}",
+        n_res,
+        3 * n_res,
+        flat.len()
+    );
+    let res: Vec<[i64; 3]> = (0..n_res)
+        .map(|i| {
+            [
+                nint(flat[3 * i]),
+                nint(flat[3 * i + 1]),
+                nint(flat[3 * i + 2]),
+            ]
+        })
+        .collect();
+
     let rt = get_runtime().context("CDNF requires DA to be initialized (call DAINI first)")?;
     let num_vars = rt.config.num_vars;
-    let n_pairs = num_vars / 2;
-    let epsilon = rt.config.epsilon;
+    let eps = rt.config.epsilon;
 
+    let mut out = result.load_cd_vec();
+    while out.len() < input.len() {
+        out.push(CD::zero());
+    }
     for (idx, cd_in) in input.iter().enumerate() {
-        if idx >= result.len() {
-            break;
-        }
         let mut cd_out = CD::zero();
-        // Which conjugate pair does this component belong to?
-        let comp_pair = idx / 2;
-        let comp_sign = if idx % 2 == 0 { 1.0 } else { -1.0 };
-
         for (monomial, coeff) in cd_in.coeffs_iter() {
-            // Compute net phase: sum_k mu_k * (e_{2k} - e_{2k+1})
-            let mut net_phase = 0.0;
-            for k in 0..n_pairs {
-                let e_pos = monomial.exponents[2 * k] as f64;
-                let e_neg = monomial.exponents[2 * k + 1] as f64;
-                net_phase += tunes[k] * (e_pos - e_neg);
-            }
-
-            // The denominator for the j-th component:
-            // exp(i * net_phase) - exp(i * comp_sign * mu_j)
-            let comp_mu = if comp_pair < n_pairs {
-                tunes[comp_pair]
-            } else {
-                0.0
-            };
-            let eig_phase = comp_sign * comp_mu;
-
-            let numerator_phase = Complex64::new(net_phase.cos(), net_phase.sin());
-            let eigenvalue = Complex64::new(eig_phase.cos(), eig_phase.sin());
-            let denominator = numerator_phase - eigenvalue;
-
-            // Check for resonance: if denominator is too small, zero out
-            // Resonances are stored flat: each resonance is n_pairs entries long
-            let is_resonant = denominator.norm() < epsilon || {
-                let mut resonant = false;
-                let mut offset = 0usize;
-                for r in 0..n_resonances {
-                    let dim = if r < res_dims.len() {
-                        res_dims[r] as usize
-                    } else {
-                        n_pairs
-                    };
-                    let mut matches = true;
-                    for k in 0..dim.min(n_pairs) {
-                        let diff =
-                            monomial.exponents[2 * k] as i64 - monomial.exponents[2 * k + 1] as i64;
-                        if offset + k < resonances.len() && diff != resonances[offset + k] as i64 {
-                            matches = false;
-                            break;
-                        }
-                    }
-                    if matches {
-                        resonant = true;
-                        break;
-                    }
-                    offset += dim;
-                }
-                resonant
-            };
-
-            if is_resonant {
-                // Resonant term — zero in the output (stays in the normal form)
+            let n: [i64; 3] = std::array::from_fn(|k| {
+                exponent_or_zero(&monomial, 2 * k, num_vars)
+                    - exponent_or_zero(&monomial, 2 * k + 1, num_vars)
+            });
+            if res.contains(&n) {
                 continue;
             }
-
-            let new_coeff = -coeff / denominator;
-            cd_out.set_coeff(monomial, new_coeff);
+            let phi = n[0] as f64 * mus[0] + n[1] as f64 * mus[1] + n[2] as f64 * mus[2];
+            let (cos, sin) = cos_sin_separate(phi);
+            if let Some(c) = times_inverse(coeff, 1.0 - cos, -sin, eps) {
+                cd_out.set_coeff(monomial, c);
+            }
         }
-
-        result[idx] = cd_out;
+        out[idx] = cd_out;
     }
-
+    result.store_cd_vec(out);
     Ok(())
 }
 
@@ -924,9 +925,14 @@ pub fn rosy_cdnfda(
     Ok(())
 }
 
-/// CDNFDS: Apply Sj operator for spin normal forms.
+/// CDNFDS A R T TS M EPS B: each monomial of the CD A, with exponents
+/// n1..nM, times 1/(1 - exp(i*TS) * prod_j R(j)^nj exp(i*T(j)*nj)), the
+/// spin normal-form operator (COSY 10.2, mpi_dafox.f SUBROUTINE CDNFDS).
+/// A monomial is dropped when that denominator's modulus is below
+/// max(DAEPS, EPS). A CD array is treated element by element.
 ///
-/// Like CDNFDA but the target eigenvalue is lambda_spin = exp(i * spin_argument).
+/// (Rosy used to divide by exp(i*TS) - prod: rosy-team/rosy#123 finding
+/// 58.)
 pub fn rosy_cdnfds(
     input: &impl crate::AsCdRef,
     moduli: &impl crate::PolvalReSrc,
@@ -939,50 +945,44 @@ pub fn rosy_cdnfds(
     let input = input.as_cd_vec();
     let moduli = moduli.to_re_vec();
     let arguments = arguments.to_re_vec();
-    let spin_arg = spin_arg.as_f64_val();
-    let total = crate::rosy_as_usize(&total.into_f64());
-    let epsilon = epsilon.as_f64_val();
-    let mut out = result.load_cd_vec();
+    let ts = spin_arg.as_f64_val();
+    let im = nint(total.into_f64()).max(0) as usize;
+    ensure!(
+        moduli.len() >= im && arguments.len() >= im,
+        "CDNFDS: {} variables need {} moduli and arguments, got {} and {}",
+        im,
+        im,
+        moduli.len(),
+        arguments.len()
+    );
     let rt = get_runtime().context("CDNFDS requires DA to be initialized (call DAINI first)")?;
     let num_vars = rt.config.num_vars;
+    let teps = rt.config.epsilon.max(epsilon.as_f64_val());
 
-    let lambda_spin = Complex64::new(spin_arg.cos(), spin_arg.sin());
-
+    let mut out = result.load_cd_vec();
     while out.len() < input.len() {
         out.push(CD::zero());
     }
     for (idx, cd_in) in input.iter().enumerate() {
-        if idx >= out.len() {
-            break;
-        }
         let mut cd_out = CD::zero();
-
         for (monomial, coeff) in cd_in.coeffs_iter() {
-            let mut prod = Complex64::new(1.0, 0.0);
-            for k in 0..total.min(num_vars).min(moduli.len()).min(arguments.len()) {
-                let exp = monomial.exponents[k] as f64;
-                if exp != 0.0 {
-                    let r = moduli[k];
-                    let theta = arguments[k];
-                    let lambda_k = Complex64::new(r * theta.cos(), r * theta.sin());
-                    prod *= lambda_k.powf(exp);
-                }
+            let mut rrr = 1.0_f64;
+            let mut phi = ts;
+            for j in 0..im {
+                let n = exponent_or_zero(&monomial, j, num_vars);
+                phi += arguments[j] * n as f64;
+                rrr *= moduli[j].powi(n as i32);
             }
-
-            let denominator = prod - lambda_spin;
-
-            if denominator.norm() < epsilon {
-                continue;
+            let (cos, sin) = cos_sin_separate(phi);
+            let ccri = 1.0 - rrr * cos;
+            let ccii = 0.0 - rrr * sin;
+            if let Some(c) = times_inverse(coeff, ccri, ccii, teps) {
+                cd_out.set_coeff(monomial, c);
             }
-
-            let new_coeff = -coeff / denominator;
-            cd_out.set_coeff(monomial, new_coeff);
         }
-
         out[idx] = cd_out;
     }
     result.store_cd_vec(out);
-
     Ok(())
 }
 
@@ -1093,5 +1093,104 @@ mod tests {
         assert!(zero.unwrap_err().to_string().contains("out of range"));
         assert!(three.unwrap_err().to_string().contains("out of range"));
         assert!(one.is_ok() && two.is_ok());
+    }
+
+    /// A = x1 + x2 + x3 in six variables, for the CDNF argument checks.
+    fn cdnf_input() -> CD {
+        let mut a = CD::variable(1).unwrap();
+        a = (&a + &CD::variable(2).unwrap()).unwrap();
+        (&a + &CD::variable(3).unwrap()).unwrap()
+    }
+
+    fn cdnf_with(first_dim: f64, res: Vec<f64>, n_res: f64) -> Result<CD> {
+        let mut out = CD::zero();
+        rosy_cdnf(
+            &cdnf_input(),
+            0.125,
+            0.25,
+            0.375,
+            &res,
+            first_dim,
+            n_res,
+            &mut out,
+        )?;
+        Ok(out)
+    }
+
+    // COSY 10.2 (probe fx_normal_cdnf_err.fox): `CDNF A 0.1 0.2 0.3 RES 2 0
+    // Q` stops with "$$$ ERROR IN CDNF, WRONG FIRST DIM OF RESONANCE ARRAY"
+    // (mpi_dafox.f: IF(NINT(CC(NBEG(IJRES))).NE.3)). NINT rounds half away
+    // from zero, so 2.5 and 3.49 are 3 and pass; 2.49 and 3.5 stop.
+    // rosy-team/rosy#123 finding 58.
+    #[test]
+    #[serial]
+    fn cdnf_first_dim_must_round_to_3() {
+        cleanup_taylor();
+        init_taylor(3, 6).unwrap();
+        let r: Vec<_> = [2.0, 2.49, 2.5, 3.0, 3.49, 3.5, 4.0]
+            .into_iter()
+            .map(|d| cdnf_with(d, vec![], 0.0).map(|q| q.coeffs_iter().len()))
+            .collect();
+        cleanup_taylor();
+        for (i, d) in [2.0, 2.49, 3.5, 4.0].iter().enumerate() {
+            let e = r[[0, 1, 5, 6][i]].as_ref().unwrap_err().to_string();
+            assert!(
+                e.starts_with("$$$ ERROR IN CDNF, WRONG FIRST DIM OF RESONANCE ARRAY"),
+                "{d}: {e}"
+            );
+        }
+        for i in [2, 3, 4] {
+            assert_eq!(*r[i].as_ref().unwrap(), 3, "case {i}");
+        }
+    }
+
+    // NRES triplets need 3*NRES entries (COSY reads IRES(1..3, 1..NRES);
+    // its own loop is broken, see rosy_cdnf). Five entries are too few for
+    // two resonances, six are enough: (1,0,0) drops x1, (0,1,0) drops x3;
+    // with NRES = 1 only x1 goes. NRES 101 is over COSY's 3 x 100 copy.
+    #[test]
+    #[serial]
+    fn cdnf_resonance_array_length() {
+        cleanup_taylor();
+        init_taylor(3, 6).unwrap();
+        let short = cdnf_with(3.0, vec![1.0, 0.0, 0.0, 0.0, 1.0], 2.0);
+        let two =
+            cdnf_with(3.0, vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0], 2.0).map(|q| q.coeffs_iter().len());
+        let one =
+            cdnf_with(3.0, vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0], 1.0).map(|q| q.coeffs_iter().len());
+        let none = cdnf_with(3.0, vec![1.0, 0.0, 0.0], -1.0).map(|q| q.coeffs_iter().len());
+        let over = cdnf_with(3.0, vec![9.0; 303], 101.0);
+        let hundred = cdnf_with(3.0, vec![9.0; 300], 100.0).map(|q| q.coeffs_iter().len());
+        cleanup_taylor();
+        assert!(short.unwrap_err().to_string().contains("need 6 entries"));
+        assert_eq!(two.unwrap(), 1);
+        assert_eq!(one.unwrap(), 2);
+        assert_eq!(none.unwrap(), 3);
+        assert!(over.unwrap_err().to_string().contains("at most 100"));
+        assert_eq!(hundred.unwrap(), 3);
+    }
+
+    // CDNFDS reads R(1..M) and T(1..M): fewer than M entries is an error
+    // in Rosy (COSY would read whatever variable follows the array).
+    #[test]
+    #[serial]
+    fn cdnfds_needs_m_moduli_and_arguments() {
+        cleanup_taylor();
+        init_taylor(3, 4).unwrap();
+        let a = CD::variable(1).unwrap();
+        let four = vec![1.0; 4];
+        let mut out = CD::zero();
+        let five = rosy_cdnfds(&a, &four, &four, 0.1, 5.0, 1e-3, &mut out);
+        let ok = rosy_cdnfds(&a, &four, &vec![0.5; 4], 0.1, 4.0, 1e-3, &mut out)
+            .map(|_| out.coeffs_iter());
+        cleanup_taylor();
+        assert!(five.unwrap_err().to_string().contains("5 variables need 5"));
+        // 1/(1 - e^{0.6i}) = 0.5 + 1.6963...i (x1: TS + T(1) = 0.6).
+        let ok = ok.unwrap();
+        assert_eq!(ok.len(), 1);
+        let c = ok[0].1;
+        let want =
+            Complex64::new(1.0, 0.0) / (Complex64::new(1.0, 0.0) - Complex64::from_polar(1.0, 0.6));
+        assert!((c - want).norm() < 1e-14, "{c} vs {want}");
     }
 }

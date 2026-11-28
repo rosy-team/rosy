@@ -356,6 +356,56 @@ impl PolvalReSrc for RosyValue {
     }
 }
 
+/// The resonance array of CDNF, in COSY's element order: a 2-D array
+/// RES(3, N) is read column by column (RES(1,1), RES(2,1), RES(3,1),
+/// RES(1,2), ...), so triplet I is RES(1..3, I); a 1-D array or vector is
+/// read as it is.
+pub trait CdnfResSrc {
+    fn to_res_flat(&self) -> Vec<f64>;
+}
+fn column_major(rows: &[Vec<f64>]) -> Vec<f64> {
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut out = Vec::with_capacity(rows.len() * width);
+    for i in 0..width {
+        for row in rows {
+            out.push(row.get(i).copied().unwrap_or(0.0));
+        }
+    }
+    out
+}
+impl CdnfResSrc for Vec<f64> {
+    fn to_res_flat(&self) -> Vec<f64> {
+        self.clone()
+    }
+}
+impl CdnfResSrc for Vec<RosyValue> {
+    fn to_res_flat(&self) -> Vec<f64> {
+        if !self.is_empty() && self.iter().all(|x| matches!(x, RosyValue::Arr(_))) {
+            column_major(&self.iter().map(|x| x.to_re_vec()).collect::<Vec<_>>())
+        } else {
+            self.to_re_vec()
+        }
+    }
+}
+impl CdnfResSrc for Vec<Vec<f64>> {
+    fn to_res_flat(&self) -> Vec<f64> {
+        column_major(self)
+    }
+}
+impl CdnfResSrc for Vec<Vec<RosyValue>> {
+    fn to_res_flat(&self) -> Vec<f64> {
+        column_major(&self.iter().map(|r| r.to_re_vec()).collect::<Vec<_>>())
+    }
+}
+impl CdnfResSrc for RosyValue {
+    fn to_res_flat(&self) -> Vec<f64> {
+        match self {
+            RosyValue::Arr(v) => v.to_res_flat(),
+            other => other.to_re_vec(),
+        }
+    }
+}
+
 pub trait PolvalReDst {
     fn load_re_vec(&self) -> Vec<f64>;
     fn store_re_vec(&mut self, v: Vec<f64>);
