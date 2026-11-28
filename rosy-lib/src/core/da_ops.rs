@@ -282,6 +282,51 @@ pub fn rosy_dader_cosy(
     result.store_da_cd(out)
 }
 
+/// COSY `DAINT i F G`: G is the integral of F with respect to x_i (COSY
+/// 10.2, mpi_dafox.f SUBROUTINE DAINT). `i` is rounded and its sign
+/// ignored; 0 stops (`$$$ ERROR IN DAINT, VARIABLE NUMBER IS 0`), and so
+/// does `i` above the number of variables (COSY crashes there with an
+/// integer division by zero). A real F = c gives the DA c x_i, a complex
+/// one the CD c x_i; a DA or CD F gives G of its type, integrated by
+/// `da_integral_cosy` (terms at or above the DANOT order dropped, nothing
+/// else truncated or filtered).
+pub fn rosy_daint_cosy(
+    index: f64,
+    input: &impl crate::DaCdSrc,
+    result: &mut impl crate::DaCdDst,
+) -> Result<()> {
+    use crate::RosyValue;
+    let iv = cosy_nint(index).unsigned_abs() as usize;
+    if iv == 0 {
+        bail!("$$$ ERROR IN DAINT, VARIABLE NUMBER IS 0");
+    }
+    let num_vars = get_runtime()
+        .context("DAINT requires DA to be initialized (call DAINI first)")?
+        .config
+        .num_vars;
+    if iv > num_vars {
+        bail!(
+            "$$$ ERROR IN DAINT, VARIABLE NUMBER {iv} IS ABOVE THE NUMBER OF VARIABLES {num_vars}"
+        );
+    }
+    let out = match input.da_cd_value() {
+        RosyValue::RE(c) => RosyValue::DA(DA::from_cells([(variable_index(iv)?, c)])),
+        RosyValue::CM(c) => RosyValue::CD(CD::from_cells([(variable_index(iv)?, c)])),
+        RosyValue::DA(d) => RosyValue::DA(crate::intrinsics::derive::da_integral_cosy(&d, iv - 1)?),
+        RosyValue::CD(c) => RosyValue::CD(crate::intrinsics::derive::da_integral_cosy(&c, iv - 1)?),
+        other => bail!(
+            "$$$ ERROR, VARIABLE HAS WRONG TYPE: {} (2ND ARGUMENT OF DAINT)",
+            other.kind_name()
+        ),
+    };
+    result.store_da_cd(out)
+}
+
+/// Rosy's monomial index of the variable x_iv (1-based).
+fn variable_index(iv: usize) -> Result<u32> {
+    Ok(get_runtime()?.variable_indices[iv - 1])
+}
+
 /// The 1-based variable number of DASCL/DANORO/DANORS, checked like COSY
 /// (`$$$ ERROR IN DASCL, VARIABLE IS OUT OF RANGE / VARIABLE INDEX, BOUND
 /// = 4, 3`). `lowest` is 1 for DASCL and 0 for DANORO/DANORS.
@@ -1309,6 +1354,44 @@ mod tests {
     #[should_panic(expected = "$$$ ERROR IN DAFLO, NO CONVERGENCE AFTER 200 STEPS")]
     fn daflo_reports_no_convergence_when_term_202_is_needed() {
         flow(30.0, eps_for_term(202)).unwrap();
+    }
+
+    // COSY's DAINT i F G with i = 0 stops with "$$$ ERROR IN DAINT,
+    // VARIABLE NUMBER IS 0" (mpi_dafox.f DAINT; -0.4 rounds to 0); i above
+    // the number of variables makes Intel COSY 10.2 crash with "integer
+    // divide by zero" (probe fx_daio2_int3.fox), and Rosy stops with a
+    // message. The neighbours i = 2 and -2.4 (both x2) work.
+    #[test]
+    #[serial]
+    fn daint_cosy_variable_number() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let f = DA::variable(1).unwrap();
+        let run = |i: f64| {
+            let mut g = crate::RosyValue::RE(0.0);
+            rosy_daint_cosy(i, &f, &mut g).map(|_| g)
+        };
+        for i in [0.0, -0.4, 0.4] {
+            let e = run(i).unwrap_err().to_string();
+            assert_eq!(e, "$$$ ERROR IN DAINT, VARIABLE NUMBER IS 0", "i = {i}");
+        }
+        for i in [3.0, -3.0, 2.5] {
+            let e = run(i).unwrap_err().to_string();
+            assert!(
+                e.contains("VARIABLE NUMBER 3 IS ABOVE THE NUMBER OF VARIABLES 2"),
+                "{e}"
+            );
+        }
+        for i in [2.0, -2.4] {
+            let crate::RosyValue::DA(g) = run(i).unwrap() else {
+                panic!("DAINT of a DA gives a DA");
+            };
+            // x1 integrated in x2 is x1 x2.
+            assert_eq!(g.coeffs_iter().len(), 1);
+            let (m, c) = g.coeffs_iter()[0];
+            assert_eq!((m.exponents[0], m.exponents[1], c), (1, 1, 1.0));
+        }
+        cleanup_taylor();
     }
 
     // The finding's reproducer: x' = 300x. Rosy returned the 201-term
