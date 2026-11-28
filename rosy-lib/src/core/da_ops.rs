@@ -1188,4 +1188,82 @@ mod tests {
         let e = dacode(3, 2, None, None, vec![3.0, 2.0, 1.0, 2.0], 10, cells(10)).unwrap_err();
         assert!(e.contains("weight mismatches"), "{e}");
     }
+
+    /// DACODE after `DAINI order nv` into the destination `dst`.
+    fn dacode_into<D: crate::DacodeDst>(
+        order: u32,
+        nv: usize,
+        mut dst: D,
+    ) -> std::result::Result<D, String> {
+        cleanup_taylor();
+        init_taylor(order, nv).unwrap();
+        let r = rosy_dacode(&vec![order as f64, nv as f64], 100, &mut dst).map(|_| dst);
+        cleanup_taylor();
+        r.map_err(|e| e.to_string())
+    }
+
+    // The destination shapes (Intel COSY 10.2, fx_monomial_m5.fox,
+    // fx_monomial_m6.fox, fx_monomial_num1.fox): COSY makes element k a VE
+    // of the exponents, a RE with one variable, and stops with "ERROR IN
+    // DACODE, 3RD ARGUMENT IS NOT ARRAY" for a destination that is not an
+    // array. Typed rows: an empty one (a VE array element) grows to one
+    // entry per variable, a longer one (a 2-D RE row) keeps its entries
+    // after the last variable.
+    #[test]
+    #[serial]
+    fn dacode_destinations() {
+        use crate::RosyValue as V;
+        let rows = vec![vec![], vec![-7.0; 3], vec![-7.0; 2], vec![-7.0; 2]];
+        let r: Vec<Vec<f64>> = dacode_into(1, 2, rows).unwrap();
+        assert_eq!(
+            r,
+            [
+                vec![0.0, 0.0],
+                vec![1.0, 0.0, -7.0],
+                vec![0.0, 1.0],
+                vec![-7.0, -7.0]
+            ]
+        );
+        let rows = vec![vec![], vec![V::RE(-7.0); 3], vec![V::RE(-7.0); 2]];
+        let r: Vec<Vec<V>> = dacode_into(1, 2, rows).unwrap();
+        assert_eq!(
+            format!("{r:?}"),
+            format!(
+                "{:?}",
+                [
+                    vec![V::RE(0.0), V::RE(0.0)],
+                    vec![V::RE(1.0), V::RE(0.0), V::RE(-7.0)],
+                    vec![V::RE(0.0), V::RE(1.0)]
+                ]
+            )
+        );
+        // One variable: RE elements, not one-element VEs.
+        let r: Vec<V> = dacode_into(2, 1, cells(4)).unwrap();
+        assert_eq!(
+            format!("{r:?}"),
+            format!("{:?}", [V::RE(0.0), V::RE(1.0), V::RE(2.0), V::RE(-7.0)])
+        );
+        // Two variables: VE elements.
+        let r: Vec<V> = dacode_into(1, 2, cells(3)).unwrap();
+        assert_eq!(
+            format!("{r:?}"),
+            format!(
+                "{:?}",
+                [
+                    V::VE(vec![0.0, 0.0]),
+                    V::VE(vec![1.0, 0.0]),
+                    V::VE(vec![0.0, 1.0])
+                ]
+            )
+        );
+        // An untyped (ANY) cell holding an array is filled; one holding a
+        // number is not an array.
+        let r = dacode_into(1, 1, V::Arr(cells(2))).unwrap();
+        assert_eq!(
+            format!("{r:?}"),
+            format!("{:?}", V::Arr(vec![V::RE(0.0), V::RE(1.0)]))
+        );
+        let e = dacode_into(1, 1, V::RE(5.0)).unwrap_err();
+        assert!(e.contains("3rd argument must be an array"), "{e}");
+    }
 }

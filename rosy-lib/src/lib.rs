@@ -864,8 +864,12 @@ impl ReBlockDst for RosyValue {
 }
 /// DACODE's result array: element k receives the exponents of monomial
 /// k. COSY makes each element a VE (a RE when there is one variable); a
-/// typed 2-D RE or VE array gets them as row k. An array with fewer
-/// elements than monomials is an error.
+/// typed 2-D RE or VE array gets them as row k: a shorter row (an empty
+/// VE element) grows to one entry per variable, a longer one keeps its
+/// entries after the last variable (a typed 2-D RE row keeps its declared
+/// length; both have the same Rust type, so they can't be told apart).
+/// An array with fewer elements than monomials, or a destination that is
+/// not an array, is an error, as in COSY.
 pub trait DacodeDst {
     fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()>;
 }

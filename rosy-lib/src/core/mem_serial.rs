@@ -58,8 +58,9 @@ pub trait RosyWritem {
 pub trait RosyReadm: Sized {
     /// Expected type code for this type (used for validation).
     fn expected_type_code() -> f64;
+    /// COSY rounds the stored code (NINT): 8.4 is a DA, 8.5 a CD.
     fn accepts_type_code(code: f64) -> bool {
-        (code - Self::expected_type_code()).abs() <= 0.5
+        code.round() == Self::expected_type_code()
     }
 
     fn readm(
@@ -69,6 +70,33 @@ pub trait RosyReadm: Sized {
         int_array: &[f64],
         da_params: &[f64],
     ) -> Result<Self>;
+}
+
+/// COSY's READM checks of VI and of its length argument: VI holds at least
+/// (type, n, version), the version is 201309, and the length is at least n
+/// (COSY: "2ND ARGUMENT (VE) TOO SHORT", "THE VERSION ID ... INCOMPATIBLE",
+/// "ARRAY LENGTH (3RD ARGUMENT) TOO SHORT"). Returns n, the number of
+/// cells, rounded as COSY's NINT rounds it (2.6 reads 3 cells); a negative
+/// n reads none, as in COSY.
+fn read_header(var_info: &[f64], length: f64) -> Result<usize> {
+    if var_info.len() < 3 {
+        bail!(
+            "READM: the 2nd argument (VE) is too short: {} element(s), (type, length, version) needed",
+            var_info.len()
+        );
+    }
+    if var_info[2].round() != WRITEM_VERSION {
+        bail!(
+            "READM: the version ID {} is incompatible, WRITEM writes {WRITEM_VERSION}",
+            var_info[2]
+        );
+    }
+    // A negative n reads no cells: `as usize` below saturates it to 0.
+    let n = var_info[1].round();
+    if length.round() < n {
+        bail!("READM: array length (3rd argument) {length} too short for {n} cells");
+    }
+    Ok(n as usize)
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -92,16 +120,12 @@ impl RosyReadm for f64 {
 
     fn readm(
         var_info: &[f64],
-        _length: f64,
+        length: f64,
         dp_array: &[f64],
         _int_array: &[f64],
         _da_params: &[f64],
     ) -> Result<Self> {
-        // Fix #1: bounds check before var_info[1] access
-        if var_info.len() < 2 {
-            bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
-        }
-        // Fix #2: type code validation
+        read_header(var_info, length)?;
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -138,14 +162,12 @@ impl RosyReadm for String {
 
     fn readm(
         var_info: &[f64],
-        _length: f64,
+        length: f64,
         _dp_array: &[f64],
         int_array: &[f64],
         _da_params: &[f64],
     ) -> Result<Self> {
-        if var_info.len() < 2 {
-            bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
-        }
+        let n = read_header(var_info, length)?;
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -153,7 +175,6 @@ impl RosyReadm for String {
                 Self::expected_type_code()
             );
         }
-        let n = var_info[1] as usize;
         if int_array.len() < n {
             bail!(
                 "READM: int_array has {} elements but ST length is {n}",
@@ -187,14 +208,12 @@ impl RosyReadm for bool {
 
     fn readm(
         var_info: &[f64],
-        _length: f64,
+        length: f64,
         _dp_array: &[f64],
         int_array: &[f64],
         _da_params: &[f64],
     ) -> Result<Self> {
-        if var_info.len() < 2 {
-            bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
-        }
+        read_header(var_info, length)?;
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -230,14 +249,12 @@ impl RosyReadm for num_complex::Complex64 {
 
     fn readm(
         var_info: &[f64],
-        _length: f64,
+        length: f64,
         dp_array: &[f64],
         _int_array: &[f64],
         _da_params: &[f64],
     ) -> Result<Self> {
-        if var_info.len() < 2 {
-            bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
-        }
+        read_header(var_info, length)?;
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -273,16 +290,12 @@ impl RosyReadm for Vec<f64> {
 
     fn readm(
         var_info: &[f64],
-        _length: f64,
+        length: f64,
         dp_array: &[f64],
         _int_array: &[f64],
         _da_params: &[f64],
     ) -> Result<Self> {
-        // Fix #1: bounds check before var_info[1] access
-        if var_info.len() < 2 {
-            bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
-        }
-        // Fix #2: type code validation
+        let n = read_header(var_info, length)?;
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -290,8 +303,6 @@ impl RosyReadm for Vec<f64> {
                 Self::expected_type_code()
             );
         }
-        // Use the stored payload_length from var_info[1] (authoritative)
-        let n = var_info[1] as usize;
         if dp_array.len() < n {
             bail!(
                 "READM: dp_array has {} elements but VE length is {}",
@@ -357,14 +368,8 @@ fn from_cosy_terms<T: crate::taylor::DACoefficient>(
     Ok(crate::taylor::da::DA::from_coeffs(coeffs))
 }
 
-/// The number of cells READM reads (var_info[1]), checked against the
-/// lengths of dp_array and int_array.
-fn cell_count(var_info: &[f64], dp_array: &[f64], int_array: &[f64]) -> Result<usize> {
-    let n = var_info[1];
-    if n.fract() != 0.0 || n < 0.0 {
-        bail!("READM: the length {n} in var_info is not a count");
-    }
-    let n = n as usize;
+/// dp_array and int_array must hold the n cells READM reads.
+fn cell_room(n: usize, dp_array: &[f64], int_array: &[f64]) -> Result<()> {
     if dp_array.len() < n || int_array.len() < n {
         bail!(
             "READM: the arrays have {} and {} elements but {n} are needed",
@@ -372,7 +377,7 @@ fn cell_count(var_info: &[f64], dp_array: &[f64], int_array: &[f64]) -> Result<u
             int_array.len()
         );
     }
-    Ok(n)
+    Ok(())
 }
 
 impl RosyWritem for crate::taylor::DA {
@@ -392,14 +397,12 @@ impl RosyReadm for crate::taylor::DA {
 
     fn readm(
         var_info: &[f64],
-        _length: f64,
+        length: f64,
         dp_array: &[f64],
         int_array: &[f64],
         da_params: &[f64],
     ) -> Result<Self> {
-        if var_info.len() < 2 {
-            bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
-        }
+        let n = read_header(var_info, length)?;
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -407,7 +410,7 @@ impl RosyReadm for crate::taylor::DA {
                 Self::expected_type_code()
             );
         }
-        let n = cell_count(var_info, dp_array, int_array)?;
+        cell_room(n, dp_array, int_array)?;
         from_cosy_terms(da_params, (0..n).map(|i| (int_array[i], dp_array[i])))
     }
 }
@@ -433,14 +436,12 @@ impl RosyReadm for crate::taylor::CD {
 
     fn readm(
         var_info: &[f64],
-        _length: f64,
+        length: f64,
         dp_array: &[f64],
         int_array: &[f64],
         da_params: &[f64],
     ) -> Result<Self> {
-        if var_info.len() < 2 {
-            bail!("READM: var_info has fewer than 2 elements (too short to read type/length)");
-        }
+        let n = read_header(var_info, length)?;
         let type_code = var_info[0];
         if !Self::accepts_type_code(type_code) {
             bail!(
@@ -448,7 +449,7 @@ impl RosyReadm for crate::taylor::CD {
                 Self::expected_type_code()
             );
         }
-        let n = cell_count(var_info, dp_array, int_array)?;
+        cell_room(n, dp_array, int_array)?;
         if n % 2 != 0 {
             bail!("READM: a CD takes two cells per term, but the length is {n}");
         }
@@ -1073,6 +1074,106 @@ mod tests {
         set_truncation_order(2).unwrap();
         let (_, _, _, dpar) = store_any(&RosyValue::DA(DA::variable(1).unwrap()));
         assert_eq!(dpar, [3.0, 3.0]);
+        cleanup_taylor();
+    }
+
+    // COSY's READM checks (Intel COSY 10.2, probes fx_monomial_m2..m4,
+    // m7, m8, m1): "2ND ARGUMENT (VE) TOO SHORT" for VI = 8&2; "THE VERSION
+    // ID 1 INCOMPATIBLE"; "ARRAY LENGTH (3RD ARGUMENT) TOO SHORT" for
+    // length 2 and three cells; VI(2) = 2.6 reads 3 cells and 2.4 reads 2
+    // (NINT); VI(2) = -1 reads none (the zero DA); type code 8.4 is a DA.
+    #[test]
+    #[serial_test::serial]
+    fn readm_header_like_cosy() {
+        use crate::taylor::{DA, cleanup_taylor, init_taylor};
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let dp = [1.5, 2.0, 4.0, 8.0];
+        let int = [1.0, 2.0, 10.0, 5.0];
+        let dpar = [3.0, 2.0];
+        let terms = |vi: &[f64], len: f64| -> Result<usize> {
+            Ok(DA::readm(vi, len, &dp, &int, &dpar)?.num_terms())
+        };
+        let e = terms(&[8.0, 2.0], 20.0).unwrap_err();
+        assert!(
+            e.to_string().contains("2nd argument (VE) is too short"),
+            "{e}"
+        );
+        let e = terms(&[8.0, 2.0, 1.0], 20.0).unwrap_err();
+        assert!(
+            e.to_string().contains("version ID 1 is incompatible"),
+            "{e}"
+        );
+        let e = terms(&[8.0, 3.0, WRITEM_VERSION], 2.0).unwrap_err();
+        assert!(e.to_string().contains("3rd argument) 2 too short"), "{e}");
+        assert_eq!(terms(&[8.0, 3.0, WRITEM_VERSION], 3.0).unwrap(), 3);
+        assert_eq!(terms(&[8.0, 2.6, WRITEM_VERSION], 20.0).unwrap(), 3);
+        assert_eq!(terms(&[8.0, 2.4, WRITEM_VERSION], 20.0).unwrap(), 2);
+        assert_eq!(terms(&[8.0, 4.0, WRITEM_VERSION], 20.0).unwrap(), 4);
+        assert_eq!(terms(&[8.0, -1.0, WRITEM_VERSION], 20.0).unwrap(), 0);
+        assert_eq!(terms(&[8.4, 1.0, WRITEM_VERSION], 20.0).unwrap(), 1);
+        // Cells past the end of DP or IN: an error, whichever is short.
+        let e = DA::readm(&[8.0, 3.0, WRITEM_VERSION], 20.0, &dp[..2], &int, &dpar).unwrap_err();
+        assert!(e.to_string().contains("2 and 4 elements but 3"), "{e}");
+        let e = DA::readm(&[8.0, 3.0, WRITEM_VERSION], 20.0, &dp, &int[..2], &dpar).unwrap_err();
+        assert!(e.to_string().contains("4 and 2 elements but 3"), "{e}");
+        let e = crate::taylor::CD::readm(&[9.0, 3.0, WRITEM_VERSION], 20.0, &dp[..2], &int, &dpar)
+            .unwrap_err();
+        assert!(e.to_string().contains("2 and 4 elements but 3"), "{e}");
+        let e = crate::taylor::CD::readm(&[9.0, 3.0, WRITEM_VERSION], 20.0, &dp, &int[..2], &dpar)
+            .unwrap_err();
+        assert!(e.to_string().contains("4 and 2 elements but 3"), "{e}");
+        cleanup_taylor();
+    }
+
+    // COSY rounds the type code (NINT) and retypes the destination
+    // (fx_monomial_m8.fox: READM of a RE into a variable that held a DA
+    // gives TYPE 1). An untyped destination does the same; a typed one
+    // can't change its type, so a code for another type is an error. 8.5
+    // rounds to 9, a CD.
+    #[test]
+    #[serial_test::serial]
+    fn readm_type_codes() {
+        use crate::taylor::{CD, DA, cleanup_taylor, init_taylor};
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let v = |code: f64| [code, 1.0, WRITEM_VERSION];
+        let (dp, int, dpar) = ([2.5], [1.0], [3.0, 2.0]);
+        assert!(DA::readm(&v(8.0), 20.0, &dp, &int, &dpar).is_ok());
+        assert!(DA::readm(&v(8.49), 20.0, &dp, &int, &dpar).is_ok());
+        for bad in [8.5, 9.0, 7.0, 1.0] {
+            let e = DA::readm(&v(bad), 20.0, &dp, &int, &dpar).unwrap_err();
+            assert!(e.to_string().contains("type code mismatch"), "{bad}: {e}");
+        }
+        assert!(
+            CD::readm(
+                &[8.5, 2.0, WRITEM_VERSION],
+                20.0,
+                &[1.0, 0.0],
+                &[1.0, 0.0],
+                &dpar
+            )
+            .is_ok()
+        );
+        assert!(CD::readm(&v(8.0), 20.0, &dp, &int, &dpar).is_err());
+        assert_eq!(f64::readm(&v(1.0), 20.0, &dp, &int, &[]).unwrap(), 2.5);
+        assert!(f64::readm(&v(8.0), 20.0, &dp, &int, &[]).is_err());
+        assert!(f64::readm(&v(2.0), 20.0, &dp, &int, &[]).is_err());
+        assert!(String::readm(&v(1.0), 20.0, &dp, &int, &[]).is_err());
+        assert!(bool::readm(&v(1.0), 20.0, &dp, &int, &[]).is_err());
+        assert!(num_complex::Complex64::readm(&v(1.0), 20.0, &[1.0, 2.0], &int, &[]).is_err());
+        assert!(Vec::<f64>::readm(&v(1.0), 20.0, &dp, &int, &[]).is_err());
+        let mut y = RosyValue::DA(DA::variable(1).unwrap());
+        readm_load(
+            &mut y,
+            &v(1.0).to_vec(),
+            20.0,
+            &dp.to_vec(),
+            &int.to_vec(),
+            &dpar.to_vec(),
+        )
+        .unwrap();
+        assert!(matches!(y, RosyValue::RE(x) if x == 2.5), "{y:?}");
         cleanup_taylor();
     }
 
