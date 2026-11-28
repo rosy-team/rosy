@@ -7,8 +7,7 @@
   the tolerance. Expected: Intel COSY 10.2, the fox section (probe
   fx_runtime_fit): A (tolerance 1E-10) and B (1E-6) reach X = 3 with OBJ
   under the tolerance; C has a minimum of 1, not 0 (the "no longer
-  decreasing" branch); E minimizes ABS(X-3) from 5. Rosy's layout of reals
-  and LO is used. }
+  decreasing" branch); E minimizes ABS(X-3) from 5. }
 BEGIN;
 PROCEDURE RUN;
     VARIABLE X 1; VARIABLE OBJ 1;
@@ -30,16 +29,16 @@ END;
 
 ======= expect
 A
- 3.000000000000000
-TRUE
+  3.000000000000000
+ TRUE
 B
- 3.000000000000000
-TRUE
+  3.000000000000000
+ TRUE
 C
- 3.000000000000000
- 1.000000000000000
+  3.000000000000000
+  1.000000000000000
 E
- 3.000000000000000
+  3.000000000000000
 
 ======= fox
 BEGIN;

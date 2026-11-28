@@ -296,6 +296,14 @@ impl RosyST for &RosyValue {
             other => other.rosy_to_string(),
         }
     }
+
+    fn rosy_write_text(self) -> String {
+        match self {
+            RosyValue::RE(v) => v.rosy_write_text(),
+            RosyValue::LO(v) => v.rosy_write_text(),
+            other => other.rosy_to_string(),
+        }
+    }
 }
 
 impl RosyLO for &RosyValue {
