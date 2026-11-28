@@ -333,6 +333,31 @@ impl Transpile for ProcedureCallStatement {
             serialized_args.push(pass);
         }
 
+        // COSY passes variables by reference. When this call binds one cell
+        // to two of the callee's names (`P X X`, or `Q G` where Q captures
+        // G), call the callee's alias variant, whose body spells both names
+        // as one rust parameter (see `AliasRegistry`). Until the declaration
+        // has emitted that variant, fall back to copy-in/copy-out below.
+        let alias_pattern = detect_alias_pattern(
+            context,
+            &proc_context.requested_variables,
+            &proc_context.requested_types,
+            &proc_context.inner_shadows,
+            &proc_context.args,
+            args,
+        )
+        .filter(|pattern| {
+            context
+                .aliases
+                .borrow_mut()
+                .request(&proc_context.decl_id, pattern)
+        });
+        let is_aliased = |i: usize| {
+            alias_pattern
+                .as_ref()
+                .is_some_and(|p| p[i] != AliasTarget::Own)
+        };
+
         // See expressions/core/var_expr/mod.rs for the symmetric design rationale.
         // Two call-site borrow hazards lower to the same fix — pre-evaluate
         // offending args into fresh local temps:
@@ -371,6 +396,9 @@ impl Transpile for ProcedureCallStatement {
 
         // Pass 1 — record (a) bare-variable duplicates.
         for (i, arg_expr) in args.iter().enumerate() {
+            if is_aliased(i) {
+                continue;
+            }
             if let Some(arg_name) = arg_expr.as_bare_variable_name() {
                 let rust = context.rust_ident(arg_name);
                 if first_occurrence.contains_key(&rust) {
@@ -398,6 +426,10 @@ impl Transpile for ProcedureCallStatement {
         // Add the manual arguments
         for (i, arg_expr) in args.iter().enumerate() {
             match arg_expr.transpile(context) {
+                Ok(arg_output) if is_aliased(i) => {
+                    // The variant reaches this cell through another name.
+                    requested_variables.extend(arg_output.requested_variables);
+                }
                 Ok(arg_output) => {
                     // Check the type is correct
                     let provided_type = arg_expr.type_of(context).map_err(|e| vec![e])?;
@@ -521,11 +553,14 @@ impl Transpile for ProcedureCallStatement {
             .procedures
             .declared_key(&self.name)
             .unwrap_or(self.name.as_str());
-        let rust_name = if proc_context.cosy_syntax {
+        let mut rust_name = if proc_context.cosy_syntax {
             format!("__proc_{declared}")
         } else {
             declared.to_string()
         };
+        if let Some(pattern) = &alias_pattern {
+            rust_name.push_str(&alias_suffix(pattern));
+        }
         let call = format!(
             "{}({}).context(\"...while calling procedure '{}'\")?;",
             rust_name,

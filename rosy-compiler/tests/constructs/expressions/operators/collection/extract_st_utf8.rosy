@@ -1,16 +1,11 @@
 {
-  FAILS ON CURRENT ROSY (finding, not a regression test yet).
-  `|` on a string with a non-ASCII character. COSY strings are bytes: the
-  source 'éab' is 4 bytes (é is 2 bytes in UTF-8), LENGTH is 4, S|(3&4) is
-  'ab' and S|4 is 'b'. Rosy's LENGTH also counts bytes (4) and the bounds
-  check in extract.rs uses the byte length, but the non-ASCII branch then
-  indexes characters: S|(3&4) gives 'b' (silent) and S|4 aborts with
-  "Character at index 4 not found".
-  Reference: Intel COSY 10.2 (probe mutants/probes/m_utf8.fox, the fox section).
-  Code: rosy-lib/src/operators/extract.rs:35 and :69 compare with self.len()
-  (bytes); :46-49 chars().nth(idx - 1) and :84 chars().skip(start - 1) count
-  characters. Kills (once fixed or if kept as is): extract.rs 48:22 and the
-  84 mutants (the non-ASCII branch, otherwise never reached).
+  `|` on a string with a non-ASCII character (rosy-team/rosy#123 finding
+  55). COSY strings are bytes: the source 'éab' is 4 bytes (é is 2 bytes in
+  UTF-8), LENGTH is 4, S|(3&4) is 'ab' and S|4 is 'b'. Rosy checked bounds
+  in bytes but extracted characters: S|(3&4) gave 'b' and S|4 aborted with
+  "Character at index 4 not found"; extract.rs now counts bytes.
+  Reference: Intel COSY 10.2 (probe mutants/probes/m_utf8.fox, the fox
+  section). More edges: extract_st_bytes.fox.
 }
 BEGIN;
     VARIABLE (ST) S;

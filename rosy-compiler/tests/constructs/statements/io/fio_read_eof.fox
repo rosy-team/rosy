@@ -1,0 +1,84 @@
+{ READ at the end of a file and READ of blank lines (rosy-team/rosy#123
+  finding 24).  COSY's READ at the end of a file gives the string '' and
+  the program goes on (Rosy stopped: "End of file reached on unit 21").
+  Reading past the end twice gives '' twice.  A blank line or a line of
+  only blanks READ into a cell is the real 0; trailing blanks of a text
+  line are stripped ('x y ' reads as 'x y').  Also an empty file, a last
+  line without a newline, and a WRITE after reading past the end (it goes
+  after the last record).  TYPE is printed as text to avoid real-number
+  layout differences.
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE X 80; VARIABLE I 1;
+PROCEDURE SHOWX V;
+  IF TYPE(V)=1; WRITE 6 'RE'; IF V=0; WRITE 6 'zero'; ENDIF; IF V=1.5; WRITE 6 '1.5'; ENDIF; ENDIF;
+  IF TYPE(V)=2; WRITE 6 'ST <'&V&'>'; ENDIF;
+ENDPROCEDURE;
+OS 'printf "\nab\n  1.5  \n   \nx y \n" > test_fio_re.txt';
+OPENF 21 'test_fio_re.txt' 'OLD';
+LOOP I 1 7; READ 21 X; SHOWX X; ENDLOOP;
+CLOSEF 21;
+OS 'printf "" > test_fio_re.txt';
+OPENF 21 'test_fio_re.txt' 'OLD';
+READ 21 X; SHOWX X;
+CLOSEF 21;
+OS 'printf "pa\nqa" > test_fio_re.txt';
+OPENF 21 'test_fio_re.txt' 'UNKNOWN';
+LOOP I 1 4; READ 21 X; SHOWX X; ENDLOOP;
+WRITE 21 'after the end';
+CLOSEF 21;
+OS 'tr "\n" " " < test_fio_re.txt; echo';
+OS 'rm -f test_fio_re.txt';
+END;
+
+======= expect
+RE
+zero
+ST <ab>
+RE
+1.5
+RE
+zero
+ST <x y>
+ST <>
+ST <>
+ST <>
+ST <pa>
+ST <qa>
+ST <>
+ST <>
+pa qaafter the end 
+
+======= fox
+{ READ at the end of a file and READ of blank lines (rosy-team/rosy#123
+  finding 24).  COSY's READ at the end of a file gives the string '' and
+  the program goes on (Rosy stopped: "End of file reached on unit 21").
+  Reading past the end twice gives '' twice.  A blank line or a line of
+  only blanks READ into a cell is the real 0; trailing blanks of a text
+  line are stripped ('x y ' reads as 'x y').  Also an empty file, a last
+  line without a newline, and a WRITE after reading past the end (it goes
+  after the last record).  TYPE is printed as text to avoid real-number
+  layout differences.
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE X 80; VARIABLE I 1;
+PROCEDURE SHOWX V;
+  IF TYPE(V)=1; WRITE 6 'RE'; IF V=0; WRITE 6 'zero'; ENDIF; IF V=1.5; WRITE 6 '1.5'; ENDIF; ENDIF;
+  IF TYPE(V)=2; WRITE 6 'ST <'&V&'>'; ENDIF;
+ENDPROCEDURE;
+OS 'printf "\nab\n  1.5  \n   \nx y \n" > test_fio_re.txt';
+OPENF 21 'test_fio_re.txt' 'OLD';
+LOOP I 1 7; READ 21 X; SHOWX X; ENDLOOP;
+CLOSEF 21;
+OS 'printf "" > test_fio_re.txt';
+OPENF 21 'test_fio_re.txt' 'OLD';
+READ 21 X; SHOWX X;
+CLOSEF 21;
+OS 'printf "pa\nqa" > test_fio_re.txt';
+OPENF 21 'test_fio_re.txt' 'UNKNOWN';
+LOOP I 1 4; READ 21 X; SHOWX X; ENDLOOP;
+WRITE 21 'after the end';
+CLOSEF 21;
+OS 'tr "\n" " " < test_fio_re.txt; echo';
+OS 'rm -f test_fio_re.txt';
+END;

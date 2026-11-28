@@ -1,0 +1,67 @@
+{ String `|` and SUBSTR count bytes, like COSY (rosy-team/rosy#123 finding
+  55): 'éab' is 4 bytes (é is 2 in UTF-8). Rosy checked bounds in bytes but
+  extracted characters, so 'éab'|(3&4) gave 'b' and 'éab'|4 aborted.
+  Expected: Intel COSY 10.2, the fox section (probe fx_runtime_utf8), line
+  by line: single bytes and ranges before, inside and after the two-byte
+  character, the ASCII control 'xyz', and SUBSTR with a clamped end and
+  swapped bounds on non-ASCII text. A range that cuts the character in half
+  can't be a Rust string (Rosy gives U+FFFD where COSY gives the raw byte),
+  so that is only in the rosy-lib unit test. }
+BEGIN;
+VARIABLE S 80; VARIABLE T 80; VARIABLE U 80; VARIABLE A 80;
+S := 'éab'; U := 'aéb'; A := 'xyz';
+WRITE 6 LENGTH(S) LENGTH(U);
+T := S|(3&4); WRITE 6 '<'&T&'>';
+T := S|4; WRITE 6 '<'&T&'>';
+T := S|3; WRITE 6 '<'&T&'>';
+T := S|(1&2); WRITE 6 '<'&T&'>';
+T := S|(1&3); WRITE 6 '<'&T&'>';
+T := U|(2&3); WRITE 6 '<'&T&'>';
+T := U|4; WRITE 6 '<'&T&'>';
+T := U|1; WRITE 6 '<'&T&'>';
+T := A|(2&3); WRITE 6 '<'&T&'>';
+T := A|3; WRITE 6 '<'&T&'>';
+SUBSTR S 3 4 T; WRITE 6 '<'&T&'>';
+SUBSTR S 1 2 T; WRITE 6 '<'&T&'>';
+SUBSTR U 2 9 T; WRITE 6 '<'&T&'>';
+SUBSTR U 4 1 T; WRITE 6 '<'&T&'>';
+END;
+
+======= expect
+ 4.000000000000000
+ 4.000000000000000
+<ab>
+<b>
+<a>
+<é>
+<éa>
+<é>
+<b>
+<a>
+<yz>
+<z>
+<ab>
+<é>
+<éb>
+<aéb>
+
+======= fox
+BEGIN;
+VARIABLE S 80; VARIABLE T 80; VARIABLE U 80; VARIABLE A 80;
+S := 'éab'; U := 'aéb'; A := 'xyz';
+WRITE 6 LENGTH(S) LENGTH(U);
+T := S|(3&4); WRITE 6 '<'&T&'>';
+T := S|4; WRITE 6 '<'&T&'>';
+T := S|3; WRITE 6 '<'&T&'>';
+T := S|(1&2); WRITE 6 '<'&T&'>';
+T := S|(1&3); WRITE 6 '<'&T&'>';
+T := U|(2&3); WRITE 6 '<'&T&'>';
+T := U|4; WRITE 6 '<'&T&'>';
+T := U|1; WRITE 6 '<'&T&'>';
+T := A|(2&3); WRITE 6 '<'&T&'>';
+T := A|3; WRITE 6 '<'&T&'>';
+SUBSTR S 3 4 T; WRITE 6 '<'&T&'>';
+SUBSTR S 1 2 T; WRITE 6 '<'&T&'>';
+SUBSTR U 2 9 T; WRITE 6 '<'&T&'>';
+SUBSTR U 4 1 T; WRITE 6 '<'&T&'>';
+END;

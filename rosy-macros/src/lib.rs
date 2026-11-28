@@ -32,8 +32,9 @@
 //!
 //! The calling crate needs `rosy-lib` as a dependency. Runs are serialized
 //! process-wide (`rosy_lib::output::run_captured`), because the runtime has
-//! global state. Programs that need a real MPI build (PLOOP, the particle
-//! store) or EXTERN kernels are refused at compile time.
+//! global state. PLOOP, PNPRO and PROOT run on the one-process stand-in, as
+//! COSY runs them on one process. Programs that need a real MPI build (the
+//! particle store) or EXTERN kernels are refused at compile time.
 
 use proc_macro::TokenStream;
 use rosy_compiler::api::{TranspileOptions, source_section, transpile_source};
@@ -110,10 +111,10 @@ fn expand(
         Ok(t) => t,
         Err(e) => return error(span, &format!("Rosy: {e:#}")),
     };
-    if t.uses_mpi {
+    if t.needs_real_mpi {
         return error(
             span,
-            "Rosy: this program needs a real MPI build (PLOOP, particle store or EXTERN), which rosy! doesn't support",
+            "Rosy: this program needs a real MPI build (particle store or EXTERN), which rosy! doesn't support",
         );
     }
     if !t.extern_sources.is_empty() {

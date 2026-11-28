@@ -1,0 +1,64 @@
+{
+  WRITE of vectors in COSY's element format and line layout
+  (rosy-team/rosy#123 finding 16 part b, and finding 54). COSY's VEPRI
+  writes '(A,250(5(G14.7E3,A):/2X))': two blanks, then 5 elements per line,
+  each a Fortran G14.7E3 field and a blank. So the sign stays on the digits
+  (-1.000000, -.1000000E-002), 0 is 0.000000, 9999999 keeps its point, -0
+  prints as 0, a value that does not fit is 14 asterisks (-9.99999991 needs
+  10 characters in the 9-column fixed part), and NaN/Infinity are
+  right-justified. Lines 2-5 check wrapping at exactly 5, 6, 10 and 11
+  elements. Lines 6-11 put values just below and above every place where the
+  number of decimals changes, so each rounds up across a decade (0.99999999
+  is 1.000000; 9.99999991 is 10.000000 but 9.99999996 is 10.00000;
+  9999999.96 is still 10000000. but 1E7 is 0.1000000E+008; 0.099999951 is
+  0.1000000 but 0.099999949 is 0.9999995E-001), and 99999999, 0.0999999999
+  and 0.00999999999 carry into the exponent (finding 54).
+  Expected: Intel COSY 10.2, this program run as is (probe fx_format_c_ve):
+  byte for byte, apart from trailing blanks, which the harness ignores.
+}
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE V 12; VARIABLE Z 1; VARIABLE X 1; VARIABLE Y 1;
+    Z := -1E-200*1E-200; X := SQRT(-1); Y := LOG(0);
+    V := -1 & -2.5 & 0 & 9999999; WRITE 6 V;
+    V := 1&2&3&4&5; WRITE 6 V;
+    V := 1&2&3&4&5&6; WRITE 6 V;
+    V := 1&2&3&4&5&6&7&8&9&10; WRITE 6 V;
+    V := 1&2&3&4&5&6&7&8&9&10&11; WRITE 6 V;
+    V := 99999999 & 0.0999999999 & 0.00999999999 & 0.99999999 & 9999999.9; WRITE 6 V;
+    V := 0.999999991 & 0.999999996 & 9.99999991 & 9.99999996 & 99.9999991; WRITE 6 V;
+    V := 99.9999996 & 999.999991 & 999.999996 & 9999.99991 & 9999.99996; WRITE 6 V;
+    V := 99999.9991 & 99999.9996 & 999999.991 & 999999.996 & 9999999.94; WRITE 6 V;
+    V := 9999999.96 & 0.099999951 & 0.099999949 & 0.09999994 & -0.099999951; WRITE 6 V;
+    V := -0.999999996 & -9.99999991 & -999999.996 & -9999999.4 & -0.0999999949; WRITE 6 V;
+    V := 0.1 & -0.1 & 123.456 & -0.5 & -99999999; WRITE 6 V;
+    V := 1E7 & -1E7 & -0.001 & 1E-20 & 1E120; WRITE 6 V;
+    V := -1.23456789E-300 & 9.9999999E99 & -9.99999996E99 & 1.5E-99 & 0.000999999996; WRITE 6 V;
+    V := Z & 0 & -Z & 1; WRITE 6 V;
+    V := X & Y & -Y & 1 & -2 & X; WRITE 6 V;
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+  -1.000000      -2.500000       0.000000       9999999.
+   1.000000       2.000000       3.000000       4.000000       5.000000
+   1.000000       2.000000       3.000000       4.000000       5.000000
+   6.000000
+   1.000000       2.000000       3.000000       4.000000       5.000000
+   6.000000       7.000000       8.000000       9.000000       10.00000
+   1.000000       2.000000       3.000000       4.000000       5.000000
+   6.000000       7.000000       8.000000       9.000000       10.00000
+   11.00000
+  0.1000000E+009 0.1000000      0.1000000E-001  1.000000      10000000.
+   1.000000       1.000000      10.000000       10.00000      100.00000
+  100.00000      1000.0000      1000.0000      10000.000      10000.000
+  100000.00      100000.00      1000000.0      1000000.0      10000000.
+  10000000.      0.1000000      0.9999995E-001 0.9999994E-001 -.1000000
+  -1.000000      ************** ************** -9999999.      -.1000000
+  0.1000000      -.1000000       123.4560      -.5000000      -.1000000E+009
+  0.1000000E+008 -.1000000E+008 -.1000000E-002 0.1000000E-019 0.1000000E+121
+  -.1234568E-299 0.1000000E+101 -.1000000E+101 0.1500000E-098 0.1000000E-002
+   0.000000       0.000000       0.000000       1.000000
+             NaN      -Infinity       Infinity  1.000000      -2.000000
+             NaN

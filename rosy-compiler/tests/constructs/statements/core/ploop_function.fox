@@ -1,0 +1,112 @@
+{ PLOOP, PNPRO and PROOT inside FUNCTIONs (rosy-team/rosy#123 finding 43:
+  a FUNCTION whose body needs the MPI context did not transpile, "Variable
+  'rosy_mpi_context' was requested but not found in context!").
+  Covers: a PLOOP gathering into a function's local array (cells past the
+  PLOOP keep their value), PNPRO and PROOT (outside and inside a PLOOP) in a
+  function, a function calling such functions, nested calls FN(FN(1)), two
+  calls in one expression, a call from a procedure, and a call inside a
+  PLOOP body (a nested PLOOP).
+  Expected values: Intel COSY 10.2 on one process (probe
+  fx_mpibuild_pfunc, the program below), printed in Rosy's layout for reals
+  (no extra leading blank, no trailing blanks; finding 16), values equal line
+  by line. By hand: FS(1) = 3.5-1-1-1 = 0.5, FN(X) = 10+X, FR(5) = (1+5)+100,
+  FG(X) = FN(X)+FS(1). The rosy! suite skips MPI programs (it checks that the
+  case transpiles); `rosy test` runs it. Several ranks:
+  rosy-compiler/tests/mpi/run_mpi_checks.sh. }
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NP 1; VARIABLE R 1; VARIABLE K 1; VARIABLE T 1 4; VARIABLE Q 1;
+    FUNCTION FS NN;
+        VARIABLE KK 1; VARIABLE TT 1 200; VARIABLE QQ 1;
+        LOOP KK 1 4; TT(KK) := -1; ENDLOOP;
+        PLOOP KK 1 NN; TT(KK) := KK*3+0.5; ENDPLOOP TT;
+        WRITE 6 'FS KK TT(1) TT(2)' KK TT(1) TT(2);
+        QQ := 0; LOOP KK 1 4; QQ := QQ+TT(KK); ENDLOOP;
+        FS := QQ;
+    ENDFUNCTION;
+    FUNCTION FN X; VARIABLE N 1; PNPRO N; FN := N*10+X; ENDFUNCTION;
+    FUNCTION FR X; VARIABLE IR 1; VARIABLE J 1; PROOT IR; FR := IR+X;
+        PLOOP J 1 1; PROOT IR; FR := FR+IR*100; ENDPLOOP; ENDFUNCTION;
+    FUNCTION FG X; FG := FN(X)+FS(1); ENDFUNCTION;
+    PROCEDURE PP X; X := FG(2); ENDPROCEDURE;
+    PNPRO NP;
+    R := FS(NP); WRITE 6 'FS(NP)' R;
+    R := FN(FN(1)); WRITE 6 'FN(FN(1))' R;
+    R := FS(NP)+FN(2); WRITE 6 'FS(NP)+FN(2)' R;
+    R := FR(5); WRITE 6 'FR(5)' R;
+    R := FG(3); WRITE 6 'FG(3)' R;
+    PP Q; WRITE 6 'PP' Q;
+    LOOP K 1 4; T(K) := 9; ENDLOOP;
+    PLOOP K 1 NP; T(K) := FN(K)+FS(1); ENDPLOOP T;
+    WRITE 6 'T' T(1) T(2);
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+FS KK TT(1) TT(2)
+ 1.000000000000000
+ 3.500000000000000
+-1.000000000000000
+FS(NP)
+ 0.5000000000000000
+FN(FN(1))
+ 21.00000000000000
+FS KK TT(1) TT(2)
+ 1.000000000000000
+ 3.500000000000000
+-1.000000000000000
+FS(NP)+FN(2)
+ 12.50000000000000
+FR(5)
+ 106.0000000000000
+FS KK TT(1) TT(2)
+ 1.000000000000000
+ 3.500000000000000
+-1.000000000000000
+FG(3)
+ 13.50000000000000
+FS KK TT(1) TT(2)
+ 1.000000000000000
+ 3.500000000000000
+-1.000000000000000
+PP
+ 12.50000000000000
+FS KK TT(1) TT(2)
+ 1.000000000000000
+ 3.500000000000000
+-1.000000000000000
+T
+ 11.50000000000000
+ 9.000000000000000
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NP 1; VARIABLE R 1; VARIABLE K 1; VARIABLE T 1 4; VARIABLE Q 1;
+    FUNCTION FS NN;
+        VARIABLE KK 1; VARIABLE TT 1 200; VARIABLE QQ 1;
+        LOOP KK 1 4; TT(KK) := -1; ENDLOOP;
+        PLOOP KK 1 NN; TT(KK) := KK*3+0.5; ENDPLOOP TT;
+        WRITE 6 'FS KK TT(1) TT(2)' KK TT(1) TT(2);
+        QQ := 0; LOOP KK 1 4; QQ := QQ+TT(KK); ENDLOOP;
+        FS := QQ;
+    ENDFUNCTION;
+    FUNCTION FN X; VARIABLE N 1; PNPRO N; FN := N*10+X; ENDFUNCTION;
+    FUNCTION FR X; VARIABLE IR 1; VARIABLE J 1; PROOT IR; FR := IR+X;
+        PLOOP J 1 1; PROOT IR; FR := FR+IR*100; ENDPLOOP; ENDFUNCTION;
+    FUNCTION FG X; FG := FN(X)+FS(1); ENDFUNCTION;
+    PROCEDURE PP X; X := FG(2); ENDPROCEDURE;
+    PNPRO NP;
+    R := FS(NP); WRITE 6 'FS(NP)' R;
+    R := FN(FN(1)); WRITE 6 'FN(FN(1))' R;
+    R := FS(NP)+FN(2); WRITE 6 'FS(NP)+FN(2)' R;
+    R := FR(5); WRITE 6 'FR(5)' R;
+    R := FG(3); WRITE 6 'FG(3)' R;
+    PP Q; WRITE 6 'PP' Q;
+    LOOP K 1 4; T(K) := 9; ENDLOOP;
+    PLOOP K 1 NP; T(K) := FN(K)+FS(1); ENDPLOOP T;
+    WRITE 6 'T' T(1) T(2);
+ENDPROCEDURE;
+RUN;
+END;

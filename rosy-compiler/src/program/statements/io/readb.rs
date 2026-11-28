@@ -97,11 +97,12 @@ impl Transpile for ReadbStatement {
             }
         };
 
-        // An untyped fox cell is ANY. Binary particle data is a real.
-        let (serialized_variable_type, rhs_wrap) = if variable_type.is_any() {
-            ("f64".to_string(), "RosyValue::from")
+        // An untyped fox cell is ANY: it takes the type of the value on the
+        // file, as in COSY (each value records its type).
+        let serialized_variable_type = if variable_type.is_any() {
+            "RosyValue".to_string()
         } else {
-            (variable_type.as_rust_type(), "")
+            variable_type.as_rust_type()
         };
 
         // Transpile unit expression
@@ -127,11 +128,10 @@ impl Transpile for ReadbStatement {
         };
 
         let serialization = format!(
-            "{{\n\tlet __rosy_unit = ({}).round() as u64;\n\tlet _readb_data = rosy_lib::core::file_io::rosy_readb_from_unit(__rosy_unit)?;\n\t{deref}{dest} = {wrap}(<{typ} as rosy_lib::core::file_io::RosyFromBinary>::from_binary(&_readb_data)?);\n}}",
+            "{{\n\tlet __rosy_unit = ({}).round() as u64;\n\tlet _readb_data = rosy_lib::core::file_io::rosy_readb_from_unit(__rosy_unit)?;\n\t{deref}{dest} = <{typ} as rosy_lib::core::file_io::RosyFromBinary>::from_binary(&_readb_data)?;\n}}",
             unit_output.as_value(),
             deref = dereference,
             dest = serialized_variable_identifier,
-            wrap = rhs_wrap,
             typ = serialized_variable_type,
         );
 

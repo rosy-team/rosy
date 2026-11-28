@@ -1,0 +1,45 @@
+{
+  WRITE and ST of NaN, -Infinity and +Infinity, as reals, as an array
+  element and as a procedure argument (rosy-team/rosy#123 finding 10). Rosy
+  printed all of them as 0. or -0. (CM parts: write_cm_format.fox.)
+  Expected: Intel COSY 10.2 (this program, run as is through COSY on Metis,
+  probe fx_format_c_nonfinite). COSY writes a real as 1X,G23.16E3, so NaN is
+  right-justified in 24 columns; ST is G23.16E3 (23 columns). Every line
+  with a NaN or infinity is COSY's text byte for byte. The last three lines
+  are finite control values: their digits are COSY's, in Rosy's current
+  layout (COSY puts one more leading blank on 1.5 and -1.5), a known,
+  separate convention difference (finding 16, out of scope here).
+}
+BEGIN;
+PROCEDURE SHOW A;
+    WRITE 6 A; WRITE 6 '|'&ST(A)&'|';
+ENDPROCEDURE;
+PROCEDURE RUN;
+    VARIABLE X 1; VARIABLE Y 1; VARIABLE Z 1; VARIABLE W 1; VARIABLE R 1 3;
+    X := SQRT(-1); Y := LOG(0); Z := -1E-200*1E-200; W := EXP(1000);
+    WRITE 6 X; WRITE 6 Y; WRITE 6 -Y; WRITE 6 W; WRITE 6 -1E300*1E300;
+    WRITE 6 1/Z; WRITE 6 1/0;
+    WRITE 6 '|'&ST(X)&'|'&ST(Y)&'|'&ST(-Y)&'|';
+    R(2) := X; WRITE 6 R(2);
+    SHOW Y;
+    SHOW 1.5;
+    WRITE 6 -1.5;
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+                     NaN
+               -Infinity
+                Infinity
+                Infinity
+               -Infinity
+               -Infinity
+                Infinity
+|                    NaN|              -Infinity|               Infinity|
+                     NaN
+               -Infinity
+|              -Infinity|
+ 1.500000000000000
+| 1.500000000000000|
+-1.500000000000000

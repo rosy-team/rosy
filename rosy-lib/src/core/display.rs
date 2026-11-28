@@ -1,83 +1,48 @@
+use crate::core::recst::{fortran_g, non_finite_text};
 use crate::taylor::{MAX_VARS, cosy_display_rank, get_config, get_runtime};
 use crate::{CD, CM, DA, LO, RE, ST, VE};
 
 const ALL_COMPONENTS_ZERO: &str = "     ALL COMPONENTS ZERO\n     -------------------";
 
-fn sci(x: f64) -> (f64, i32) {
-    if x == 0.0 {
-        return (0.0, 0);
-    }
-
-    if x >= 1.0 {
-        // No exponent shifting needed for your rules.
-        (x, 0)
-    } else {
-        let exp = (-x.log10()).floor() as i32;
-        let base = x * 10f64.powi(exp);
-        // For exact powers of 10 (e.g. 1e-10), base rounds to exactly 1.0.
-        // Normalize to [0.1, 1) by shifting down one more decade.
-        if base >= 1.0 {
-            (base / 10.0, -(exp - 1))
-        } else {
-            (base, -exp)
-        }
-    }
-}
+/// One vector element as COSY writes it: Fortran `G14.7E3` (VEPRI in COSY's
+/// dafox.f), so the sign stays on the digits, 0 is `0.000000`, 9999999 keeps
+/// its point, and a mantissa that rounds up carries into the exponent.
 fn display_ve_element(x: f64) -> String {
-    let sign = if x.is_sign_negative() { '-' } else { ' ' };
-    let abs_x = x.abs();
-
-    if (abs_x != 0.0 && abs_x < 0.1) || abs_x >= 1e7 {
-        // Scientific: ±0.xxxxxxxE±eee  (1+2+7+5 = 15 chars)
-        let (mantissa, exp) = if abs_x < 1.0 {
-            sci(abs_x)
-        } else {
-            let e = abs_x.log10().floor() as i32 + 1;
-            let m = abs_x / 10f64.powi(e);
-            (m, e)
-        };
-        let digits: String = format!("{:.7}", mantissa).chars().skip(2).take(7).collect();
-        format!("{}0.{}E{:+04}", sign, digits, exp)
-    } else {
-        // Fixed: sign + right-justified-10 + 4 blanks = 15 chars (G15.7 = F11.7 + 4 blanks)
-        let dec_places: usize = if abs_x < 1.0 {
-            7
-        } else if abs_x < 10.0 {
-            6
-        } else if abs_x < 100.0 {
-            5
-        } else if abs_x < 1_000.0 {
-            4
-        } else if abs_x < 10_000.0 {
-            3
-        } else if abs_x < 100_000.0 {
-            2
-        } else if abs_x < 1_000_000.0 {
-            1
-        } else {
-            0
-        };
-        let value_str = format!("{:.prec$}", abs_x, prec = dec_places);
-        format!("{}{:>10}    ", sign, value_str)
-    }
+    fortran_g(x, 14, 7, Some(3))
 }
+
+/// Text of a real that is not a finite number, right-justified in `width`
+/// columns, as Intel Fortran writes it in COSY's `G23.16E3`/`G17.9E3` fields.
+/// `None` for a finite number.
+pub(crate) fn display_non_finite(x: f64, width: usize) -> Option<String> {
+    non_finite_text(x).map(|text| format!("{text:>width$}"))
+}
+
 pub(crate) fn display_re(
     num: RE,
     precision: usize,
     exponent_precision: usize,
     spaces: usize,
 ) -> String {
-    if num.abs() < 1f64 && num != 0f64 {
+    if let Some(text) = non_finite_text(num) {
+        // Callers pad this to their field; never let it reach the digit code,
+        // which would print it as `0.`.
+        return text.to_string();
+    }
+    // COSY's G format switches to the exponent form once the value has more
+    // than `precision` integer digits: 1E16 is 0.1000000000000000E+017.
+    let large = num.abs() >= 10f64.powi(precision as i32);
+    if large || (num.abs() < 1f64 && num != 0f64) {
         // A value just under 0.1 still prints as `0.1000...` with no exponent
         // once it rounds at `precision` decimal places. COSY does that for the
         // beamlet radius ratio.
         let fixed = format!("{:.*}", precision, num.abs());
-        if fixed.as_bytes().get(2).copied() == Some(b'1')
+        let rounds_to_fixed = fixed.as_bytes().get(2).copied() == Some(b'1')
             || fixed
                 .as_bytes()
                 .get(2)
-                .is_some_and(|c| *c != b'0' && fixed.starts_with("0."))
-        {
+                .is_some_and(|c| *c != b'0' && fixed.starts_with("0."));
+        if !large && rounds_to_fixed {
             let digits: String = fixed.chars().skip(2).take(precision).collect();
             let pad = " ".repeat(spaces);
             return if num.is_sign_positive() {
@@ -132,7 +97,8 @@ pub(crate) fn display_re(
         };
         format!(
             "{}{body}{}",
-            if num.is_sign_negative() { "-" } else { " " },
+            // `num < 0.0`, not the sign bit: COSY prints negative zero as 0.
+            if num < 0.0 { "-" } else { " " },
             " ".repeat(spaces),
         )
     }
@@ -155,7 +121,8 @@ pub trait RosyDisplay {
 }
 impl RosyDisplay for &RE {
     fn rosy_display(self) -> String {
-        display_re(*self, 16, 4, 4)
+        // COSY writes a real as 1X,G23.16E3: NaN fills 24 columns.
+        display_non_finite(*self, 24).unwrap_or_else(|| display_re(*self, 16, 4, 4))
     }
 }
 
@@ -174,20 +141,27 @@ impl RosyDisplay for &LO {
 impl RosyDisplay for &CM {
     fn rosy_display(self) -> String {
         // COSY format: (  real     ,  imag     )
-        format!(
-            " ( {}, {})",
-            display_re(self.re, 9, 4, 5),
-            display_re(self.im, 9, 4, 5)
-        )
+        // A NaN or infinity is right-justified in COSY's G17.9E3 field; the
+        // blank after `(` and `,` is that field's first column.
+        let part = |x: f64| display_non_finite(x, 16).unwrap_or_else(|| display_re(x, 9, 4, 5));
+        format!(" ( {}, {})", part(self.re), part(self.im))
     }
 }
 
 impl RosyDisplay for &VE {
     fn rosy_display(self) -> String {
-        self.iter()
-            .map(|x| display_ve_element(*x))
+        // COSY (VEPRI): `(A,250(5(G14.7E3,A):/2X))`, two blanks, then five
+        // elements per line, each followed by a blank.
+        self.chunks(5)
+            .map(|line| {
+                line.iter().fold(String::from("  "), |mut acc, x| {
+                    acc.push_str(&display_ve_element(*x));
+                    acc.push(' ');
+                    acc
+                })
+            })
             .collect::<Vec<String>>()
-            .join("")
+            .join("\n")
     }
 }
 
@@ -213,34 +187,46 @@ impl RosyDisplay for &DA {
             )
         });
 
+        // COSY (DAPRI): '(I6,2X,G22.16,I4,2X,8(2I2,1X))' per term, so the
+        // term number is right-justified in 6 columns ("     9", "    10").
+        let num_vars = get_runtime().map(|rt| rt.config.num_vars).ok();
         let mut output = String::new();
-        output.push_str("I  COEFFICIENT            ORDER EXPONENTS\n");
+        output.push_str("     I  COEFFICIENT            ORDER EXPONENTS\n");
         for (idx, (monomial, coeff)) in sorted.iter().enumerate() {
-            let order = monomial.total_order;
-            let exp_str = {
-                let exps = &monomial.exponents;
-                let nv = get_runtime()
-                    .map(|rt| rt.config.num_vars)
-                    .unwrap_or(exps.len());
-                build_exp_str(exps, nv)
-            };
+            let exps = &monomial.exponents;
+            let exp_str = build_exp_str(exps, num_vars.unwrap_or(exps.len()));
             output.push_str(&format!(
-                "{}  {} {}  {}\n",
+                "{:>6}  {}{:>4}  {}\n",
                 idx + 1,
-                coeff.rosy_display(),
-                format!("{:>3}", order),
+                display_da_coeff(*coeff),
+                monomial.total_order,
                 exp_str.trim_end()
             ));
         }
-
-        let last_line_length = output.lines().last().unwrap_or("").len();
-        output.push_str(&"-".repeat(last_line_length));
+        output.push_str(&da_dash_line(sorted.len(), num_vars.unwrap_or(MAX_VARS)));
         output
-            .lines()
-            .map(|st| format!("     {}", st))
-            .collect::<Vec<String>>()
-            .join("\n")
     }
+}
+
+/// A DA or CD coefficient as COSY writes it: Fortran `G22.16`.
+fn display_da_coeff(c: f64) -> String {
+    fortran_g(c, 22, 16, None)
+}
+
+/// The dash line COSY's DAPRI writes under the last of `terms` terms:
+/// `5 - INT(LOG10(terms))` blanks, then dashes up to column
+/// `35 + INT(2.5 * min(variables, 16) + 0.5)`. So it starts under the last
+/// term's number and has the same length whatever the coefficients are.
+fn da_dash_line(terms: usize, num_vars: usize) -> String {
+    // COSY takes the logarithm in single precision: LOG(FLOAT(IOUT)).
+    let digits = ((terms.max(1) as f32).ln() as f64 / 10f64.ln()) as usize;
+    let blanks = 5usize.saturating_sub(digits);
+    let width = 35 + (num_vars.min(16) as f32 * 2.5 + 0.5) as usize;
+    format!(
+        "{}{}",
+        " ".repeat(blanks),
+        "-".repeat(width.saturating_sub(blanks))
+    )
 }
 
 impl RosyDisplay for &CD {
@@ -289,11 +275,12 @@ impl RosyDisplay for &CD {
                     .unwrap_or(exps.len());
                 build_exp_str(exps, nv)
             };
+            // COSY (CDPRI): '(I6,2(1X,G22.16),I4,2X,5(2I2,1X))'.
             output.push_str(&format!(
-                "     {} {} {} {:>3}  {}\n",
+                "{:>6} {} {}{:>4}  {}\n",
                 idx + 1,
-                real_coeff.rosy_display(),
-                imag_coeff.rosy_display(),
+                display_da_coeff(real_coeff),
+                display_da_coeff(imag_coeff),
                 order,
                 exp_str.trim_end()
             ));
