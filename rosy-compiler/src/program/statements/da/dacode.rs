@@ -1,10 +1,13 @@
 //! # DACODE Statement (DA Monomial Decode)
 //!
-//! Decodes the DA internal monomial numbers to exponent arrays.
-//! The first argument is a parameter vector `[order, num_vars]` (validated against
-//! the current DAINI setup). The second argument is the array length. The third
-//! argument is a 2D RE array where the M-th row receives the exponents of the
-//! M-th monomial (in graded lexicographic order).
+//! Decodes COSY's monomial numbers to exponents.
+//! The first argument is the DA setup `[order, num_vars]` (then the DANOTW
+//! weights, if any), checked against the current DAINI setup as COSY does.
+//! The second argument is the array length (at least the number of
+//! monomials). Element M of the third argument receives the exponents of
+//! COSY's monomial number M: a VE (a RE with one variable), or row M of a
+//! typed 2-D array. The numbering is COSY's, not Rosy's storage order
+//! (see `rosy_lib::taylor::cosy_numbering`).
 //!
 //! ## Syntax
 //!

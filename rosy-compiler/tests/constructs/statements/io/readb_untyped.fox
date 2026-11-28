@@ -1,0 +1,66 @@
+{ READB into a cell that only READB writes takes the kind of the record
+  (rosy-team/rosy#123 finding 2, the part left by the fileio branch). Each
+  COSY record carries its type; Rosy typed such a cell as a real, so
+  reading a vector stopped with "READB: the file holds a VE value, but the
+  variable is RE" (and before the fileio branch read garbage). Records, in
+  order: a vector (first record), a string, a logical, a complex number, a
+  real, a DA, a real into a 10-word cell, a string, a vector read inside a
+  procedure into a global, a vector into Z, which held the real 5 before,
+  and a real (last record) into a one-word cell used in arithmetic (K+1),
+  which stays a typed real, as Y (one word) does.
+  Expected: Intel COSY 10.2, this program run as is (probe fx_misc_rb2),
+  line for line (trailing blanks aside). }
+BEGIN;
+VARIABLE N 1; VARIABLE G 10;
+VARIABLE V 10; VARIABLE S 80; VARIABLE L 1; VARIABLE C 2; VARIABLE X 1; VARIABLE Q 100;
+VARIABLE W 10; VARIABLE T 80; VARIABLE M 2; VARIABLE D 2; VARIABLE Y 1; VARIABLE P 100;
+VARIABLE E 10; VARIABLE R 10; VARIABLE K 1; VARIABLE Z 10;
+PROCEDURE RDG U;
+    READB U G;
+ENDPROCEDURE;
+DAINI 2 1 0 N;
+V := 10&20&30; S := 'hello'; L := LO(1); C := CM(1.5&-2); X := 2.5; Q := 3+DA(1);
+Z := 5; WRITE 6 'Z before' Z;
+OPENFB 23 'readb_untyped_tmp.dat' 'UNKNOWN';
+WRITEB 23 V; WRITEB 23 S; WRITEB 23 L; WRITEB 23 C; WRITEB 23 X; WRITEB 23 Q;
+WRITEB 23 X; WRITEB 23 S; WRITEB 23 V; WRITEB 23 V; WRITEB 23 X;
+CLOSEF 23;
+OPENFB 23 'readb_untyped_tmp.dat' 'OLD';
+READB 23 W; READB 23 T; READB 23 M; READB 23 D; READB 23 Y; READB 23 P;
+READB 23 E; READB 23 R; RDG 23; READB 23 Z; READB 23 K;
+CLOSEF 23;
+WRITE 6 'W' W; WRITE 6 'T' T; WRITE 6 'M' M; WRITE 6 'D' D;
+WRITE 6 'Y' Y Y*2; WRITE 6 'P' P; WRITE 6 'E' E; WRITE 6 'R' R; WRITE 6 'G' G;
+WRITE 6 'Z' Z; WRITE 6 'K' K K+1;
+END;
+
+======= expect
+Z before
+  5.000000000000000
+W
+   10.00000       20.00000       30.00000
+T
+hello
+M
+ TRUE
+D
+ (  1.50000000     , -2.00000000     )
+Y
+  2.500000000000000
+  5.000000000000000
+P
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+E
+  2.500000000000000
+R
+hello
+G
+   10.00000       20.00000       30.00000
+Z
+   10.00000       20.00000       30.00000
+K
+  2.500000000000000
+  3.500000000000000

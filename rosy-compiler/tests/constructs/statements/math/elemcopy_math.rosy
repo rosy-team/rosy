@@ -4,8 +4,7 @@
   Z keeps 11, 12, 13 and RE2 keeps 21, 22, while the plain destinations
   U, V, E and the whole array R (the controls) receive the values.
   Expected values: Intel COSY 10.2 on Metis running the fox section,
-  checked line by line; written in Rosy's layout (COSY adds a leading
-  blank to a real: finding 16). }
+  the same output line for line (up to trailing blanks). }
 BEGIN;
     DAINI 3 2 0 0;
     VARIABLE (RE 3) Z;
@@ -44,21 +43,21 @@ END;
 
 ======= expect
 lsline
- 2.000000000000000
- 1.000000000000000
+  2.000000000000000
+  1.000000000000000
 ldet linv
- 5.000000000000000
- 0.000000000000000
+  5.000000000000000
+  0.000000000000000
  0.6000000000000000
 elems
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
 polval
- 3.000000000000000
+  3.000000000000000
 polval elem
- 21.00000000000000
- 22.00000000000000
+  21.00000000000000
+  22.00000000000000
 
 ======= fox
 BEGIN;

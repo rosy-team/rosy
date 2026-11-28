@@ -1019,53 +1019,8 @@ impl RosyFromBinary for num_complex::Complex64 {
     }
 }
 
-/// The exponent vectors of all monomials of order `<= order` in `nvars`
-/// variables, in COSY's numbering (monomial number k is entry k-1).
-///
-/// Decoded from DAs written by Intel COSY 10.2 with every coefficient
-/// distinct (DAINI (2,5), (3,4), (3,6), (3,8), (4,2), (4,3), (4,7)): the
-/// variables are split into a first half of (nvars+1)/2 and a second half.
-/// The outer loop runs over the second half's monomials, the inner one over
-/// the first half's monomials with order <= order - (outer order); within
-/// a half, monomials go by increasing order, and within one order by
-/// increasing exponent of the half's last variable, then the one before it,
-/// and so on. (Rosy's own order is graded over all variables, finding 37.)
-pub fn cosy_monomials(order: u32, nvars: usize) -> Vec<Vec<u8>> {
-    /// Exponent vectors of length `v` with sum `d`, last exponent slowest.
-    fn of_degree(v: usize, d: u32, out: &mut Vec<Vec<u8>>) {
-        if v == 0 {
-            if d == 0 {
-                out.push(Vec::new());
-            }
-            return;
-        }
-        for last in 0..=d {
-            let mut heads = Vec::new();
-            of_degree(v - 1, d - last, &mut heads);
-            for mut h in heads {
-                h.push(last as u8);
-                out.push(h);
-            }
-        }
-    }
-    fn half(v: usize, max: u32) -> Vec<Vec<u8>> {
-        let mut out = Vec::new();
-        for d in 0..=max {
-            of_degree(v, d, &mut out);
-        }
-        out
-    }
-    let first = nvars.div_ceil(2);
-    let mut out = Vec::new();
-    for outer in half(nvars - first, order) {
-        let used: u32 = outer.iter().map(|&e| e as u32).sum();
-        for mut inner in half(first, order - used) {
-            inner.extend_from_slice(&outer);
-            out.push(inner);
-        }
-    }
-    out
-}
+/// COSY's monomial numbering (shared with DACODE and WRITEM/READM).
+pub use crate::taylor::cosy_numbering::cosy_monomials;
 
 thread_local! {
     /// (order, nvars) -> exponents -> COSY monomial number (from 1).
@@ -1525,58 +1480,6 @@ mod tests {
         assert!(format!("{err:#}").contains("holds a RE value"), "{err:#}");
         assert!(bool::from_binary(&COSY_RE_1_5).is_err());
         let _ = std::fs::remove_file(&path);
-    }
-
-    /// COSY's monomial numbers, from DAs COSY wrote with every coefficient
-    /// distinct (see `cosy_monomials`).
-    #[test]
-    fn cosy_monomial_numbering() {
-        let m33 = cosy_monomials(3, 3);
-        assert_eq!(m33.len(), 20);
-        for (k, e) in [
-            (1, [0, 0, 0]),
-            (2, [1, 0, 0]),
-            (5, [1, 1, 0]),
-            (13, [0, 1, 1]),
-            (20, [0, 0, 3]),
-        ] {
-            assert_eq!(m33[k - 1], e, "DAINI 3 3, number {k}");
-        }
-        // DAINI 3 2 (finding 37's DACODE order): (0,0) (1,0) (2,0) (3,0) (0,1) ...
-        let m32: Vec<Vec<u8>> = cosy_monomials(3, 2);
-        let want: Vec<Vec<u8>> = [
-            [0, 0],
-            [1, 0],
-            [2, 0],
-            [3, 0],
-            [0, 1],
-            [1, 1],
-            [2, 1],
-            [0, 2],
-            [1, 2],
-            [0, 3],
-        ]
-        .iter()
-        .map(|e| e.to_vec())
-        .collect();
-        assert_eq!(m32, want);
-        // DAINI 3 8: number 11 is x3^2, 12 is x1 x4, 36 is x5.
-        let m38 = cosy_monomials(3, 8);
-        assert_eq!(m38.len(), 165);
-        assert_eq!(m38[10], [0, 0, 2, 0, 0, 0, 0, 0]);
-        assert_eq!(m38[11], [1, 0, 0, 1, 0, 0, 0, 0]);
-        assert_eq!(m38[35], [0, 0, 0, 0, 1, 0, 0, 0]);
-        // DAINI 2 5: number 8 is x1 x3, 19 is x4^2.
-        let m25 = cosy_monomials(2, 5);
-        assert_eq!(m25.len(), 21);
-        assert_eq!(m25[7], [1, 0, 1, 0, 0]);
-        assert_eq!(m25[18], [0, 0, 0, 2, 0]);
-        // Every monomial exactly once.
-        let mut sorted = cosy_monomials(4, 7);
-        assert_eq!(sorted.len(), 330);
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(sorted.len(), 330);
     }
 
     // ---- Checks added after a mutation review of this file -------------

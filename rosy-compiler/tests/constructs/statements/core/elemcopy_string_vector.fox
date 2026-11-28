@@ -7,9 +7,8 @@
   leave every element as it was. Each procedure is first run on a plain
   variable (the control), which must receive the value. Rosy did not
   compile such a call (it generated `rosy_get(...) = ...`, E0070).
-  Expected values: Intel COSY 10.2 on Metis running this program, checked
-  line by line; written in Rosy's layout (COSY adds a leading blank to a
-  real and pads TRUE/FALSE and vector entries: finding 16). }
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
 BEGIN;
 VARIABLE Z 1 4; VARIABLE M 1 2 3; VARIABLE S 80 3; VARIABLE V 10; VARIABLE U 10 2;
 VARIABLE W 1; VARIABLE LW 1; VARIABLE T 80; VARIABLE I 1; VARIABLE J 1; VARIABLE X 10;
@@ -43,20 +42,20 @@ END;
 
 ======= expect
 stcre scalar
- 5.000000000000000
+  5.000000000000000
 stcre elems
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
- 14.00000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+  14.00000000000000
 velget scalar
- 3.000000000000000
+  3.000000000000000
 velget elems
- 11.00000000000000
- 14.00000000000000
- 23.00000000000000
- 1.000000000000000
- 13.00000000000000
+  11.00000000000000
+  14.00000000000000
+  23.00000000000000
+  1.000000000000000
+  13.00000000000000
 recst scalar
   3.5
 recst elems
@@ -70,20 +69,20 @@ AB
 CD
 EF
 velset scalar
-   1.000000       20.00000       3.000000      
+   1.000000       20.00000       3.000000
 velset elems
-   4.000000       5.000000       6.000000      
-   7.000000       8.000000       9.000000      
+   4.000000       5.000000       6.000000
+   7.000000       8.000000       9.000000
 vedot scalar
- 410.0000000000000
+  410.0000000000000
 vedot elem
- 13.00000000000000
+  13.00000000000000
 veunit scalar
-  0.4938648E-001 0.9877296      0.1481594      
+  0.4938648E-001 0.9877296      0.1481594
 veunit elem
-   7.000000       8.000000       9.000000      
+   7.000000       8.000000       9.000000
 ltrue scalar
-TRUE
+ TRUE
 ltrue elems
- 11.00000000000000
- 12.00000000000000
+  11.00000000000000
+  12.00000000000000

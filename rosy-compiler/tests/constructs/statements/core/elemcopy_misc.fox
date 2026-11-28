@@ -3,9 +3,8 @@
   passes the element as a copy, so Z(1)..Z(9) keep 11..19 whatever the
   procedure computes (timings and random numbers included). The plain
   destinations W and E (the controls) receive the values.
-  Expected values: Intel COSY 10.2 on Metis running this program, checked
-  line by line; written in Rosy's layout (COSY adds a leading blank to a
-  real: finding 16). }
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
 BEGIN;
 VARIABLE Z 1 9; VARIABLE M 1 2 2; VARIABLE INV 1 2 2; VARIABLE XS 1 4; VARIABLE YS 1 4;
 VARIABLE W 1; VARIABLE E 1; VARIABLE A 1; VARIABLE B 1; VARIABLE I 1;
@@ -24,19 +23,19 @@ END;
 
 ======= expect
 ldet scalar
- 5.000000000000000
+  5.000000000000000
 linv scalar
- 0.000000000000000
+  0.000000000000000
  0.6000000000000000
 pnpro scalar
- 1.000000000000000
+  1.000000000000000
 elems
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
- 14.00000000000000
- 15.00000000000000
- 16.00000000000000
- 17.00000000000000
- 18.00000000000000
- 19.00000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+  14.00000000000000
+  15.00000000000000
+  16.00000000000000
+  17.00000000000000
+  18.00000000000000
+  19.00000000000000

@@ -24,10 +24,19 @@ impl RosyERF for RE {
     }
 }
 
+/// ERF of a cell: a real stays a real and a DA stays a DA (COSY takes
+/// only these two). Reading the cell as a real reduced a DA to the ERF of
+/// its constant part (rosy-team/rosy#123 finding 60).
 impl RosyERF for crate::RosyValue {
-    type Output = RE;
+    type Output = crate::RosyValue;
     fn rosy_erf(&self) -> anyhow::Result<Self::Output> {
-        self.as_f64().rosy_erf()
+        use crate::RosyValue;
+        match self {
+            RosyValue::RE(x) => Ok(RosyValue::RE(x.rosy_erf()?)),
+            RosyValue::DA(d) => Ok(RosyValue::DA(d.rosy_erf()?)),
+            RosyValue::Arr(items) if items.len() == 1 => items[0].rosy_erf(),
+            other => anyhow::bail!("ERF not defined for {}", other.kind_name()),
+        }
     }
 }
 

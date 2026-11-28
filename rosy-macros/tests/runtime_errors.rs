@@ -327,3 +327,361 @@ fn element_output_past_end_dynamic() {
         "BEGIN; VARIABLE Z 1 4; VARIABLE I 1; I := 4; STCRE '1' Z(I); STCRE '1' Z(I+1); END;"
     );
 }
+
+// ---- DA|r / CD|r with a negative exponent (finding 59) ------------------
+// COSY's DAPIC rounds each exponent with NINT and stops on one below zero:
+// `$$$ ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN` (Intel COSY 10.2, probes
+// fx_dynrt_dapicneg1..4). -0.4999 rounds to 0 and reads the constant part:
+// that control is in the construct case extract_da_exponent.
+
+/// COSY: `F|(-0.4999)` is fine, then `F|(-0.5)` stops (probe fx_dynrt_dapicneg1).
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn da_extract_negative_half() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE F 100; DAINI 3 2 0 N; F := 10+DA(1)+5*DA(2); \
+         WRITE 6 F|(-0.5); END;"
+    );
+}
+
+/// The same through a variable on the dynamic path (probe fx_dynrt_dapicneg4).
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn da_extract_negative_half_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE F 100; VARIABLE B 1; DAINI 3 2 0 N; \
+         F := 10+DA(1)+5*DA(2); B := 0-0.5; WRITE 6 F|B; END;"
+    );
+}
+
+/// A vector index with one negative exponent (probe fx_dynrt_dapicneg2).
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn da_extract_negative_vector_exponent() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE F 100; DAINI 3 2 0 N; F := 10+DA(1)+5*DA(2); \
+         WRITE 6 F|(1&-0.6); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn da_extract_negative_vector_exponent_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE F 100; DAINI 3 2 0 N; F := 10+DA(1)+5*DA(2); \
+         WRITE 6 F|(1&-0.6); END;"
+    );
+}
+
+/// A CD (probe fx_dynrt_dapicneg3: `Z|1` prints, `Z|(-1)` stops).
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn cd_extract_negative_exponent() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
+         WRITE 6 Z|(-1); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn cd_extract_negative_exponent_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
+         WRITE 6 Z|(-1); END;"
+    );
+}
+
+/// A CD with a vector index: DAPIC checks every exponent before it looks at
+/// the type of the series (`mpi_dafox.f`, SUBROUTINE DAPIC), so this stops too.
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn cd_extract_negative_vector_exponent() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
+         WRITE 6 Z|(0&-1.5); END;"
+    );
+}
+
+// ---- COSY's DADER, DASCL, DASGN, DANORO, DANORS (finding 36) ------------
+// Each message is Intel COSY 10.2's for the same program (probes
+// fx_daforms_der.fox, fx_daforms_scl.fox, fx_daforms_sgn.fox,
+// fx_daforms_nor.fox and fx_daforms_e1..e6.fox). F = 1 + x1, nv = 3.
+
+/// COSY: `$$$ ERROR IN DADER, VARIABLE NUMBER IS 0` (0.4 rounds to 0).
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DADER, VARIABLE NUMBER IS 0")]
+fn dader_cosy_variable_zero() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; DAINI 4 3 0 NM;
+         F := 1 + DA(1); DADER 0.4 F G; WRITE 6 G; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DADER, VARIABLE NUMBER IS 0")]
+fn dader_cosy_variable_zero_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; DAINI 4 3 0 NM;
+         F := 1 + DA(1); DADER -0.4 F G; WRITE 6 G; END;"
+    );
+}
+
+/// The control next to it: -0.6 rounds to -1, which means x1.
+#[test]
+fn dader_cosy_variable_minus_point_six() {
+    let out = rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; DAINI 4 3 0 NM;
+         F := 1 + 2*DA(1); DADER -0.6 F G; WRITE 6 CONS(G); END;"
+    );
+    assert_eq!(out.trim(), "2.000000000000000");
+}
+
+/// COSY: `$$$ ERROR IN DASCL, VARIABLE IS OUT OF RANGE / VARIABLE INDEX,
+/// BOUND = 4 , 3`.
+#[test]
+#[should_panic(
+    expected = "$$$ ERROR IN DASCL, VARIABLE IS OUT OF RANGE\n    VARIABLE INDEX, BOUND = 4, 3"
+)]
+fn dascl_cosy_variable_above_nv() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; DAINI 4 3 0 NM;
+         F := 1 + DA(1); DASCL F 3.5 2 G; WRITE 6 G; END;"
+    );
+}
+
+/// COSY: `... VARIABLE INDEX, BOUND = 0 , 3`.
+#[test]
+#[should_panic(expected = "VARIABLE INDEX, BOUND = 0, 3")]
+fn dascl_cosy_variable_zero_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; DAINI 4 3 0 NM;
+         F := 1 + DA(1); DASCL F 0 2 G; WRITE 6 G; END;"
+    );
+}
+
+/// COSY: `$$$ ERROR, VARIABLE 23 HAS WRONG TYPE: CD`.
+#[test]
+#[should_panic(expected = "HAS WRONG TYPE: CD")]
+fn dascl_cosy_cd_input() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; DAINI 4 3 0 NM;
+         G := CD(1); DASCL G 1 2 F; WRITE 6 F; END;"
+    );
+}
+
+/// COSY: `$$$ ERROR, VARIABLE 31 HAS WRONG TYPE: RE`.
+#[test]
+#[should_panic(expected = "HAS WRONG TYPE: RE")]
+fn dasgn_cosy_real_input() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE X 1; VARIABLE C 1 6; VARIABLE G 200;
+         DAINI 4 3 0 NM; X := 3; DASGN X 1 C G; WRITE 6 G; END;"
+    );
+}
+
+/// COSY: `$$$ ERROR IN DASGN, 2ND ARGUMENT > DA DIMENSION NVMAX 3`.
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DASGN, 2ND ARGUMENT > DA DIMENSION NVMAX 3")]
+fn dasgn_cosy_count_above_nv() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE S 1 4; VARIABLE G 200;
+         DAINI 4 3 0 NM; F := 1 + DA(1); DASGN F 3.5 S G; WRITE 6 G; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DASGN, 2ND ARGUMENT > DA DIMENSION NVMAX 3")]
+fn dasgn_cosy_count_above_nv_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE S 1 4; VARIABLE G 200;
+         DAINI 4 3 0 NM; F := 1 + DA(1); DASGN F 4 S G; WRITE 6 G; END;"
+    );
+}
+
+/// S shorter than n: COSY writes past the array; Rosy stops.
+#[test]
+#[should_panic(expected = "ARRAY INDEX OUT OF BOUND: index 3, bound 2")]
+fn dasgn_cosy_sign_array_too_short() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE S 1 2; VARIABLE G 200;
+         DAINI 4 3 0 NM; F := 1 + DA(1); DASGN F 3 S G; WRITE 6 G; END;"
+    );
+}
+
+/// COSY: `$$$ ERROR IN DANORO, 4TH ARGUMENT IS NOT ARRAY.`
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DANORO, 4TH ARGUMENT IS NOT ARRAY.")]
+fn danoro_cosy_norms_not_array() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE X 1; VARIABLE N 1;
+         DAINI 4 3 0 NM; F := 1 + DA(1); DANORO F 1 6 X N; WRITE 6 N; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DANORO, 4TH ARGUMENT IS NOT ARRAY.")]
+fn danoro_cosy_norms_not_array_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE X 1; VARIABLE N 1;
+         DAINI 4 3 0 NM; F := 1 + DA(1); DANORO F 1 6 X N; WRITE 6 N; END;"
+    );
+}
+
+/// COSY: `$$$ ERROR IN DANORS, VARIABLE IS OUT OF RANGE / VARIABLE INDEX,
+/// BOUND = -1 , 3`.
+#[test]
+#[should_panic(
+    expected = "$$$ ERROR IN DANORS, VARIABLE IS OUT OF RANGE\n    VARIABLE INDEX, BOUND = -1, 3"
+)]
+fn danors_cosy_variable_negative() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE C 1 6; VARIABLE N 1;
+         DAINI 4 3 0 NM; F := 1 + DA(1); DANORS F -1 6 C N; WRITE 6 N; END;"
+    );
+}
+
+/// COSY: `... VARIABLE INDEX, BOUND = 4 , 3` (i = 0 is allowed; 4 is not).
+#[test]
+#[should_panic(
+    expected = "$$$ ERROR IN DANORO, VARIABLE IS OUT OF RANGE\n    VARIABLE INDEX, BOUND = 4, 3"
+)]
+fn danoro_cosy_variable_above_nv() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE C 1 6; VARIABLE N 1;
+         DAINI 4 3 0 NM; F := 1 + DA(1); DANORO F 4 6 C N; WRITE 6 N; END;"
+    );
+}
+
+/// COSY: `$$$ ERROR IN DANORS, 3RD ARGUMENT < (HIGHEST POWER)+1 = 5`
+/// (3x1^4 - x1x2 + 2x1 has x1 power 4; m = 2.6 rounds to 3).
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DANORS, 3RD ARGUMENT < (HIGHEST POWER)+1 = 5")]
+fn danors_cosy_size_below_highest_power() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE C 1 6; VARIABLE N 1;
+         DAINI 4 3 0 NM;
+         F := 3*DA(1)*DA(1)*DA(1)*DA(1) - DA(1)*DA(2) + 2*DA(1);
+         DANORS F 1 4.4 C N; WRITE 6 N; END;"
+    );
+}
+
+/// The control: m = 4.6 rounds to 5 = N+1.
+#[test]
+fn danors_cosy_size_exactly_highest_power_plus_one() {
+    let out = rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE C 1 6; VARIABLE N 1;
+         DAINI 4 3 0 NM;
+         F := 3*DA(1)*DA(1)*DA(1)*DA(1) - DA(1)*DA(2) + 2*DA(1);
+         DANORS F 1 4.6 C N; WRITE 6 N C(2) C(5); END;"
+    );
+    assert_eq!(
+        out.lines().map(str::trim).collect::<Vec<_>>(),
+        [
+            "4.000000000000000",
+            "3.000000000000000",
+            "3.000000000000000"
+        ]
+    );
+}
+
+/// A vector is not an array either: COSY stops with the same message
+/// (probe fx_daforms_e7.fox). Typed only: in an untyped cell a vector is
+/// stored as an array of reals, so the dynamic path cannot tell them apart.
+#[test]
+#[should_panic(expected = "$$$ ERROR IN DANORO, 4TH ARGUMENT IS NOT ARRAY.")]
+fn danoro_cosy_norms_vector() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE V 10; VARIABLE N 1;
+         DAINI 4 3 0 NM; F := 1 + DA(1); V := 7&8&9; DANORO F 1 6 V N; WRITE 6 N; END;"
+    );
+}
+
+/// DASGN with a vector or a real as S: COSY writes the signs into the
+/// variables declared after it (probes fx_daforms_e8.fox, e9.fox: with
+/// `VARIABLE V 10; VARIABLE N 1; VARIABLE X 1`, N and X became -1). Rosy
+/// cannot do that and stops.
+#[test]
+#[should_panic(
+    expected = "$$$ ERROR IN DASGN, 3RD ARGUMENT IS NOT AN ARRAY OF 2 ELEMENTS (a VE is not an array"
+)]
+fn dasgn_cosy_signs_vector() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE V 10;
+         DAINI 4 3 0 NM; F := 1 - DA(1) - DA(2); V := 7&8&9; DASGN F 2 V G; WRITE 6 G; END;"
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "$$$ ERROR IN DASGN, 3RD ARGUMENT IS NOT AN ARRAY OF 1 ELEMENTS (a RE is not an array"
+)]
+fn dasgn_cosy_signs_real() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE X 1;
+         DAINI 4 3 0 NM; F := 1 - DA(1) - DA(2); X := 5; DASGN F 1 X G; WRITE 6 G; END;"
+    );
+}
+
+/// The control: with n = 0 COSY writes no sign, so a real S is fine and G
+/// is a copy of F (1 - x1 - x2), X keeps 5.
+#[test]
+fn dasgn_cosy_signs_real_count_zero() {
+    let out = rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE X 1;
+         DAINI 4 3 0 NM; F := 1 - DA(1) - DA(2); X := 5; DASGN F 0 X G;
+         WRITE 6 X CONS(G) G; END;"
+    );
+    let lines: Vec<&str> = out.lines().map(str::trim).collect();
+    assert_eq!(lines[0..2], ["5.000000000000000", "1.000000000000000"]);
+    assert!(out.contains("-1.000000000000000       1   1 0  0"), "{out}");
+    assert!(out.contains("-1.000000000000000       1   0 1  0"), "{out}");
+}
+
+/// S exactly n long is enough (the bound check is not off by one).
+#[test]
+fn dasgn_cosy_signs_exact_length() {
+    let out = rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE S 1 2;
+         DAINI 4 3 0 NM; F := 1 - DA(1) + DA(2); DASGN F 2 S G; WRITE 6 S(1) S(2); END;"
+    );
+    assert_eq!(
+        out.lines().map(str::trim).collect::<Vec<_>>(),
+        ["-1.000000000000000", "1.000000000000000"]
+    );
+}

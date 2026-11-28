@@ -4,8 +4,7 @@
   so the caller's Z keeps 11..14 inside and after the procedure, while
   the plain argument K (the control) gets 3 and passes it back to W.
   Expected values: Intel COSY 10.2 on Metis running the fox section,
-  checked line by line; written in Rosy's layout (COSY adds a leading
-  blank to a real and pads TRUE/FALSE and vector entries: finding 16). }
+  the same output line for line (up to trailing blanks). }
 BEGIN;
     VARIABLE (RE 4) Z;
     VARIABLE (VE) V;
@@ -26,17 +25,17 @@ END;
 
 ======= expect
 inside
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
- 14.00000000000000
- 3.000000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+  14.00000000000000
+  3.000000000000000
 after
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
- 14.00000000000000
- 3.000000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+  14.00000000000000
+  3.000000000000000
 
 ======= fox
 BEGIN;

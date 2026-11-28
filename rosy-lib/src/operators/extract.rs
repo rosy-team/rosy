@@ -166,6 +166,39 @@ impl RosyExtract<&VE> for &VE {
     }
 }
 
+/// The monomial `DA|r` / `DA|(e1&e2&...)` names, as COSY's DAPIC reads it:
+/// each exponent is rounded to the nearest integer (Fortran NINT, halves away
+/// from zero, so `F|1.5` is the x1^2 coefficient and `F|0.6` the x1 one), and
+/// a negative one stops the program (`$$$ ERROR IN DAPIC, NEGATIVE EXPONENT IS
+/// GIVEN`). `None` means a total order no series can hold, whose coefficient
+/// is zero (COSY: above the DAINI order). Rosy used to truncate (`as u8`), so
+/// `F|1.7` read x1 and a negative exponent read the constant part.
+fn dapic_monomial(index: &[f64]) -> Result<Option<Monomial>> {
+    let mut exponents = [0u8; crate::taylor::MAX_VARS];
+    let mut total = 0u64;
+    for (i, &e) in index.iter().enumerate() {
+        let e = e.round();
+        // NaN too: Intel's NINT gives a negative integer for it.
+        if !(e >= 0.0) {
+            bail!(
+                "$$$ ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN (exponent {})",
+                index[i]
+            );
+        }
+        // Saturates for huge values; the total below catches them.
+        let e = e as u64;
+        total = total.saturating_add(e);
+        if let Some(slot) = exponents.get_mut(i) {
+            *slot = e.min(u8::MAX as u64) as u8;
+        }
+    }
+    // A total past 255 is past any order, and its exponents don't fit a u8.
+    if total > u8::MAX as u64 {
+        return Ok(None);
+    }
+    Ok(Some(Monomial::new(exponents)))
+}
+
 // DA | RE -> RE (extract 1D DA coefficient for supplied exponent)
 //
 // COSY semantics: the RE value is the exponent of the first variable.
@@ -175,11 +208,10 @@ impl RosyExtract<&RE> for &DA {
     type Output = RE;
 
     fn rosy_extract(self, index: &RE) -> Result<Self::Output> {
-        let exp = *index as u8;
-        let mut exponents = [0u8; crate::taylor::MAX_VARS];
-        exponents[0] = exp;
-        let monomial = Monomial::new(exponents);
-        Ok(self.get_coeff(&monomial))
+        Ok(match dapic_monomial(std::slice::from_ref(index))? {
+            Some(monomial) => self.get_coeff(&monomial),
+            None => Default::default(),
+        })
     }
 }
 
@@ -197,12 +229,10 @@ impl RosyExtract<&VE> for &DA {
                 config.num_vars
             );
         }
-        let mut exponents = [0u8; crate::taylor::MAX_VARS];
-        for (i, &val) in index.iter().enumerate() {
-            exponents[i] = val as u8;
-        }
-        let monomial = Monomial::new(exponents);
-        Ok(self.get_coeff(&monomial))
+        Ok(match dapic_monomial(index)? {
+            Some(monomial) => self.get_coeff(&monomial),
+            None => Default::default(),
+        })
     }
 }
 
@@ -215,11 +245,10 @@ impl RosyExtract<&RE> for &CD {
     type Output = CM;
 
     fn rosy_extract(self, index: &RE) -> Result<Self::Output> {
-        let exp = *index as u8;
-        let mut exponents = [0u8; crate::taylor::MAX_VARS];
-        exponents[0] = exp;
-        let monomial = Monomial::new(exponents);
-        Ok(self.get_coeff(&monomial))
+        Ok(match dapic_monomial(std::slice::from_ref(index))? {
+            Some(monomial) => self.get_coeff(&monomial),
+            None => Default::default(),
+        })
     }
 }
 
@@ -237,11 +266,42 @@ impl RosyExtract<&VE> for &CD {
                 config.num_vars
             );
         }
-        let mut exponents = [0u8; crate::taylor::MAX_VARS];
-        for (i, &val) in index.iter().enumerate() {
-            exponents[i] = val as u8;
+        Ok(match dapic_monomial(index)? {
+            Some(monomial) => self.get_coeff(&monomial),
+            None => Default::default(),
+        })
+    }
+}
+
+/// rosy-team/rosy#123 finding 59, the edge of the u8 exponents: with DAINI
+/// order 255 in one variable, x^255 is a real monomial and F|255 reads its
+/// coefficient; 254.5 rounds to 255; 255.4999 too; 256 is past any order.
+/// COSY can't take this order (LNO = 99), so the values are by hand:
+/// F = 7 + 3 x^255.
+#[cfg(test)]
+mod dapic_order_255 {
+    use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn exponent_255_is_read_and_256_is_zero() {
+        crate::taylor::config::cleanup_taylor();
+        crate::taylor::config::init_taylor(255, 1).unwrap();
+        let mut f = DA::constant(7.0);
+        let mut e = [0u8; crate::taylor::MAX_VARS];
+        e[0] = 255;
+        f.set_coeff(Monomial::new(e), 3.0);
+        for (r, want) in [
+            (255.0, 3.0),
+            (254.5, 3.0),
+            (255.4999, 3.0),
+            (256.0, 0.0),
+            (0.0, 7.0),
+        ] {
+            assert_eq!(RosyExtract::rosy_extract(&f, &r).unwrap(), want, "F|{r}");
         }
-        let monomial = Monomial::new(exponents);
-        Ok(self.get_coeff(&monomial))
+        assert_eq!(RosyExtract::rosy_extract(&f, &vec![255.0]).unwrap(), 3.0);
+        assert_eq!(RosyExtract::rosy_extract(&f, &vec![256.0]).unwrap(), 0.0);
+        crate::taylor::config::cleanup_taylor();
     }
 }

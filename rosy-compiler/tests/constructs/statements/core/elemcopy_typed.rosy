@@ -7,8 +7,7 @@
   controls) receive the results. The fox section is the same program on
   untyped COSY arrays.
   Expected values: Intel COSY 10.2 on Metis running the fox section,
-  checked line by line; written in Rosy's layout (COSY adds a leading
-  blank to a real and pads TRUE/FALSE and vector entries: finding 16). }
+  the same output line for line (up to trailing blanks). }
 BEGIN;
     VARIABLE (RE 4) Z;
     VARIABLE (RE 2 3) M;
@@ -66,25 +65,25 @@ END;
 
 ======= expect
 stcre
- 5.000000000000000
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
+  5.000000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
 velget
- 3.000000000000000
- 23.00000000000000
- 1.000000000000000
+  3.000000000000000
+  23.00000000000000
+  1.000000000000000
 strings
   3.5
 AB
 CD
 vectors
-   1.000000       20.00000       3.000000      
-   4.000000       5.000000      
-   7.000000       8.000000      
+   1.000000       20.00000       3.000000
+   4.000000       5.000000
+   7.000000       8.000000
 dapee
- 3.000000000000000
- 14.00000000000000
+  3.000000000000000
+  14.00000000000000
 daplu
      I  COEFFICIENT            ORDER EXPONENTS
      1   17.00000000000000       0   0 0
@@ -95,17 +94,17 @@ daplu
      2   1.000000000000000       1   1 0
      -----------------------------------
 ltrue
-TRUE
-FALSE
+ TRUE
+ FALSE
 imunit
  (  0.00000000     ,  1.00000000     )
  (  2.00000000     ,  2.00000000     )
 procedure
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
- 14.00000000000000
- 3.000000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+  14.00000000000000
+  3.000000000000000
 
 ======= fox
 BEGIN;

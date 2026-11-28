@@ -20,7 +20,8 @@ use crate::transpile::{
 };
 use anyhow::{Error, Result, anyhow};
 
-/// Shared emit path for `ST(expr)` — used by the intrinsic and by `WRITE`.
+/// `WRITE`'s text of one argument: `RosyST::rosy_write_text`, which is
+/// `ST`-like text except that a real gets COSY's 24-column WRITE field.
 pub fn string_convert_transpile_helper(
     expr: &Expr,
     context: &mut TranspilationInputContext,
@@ -37,7 +38,7 @@ pub fn string_convert_transpile_helper(
             .collect::<Vec<Error>>()
     })?;
 
-    let serialization = format!("RosyST::rosy_to_string({})", inner_output.as_ref());
+    let serialization = format!("RosyST::rosy_write_text({})", inner_output.as_ref());
     Ok(TranspilationOutput {
         serialization,
         requested_variables: inner_output.requested_variables,

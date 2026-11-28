@@ -1,0 +1,112 @@
+{ ERF, ISRT3, NORM and RE() of an untyped cell (X changes kind, so it is
+  an ANY cell typed and dynamic; so is the procedure argument G) give what
+  they give on a typed value (rosy-team/rosy#123 finding 60). The dynamic
+  path read the cell as one real or one vector: ERF(0.5+x) gave the real
+  0.5205 (should be 0.5205 + 0.87878x - 0.43939x^2), ISRT3 of the real 1
+  gave a one-element vector and ISRT3(1+x) a vector 1 (should be
+  1 - 1.5x + 1.875x^2), RE(1&2&4) gave the first entry 1 (should be the
+  average 2.3333). NORM of a DA/CD cell was already right here; it stays
+  as a check (max norm: 3, 4 for 0.5-4x^2, 3 for CD 0.5+3x, 5 for 5i+3x;
+  the sum of absolute values 7 and 8 for vectors). T1 is the typed DA,
+  the control. C1: CM() and LO() (of 1 and of 0) of a cell didn't
+  compile (the result was unwrapped as if it were a cell). Expected:
+  Intel COSY 10.2 for this program (probe fx_dynrt_dynintr), with COSY's
+  warnings "$$$ WARNING IN REERF / DAERF, THIS ROUTINE IS UNDER
+  DEVELOPMENT" left out; the CM line keeps Rosy's spacing inside the
+  parentheses (a known format difference, finding 16); every other line
+  is COSY's text (probe l_cell_series_intrinsics.fox, Nov 27 2026).
+  ERF is taken at +-0.5 and ISRT3 of a series at 1 and 4 on purpose: COSY's
+  ERF(1) is 0.8427006897 against the true 0.8427007929, and at 0.5 Rosy's
+  ISRT3 slope differs from COSY's in the last digit, both unrelated. }
+BEGIN;
+VARIABLE NM 1; VARIABLE X 200; VARIABLE D 100;
+PROCEDURE SHOW G H; WRITE 6 ERF(G) ISRT3(H); ENDPROCEDURE;
+DAINI 2 1 0 NM;
+X := 0.5; WRITE 6 'E1' ERF(X);
+X := 0.5+DA(1); WRITE 6 'E2' ERF(X);
+X := 0-0.5+DA(1); WRITE 6 'E3' ERF(X);
+X := 1; WRITE 6 'I1' ISRT3(X);
+X := 0.25; WRITE 6 ISRT3(X);
+X := 1+DA(1); WRITE 6 'I2' ISRT3(X);
+X := 0.25&4; WRITE 6 'I3' ISRT3(X);
+X := 0.5+3*DA(1); WRITE 6 'N1' NORM(X);
+X := 0.5-4*DA(1)*DA(1); WRITE 6 NORM(X);
+X := 0.5+3*CD(1); WRITE 6 'N2' NORM(X);
+X := CM(0&5)+3*CD(1); WRITE 6 NORM(X);
+X := 1&2&4; WRITE 6 'R1' RE(X) NORM(X);
+X := 3&0-5; WRITE 6 RE(X) NORM(X);
+X := 7; WRITE 6 RE(X);
+X := 0.5; WRITE 6 'C1' CM(X); X := 3&4; WRITE 6 CM(X) VE(X); X := 1; WRITE 6 LO(X); X := 0; WRITE 6 LO(X);
+SHOW 0.25 0.25; SHOW 0.5+DA(1) 4+DA(1);
+D := 0.5+DA(1); WRITE 6 'T1' ERF(D) NORM(D);
+D := 4+DA(1); WRITE 6 ISRT3(D);
+END;
+
+======= expect
+E1
+ 0.5204998778130465
+E2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.5204998778130465       0   0
+     2  0.8787825789354448       1   1
+     3  -.4393912894677224       2   2
+     ---------------------------------
+E3
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  -.5204998778130465       0   0
+     2  0.8787825789354448       1   1
+     3  0.4393912894677224       2   2
+     ---------------------------------
+I1
+  1.000000000000000
+  8.000000000000000
+I2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2  -1.500000000000000       1   1
+     3   1.875000000000000       2   2
+     ---------------------------------
+I3
+   8.000000      0.1250000
+N1
+  3.000000000000000
+  4.000000000000000
+N2
+  3.000000000000000
+  5.000000000000000
+R1
+  2.333333333333333
+  7.000000000000000
+ -1.000000000000000
+  8.000000000000000
+  7.000000000000000
+C1
+ (  0.500000000     ,  0.00000000     )
+ (  3.00000000     ,  4.00000000     )
+   3.000000       4.000000
+ TRUE
+ FALSE
+ 0.2763263901682370
+  8.000000000000000
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.5204998778130465       0   0
+     2  0.8787825789354448       1   1
+     3  -.4393912894677224       2   2
+     ---------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.1250000000000000       0   0
+     2  -.4687500000000000E-01   1   1
+     3  0.1464843750000000E-01   2   2
+     ---------------------------------
+T1
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.5204998778130465       0   0
+     2  0.8787825789354448       1   1
+     3  -.4393912894677224       2   2
+     ---------------------------------
+  1.000000000000000
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.1250000000000000       0   0
+     2  -.4687500000000000E-01   1   1
+     3  0.1464843750000000E-01   2   2
+     ---------------------------------

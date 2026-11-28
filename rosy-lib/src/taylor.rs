@@ -5,6 +5,7 @@
 
 pub mod compose;
 pub mod config;
+pub mod cosy_numbering;
 pub mod da;
 pub mod horner;
 pub mod monomial;

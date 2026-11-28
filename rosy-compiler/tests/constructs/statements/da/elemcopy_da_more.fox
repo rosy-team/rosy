@@ -4,9 +4,8 @@
   12 and D(1), D(5), D(6) keep the constants 1, 5, 6 (D(2)..D(4), not
   written, are the neighbours). The plain W and Y (the controls) receive
   the values.
-  Expected values: Intel COSY 10.2 on Metis running this program, checked
-  line by line; written in Rosy's layout (COSY adds a leading blank to a
-  real: finding 16). }
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
 BEGIN;
 VARIABLE Z 1 6; VARIABLE D 100 6; VARIABLE X 100; VARIABLE Y 100; VARIABLE W 1; VARIABLE I 1;
 DAINI 3 2 0 Z(1); WRITE 6 'daini nm elem' Z(1);
@@ -23,15 +22,15 @@ END;
 
 ======= expect
 daini nm elem
- 0.000000000000000
+  0.000000000000000
 daini nm scalar
- 10.00000000000000
+  10.00000000000000
 daest scalar
- 7.000000000000000
+  7.000000000000000
 danow scalar
- 9.000000000000000
+  9.000000000000000
 elems
- 12.00000000000000
+  12.00000000000000
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       0   0 0
      -----------------------------------

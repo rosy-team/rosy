@@ -13,6 +13,12 @@
 #                    through a second procedure, option 2, a single value
 #   ploop_single     ENDPLOOP of a single-value argument, one group
 #   ploop_single_groups  the same, one group per rank
+#   endploop_opt1..8  each ENDPLOOP communication option for every way of
+#                    splitting the ranks into groups, from one PLOOP statement;
+#                    options 1-4 against COSY's output (job 270860), options
+#                    5-8 against a model of COSY's code, because COSY 10.2
+#                    crashes in options 5-6 and aliases array elements in 7-8
+#                    (see each program's header; rosy-team/rosy#123)
 # (rosy-team/rosy#123 finding 43). The first two are the construct cases of
 # the same name; their programs are read from there.
 #
@@ -58,7 +64,7 @@ for first in "$here"/*.np1.expect; do
             echo "ok   $name np=$np"
             passed=$((passed + 1))
         else
-            echo "FAIL $name np=$np: differs from COSY:"
+            echo "FAIL $name np=$np: differs from the expected output:"
             head -20 "$work/$name.np$np.diff"
             failed=$((failed + 1))
         fi

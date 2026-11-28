@@ -6,8 +6,7 @@
   values (probe fx_da_dadiu.fox; this file is that program plus the F2
   lines); by hand: (2x1^3 + x1x2)/x1 = 2x1^2 + x2, times x2 = 2x1^2x2 + x2^2;
   (x1x2 + x2^2)/x2 = x1 + x2. A zero DA stays a zero DA (COSY prints ALL
-  COMPONENTS ZERO). Real zeros are written in Rosy's layout (no trailing
-  blanks, sweep finding 16).
+  COMPONENTS ZERO).
   Edges: one non-divisible term among divisible ones (A, D), all terms
   divisible (B, C, E), the constant-only DA (G), the zero DA (F), a term of
   the top order 3 that DADMU keeps at order 3 (C), and the input reached
@@ -41,7 +40,7 @@ END;
 
 ======= expect
 A
- 0.000000000000000
+  0.000000000000000
 B
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       1   0 1
@@ -53,7 +52,7 @@ C
      2   2.000000000000000       3   2 1
      -----------------------------------
 D
- 0.000000000000000
+  0.000000000000000
 E
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       1   1 0
@@ -63,16 +62,16 @@ F
      ALL COMPONENTS ZERO
      -------------------
 G
- 0.000000000000000
+  0.000000000000000
 F2
      I  COEFFICIENT            ORDER EXPONENTS
      1   3.000000000000000       0   0 0
      2   1.000000000000000       1   1 0
      -----------------------------------
 F2M
- 0.000000000000000
+  0.000000000000000
 X3
- 0.000000000000000
+  0.000000000000000
 HM
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       2   0 2

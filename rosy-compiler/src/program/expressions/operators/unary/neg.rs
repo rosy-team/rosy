@@ -95,16 +95,25 @@ impl Transpile for NegExpr {
         requested_variables.extend(operand_output.requested_variables.iter().cloned());
 
         use rosy_lib::RosyBaseType;
+        // Negation flips the sign of a zero (`-Z` of 0 is -0, as in COSY),
+        // which `0 - x` doesn't: RosyNeg (rosy-team/rosy#123 finding 60).
         let serialization = if operand_type.is_any() {
             crate::transpile::emit_unwrap_rosy_value(
                 format!(
-                    "rosy_dyn_binary(BinaryOp::Sub, &RosyValue::RE(0.0), {})?",
+                    "RosyNeg::rosy_neg({})?",
                     crate::transpile::emit_as_rosy_value_ref(&operand_output, &operand_type)
                 ),
                 &operand_type,
             )
         } else if operand_type.base_type == RosyBaseType::RE && operand_type.dimensions == 0 {
             format!("(-{})", operand_output.as_value())
+        } else if operand_type.dimensions == 0
+            && matches!(
+                operand_type.base_type,
+                RosyBaseType::CM | RosyBaseType::VE | RosyBaseType::DA | RosyBaseType::CD
+            )
+        {
+            format!("RosyNeg::rosy_neg({})?", operand_output.as_ref())
         } else {
             format!("RosySub::rosy_sub(&0.0f64, {})?", operand_output.as_ref())
         };

@@ -5,9 +5,8 @@
   negative); Z(1)..Z(3) keep 11, 12, 13 after CPUSEC, PWTIME, MEMALL and
   a one-result POLVAL into Z(2), while POLVAL fills the whole array R
   (3 and 4, overwriting -1).
-  Expected values: Intel COSY 10.2 on Metis running this program, checked
-  line by line; written in Rosy's layout (COSY adds a leading blank to a
-  real and pads TRUE: finding 16). }
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
 BEGIN;
 VARIABLE C 1; VARIABLE T 1; VARIABLE M 1; VARIABLE NM 1;
 VARIABLE P 100 2; VARIABLE A 1 2; VARIABLE R 1 2; VARIABLE Z 1 3;
@@ -27,19 +26,19 @@ END;
 
 ======= expect
 cpusec set
-TRUE
+ TRUE
 pwtime set
-TRUE
+ TRUE
 memall set
-TRUE
+ TRUE
 elems
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
 polval array
- 3.000000000000000
- 4.000000000000000
+  3.000000000000000
+  4.000000000000000
 polval elem
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000

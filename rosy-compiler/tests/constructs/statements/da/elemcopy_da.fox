@@ -3,9 +3,8 @@
   Z(I), Z(I+1), DADIU and DAPLU into the DA elements D(1), D(I), D(3).
   COSY passes an element as a copy, so every element keeps its value;
   the plain variables W and Y (the controls) receive the results.
-  Expected values: Intel COSY 10.2 on Metis running this program, checked
-  line by line; written in Rosy's layout (COSY adds a leading blank to a
-  real and pads TRUE/FALSE and vector entries: finding 16). }
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
 BEGIN;
 VARIABLE X 100; VARIABLE D 100 3; VARIABLE Y 100; VARIABLE Z 1 3; VARIABLE W 1; VARIABLE I 1;
 DAINI 3 2 0 W;
@@ -25,13 +24,13 @@ END;
 
 ======= expect
 dapee scalar
- 3.000000000000000
+  3.000000000000000
 dapee elems
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
 dadiu scalar
- 0.000000000000000
+  0.000000000000000
 dadiu elems
      I  COEFFICIENT            ORDER EXPONENTS
      1   7.000000000000000       0   0 0

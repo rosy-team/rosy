@@ -10,10 +10,8 @@ BEGIN;
   arithmetic (a real), C only concatenated (abc), E only printed (1 2),
   K assigned a real first (6, doubled to 12).
   Expected values are Intel COSY 10.2's output for this program (probe
-  fx_typing_c3), written in Rosy's print layout (one leading blank
-  before a real, LO without COSY's blanks: finding 16); every value was
-  compared line by line. The -.5 line prints 0.5 with one blank
-  more than COSY's field (finding 16). }
+  fx_typing_c3), line for line (trailing blanks
+  aside). }
 VARIABLE X 80; VARIABLE I 1; VARIABLE B 80; VARIABLE H 80; VARIABLE C 80; VARIABLE E 80; VARIABLE K 80;
 OPENF 21 'read_untyped_tmp.dat' 'UNKNOWN';
 WRITE 21 '3.25'; WRITE 21 '42'; WRITE 21 '1D3'; WRITE 21 '-.5'; WRITE 21 '  3.5  ';
@@ -41,49 +39,49 @@ END;
 
 ======= expect
 RE
- 4.250000000000000
+  4.250000000000000
 RE
- 43.00000000000000
+  43.00000000000000
 RE
- 1001.000000000000
+  1001.000000000000
 RE
  0.5000000000000000
 RE
- 4.500000000000000
+  4.500000000000000
 ST
 1 2!
 ST
 abc!
 RE
- 8.000000000000000
+  8.000000000000000
 RE
- 1.000000000000000
+  1.000000000000000
 ST
 7, 8!
 RE
- 8.000000000000000
+  8.000000000000000
 RE
- 1.000000000000000
+  1.000000000000000
 ST
 7/8!
 RE
- 1001.000000000000
+  1001.000000000000
 RE
- 4.000000000000000
+  4.000000000000000
 RE
- 4.000000000000000
+  4.000000000000000
 RE
- 1001.000000000000
+  1001.000000000000
 ST
 T!
 RE
- 1.050000000000000
+  1.050000000000000
 RE
- 3.000000000000000
- 5.000000000000000
+  3.000000000000000
+  5.000000000000000
 abc!
 1 2
- 12.00000000000000
+  12.00000000000000
 
 ======= fox
 BEGIN;
@@ -98,10 +96,8 @@ BEGIN;
   arithmetic (a real), C only concatenated (abc), E only printed (1 2),
   K assigned a real first (6, doubled to 12).
   Expected values are Intel COSY 10.2's output for this program (probe
-  fx_typing_c3), written in Rosy's print layout (one leading blank
-  before a real, LO without COSY's blanks: finding 16); every value was
-  compared line by line. The -.5 line prints 0.5 with one blank
-  more than COSY's field (finding 16). }
+  fx_typing_c3), line for line (trailing blanks
+  aside). }
 VARIABLE X 80; VARIABLE I 1; VARIABLE B 80; VARIABLE H 80; VARIABLE C 80; VARIABLE E 80; VARIABLE K 80;
 OPENF 21 'read_untyped_tmp.dat' 'UNKNOWN';
 WRITE 21 '3.25'; WRITE 21 '42'; WRITE 21 '1D3'; WRITE 21 '-.5'; WRITE 21 '  3.5  ';

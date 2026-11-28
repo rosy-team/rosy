@@ -1,0 +1,33 @@
+{ ENDPLOOP communication option 7, for every way of splitting the ranks: for each divisor D
+  of NP, D groups of NP/D ranks, all from the same PLOOP statement (so the split must follow
+  the current D). Every rank prefills X(k) = 1000*IP + k (IP = its world rank, 1-based); the
+  body sets X(I) = 100*I + IP, so after the exchange each slot shows where it came from.
+  Slot D+1 is printed too: only a whole-array broadcast (options 1 and 3) may change it.
+  Expected output (*.np<N>.expect): COSY 10.2 can't serve as the reference here. Its
+  ENDPLOOP 7 (mpi_foxy.f 2919-2967) copies slot 1 into each group root's own slot by copying
+  slot 1's descriptor (NBEG/NEND) too, so afterwards the two array elements share storage:
+  on a root of group g > 1, writing X(1) changes X(g) and vice versa (Metis job 270861),
+  and the group broadcast hands that descriptor to the other ranks, which then read their own
+  X(1) as X(g). The values are those COSY's code intends (each root's own slot gets slot 1's
+  value, then that slot is broadcast inside each group), computed by a model of that
+  code; Rosy's output was checked against it value by value at 1-8 ranks and every layout.
+  Run once per process (one layout per program), COSY's output equals this on every group
+  root; its other ranks show the aliasing. }
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NP 1; VARIABLE IP 1; VARIABLE I 1; VARIABLE K 1; VARIABLE D 1;
+    VARIABLE X 1 64; VARIABLE S 2000;
+    PNPRO NP;
+    PLOOP I 1 NP; IP := I; ENDPLOOP;
+    LOOP D 1 NP;
+        IF NP-D*INT(NP/D)=0;
+            LOOP K 1 64; X(K) := 1000*IP+K; ENDLOOP;
+            PLOOP I 1 D; X(I) := 100*I+IP; ENDPLOOP 7 X;
+            S := 'R'&ST(IP)&' D'&ST(D)&' O7:';
+            LOOP K 1 D+1; S := S&' '&ST(X(K)); ENDLOOP;
+            WRITE 6 S;
+        ENDIF;
+    ENDLOOP;
+ENDPROCEDURE;
+RUN;
+END;

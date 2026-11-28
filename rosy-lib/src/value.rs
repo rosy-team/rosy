@@ -296,6 +296,14 @@ impl RosyST for &RosyValue {
             other => other.rosy_to_string(),
         }
     }
+
+    fn rosy_write_text(self) -> String {
+        match self {
+            RosyValue::RE(v) => v.rosy_write_text(),
+            RosyValue::LO(v) => v.rosy_write_text(),
+            other => other.rosy_to_string(),
+        }
+    }
 }
 
 impl RosyLO for &RosyValue {
@@ -500,14 +508,14 @@ impl RosyValue {
 impl std::ops::Neg for RosyValue {
     type Output = RosyValue;
     fn neg(self) -> Self {
-        rosy_dyn_binary(BinaryOp::Sub, &RosyValue::RE(0.0), &self).unwrap_or(RosyValue::RE(0.0))
+        self.rosy_neg().unwrap_or(RosyValue::RE(0.0))
     }
 }
 
 impl std::ops::Neg for &RosyValue {
     type Output = RosyValue;
     fn neg(self) -> RosyValue {
-        rosy_dyn_binary(BinaryOp::Sub, &RosyValue::RE(0.0), self).unwrap_or(RosyValue::RE(0.0))
+        self.rosy_neg().unwrap_or(RosyValue::RE(0.0))
     }
 }
 
@@ -663,6 +671,9 @@ rosy_value_unary!(RosyTANH, rosy_tanh, RE, VE, DA);
 rosy_value_unary!(RosyACOS, rosy_acos, RE, VE, DA);
 rosy_value_unary!(RosyASIN, rosy_asin, RE, VE, DA);
 rosy_value_unary!(RosyISRT, rosy_isrt, RE, VE, DA);
+// ISRT3 read the cell as a vector, so a real gave a one-element vector and
+// a DA the ISRT3 of its constant part (rosy-team/rosy#123 finding 60).
+rosy_value_unary!(RosyISRT3, rosy_isrt3, RE, VE, DA);
 rosy_value_unary!(RosyINT, rosy_int, RE, VE);
 rosy_value_unary!(RosyNINT, rosy_nint, RE, VE);
 
@@ -735,8 +746,17 @@ impl RosyVMIN for RosyValue {
 }
 
 impl RosyREConvert for RosyValue {
+    /// As the typed RE(): a vector gives the average of its entries (COSY,
+    /// manual A.3). Reading the cell as one real took the first entry
+    /// (rosy-team/rosy#123 finding 60).
     fn rosy_re_convert(&self) -> Result<RE> {
-        Ok(self.as_f64())
+        match self {
+            Self::VE(v) => v.rosy_re_convert(),
+            // A list of one gives that entry; an empty one is an error, as
+            // the typed RE() of an empty vector.
+            Self::Arr(_) => self.clone().expect_ve()?.rosy_re_convert(),
+            other => Ok(other.as_f64()),
+        }
     }
 }
 
@@ -1435,6 +1455,97 @@ mod tests {
 }
 
 /// The borrowing fast paths must answer exactly as the full path did.
+/// rosy-team/rosy#123 finding 60: the dynamic paths of unary minus, RE()
+/// and ERF. Expected values by hand: IEEE negation flips the sign bit of a
+/// zero; RE() of a vector is the mean of its entries; erf(0.5) is libm's.
+#[cfg(test)]
+mod finding60_tests {
+    use super::*;
+
+    fn neg_zero(x: f64) -> bool {
+        x == 0.0 && x.is_sign_negative()
+    }
+
+    #[test]
+    fn negating_a_cell_flips_the_sign_of_zero() {
+        let z = RosyValue::RE(0.0);
+        assert!(neg_zero(z.rosy_neg().unwrap().as_f64()));
+        assert!(neg_zero((-z.clone()).as_f64()));
+        assert!(neg_zero((-&z).as_f64()));
+        // std Neg on a nonzero complex number: both parts flip.
+        match -RosyValue::CM(CM::new(1.0, -2.0)) {
+            RosyValue::CM(c) => assert_eq!((c.re, c.im), (-1.0, 2.0)),
+            other => panic!("expected CM, got {}", other.kind_name()),
+        }
+        match RosyValue::CM(CM::new(0.0, 0.0)).rosy_neg().unwrap() {
+            RosyValue::CM(c) => assert!(neg_zero(c.re) && neg_zero(c.im)),
+            other => panic!("expected CM, got {}", other.kind_name()),
+        }
+        let v = RosyValue::VE(vec![0.0, 3.0]).rosy_neg().unwrap();
+        let v = v.expect_ve().unwrap();
+        assert!(neg_zero(v[0]) && v[1] == -3.0);
+        // A list of reals is a vector.
+        let l = RosyValue::Arr(vec![RosyValue::RE(0.0), RosyValue::RE(2.0)]);
+        let l = l.rosy_neg().unwrap().expect_ve().unwrap();
+        assert!(neg_zero(l[0]) && l[1] == -2.0);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn negating_series_keeps_the_subtraction() {
+        crate::taylor::config::cleanup_taylor();
+        crate::taylor::config::init_taylor(2, 1).unwrap();
+        // -( (1+2i) + (3-4i) x ) = (-1-2i) + (-3+4i) x
+        let x1 = crate::taylor::monomial::Monomial::variable(0); // 0-based: x1
+        let mut re = DA::constant(1.0);
+        re.set_coeff(x1, 3.0);
+        let mut im = DA::constant(2.0);
+        im.set_coeff(x1, -4.0);
+        let z = CD::from_da_parts(&re, &im);
+        let n = match RosyValue::CD(z).rosy_neg().unwrap() {
+            RosyValue::CD(n) => n,
+            other => panic!("expected CD, got {}", other.kind_name()),
+        };
+        assert_eq!(n.constant_part(), CM::new(-1.0, -2.0));
+        let lin = crate::operators::extract::RosyExtract::rosy_extract(&n, &1.0).unwrap();
+        assert_eq!(lin, CM::new(-3.0, 4.0));
+        // A list of series is not a vector: as before, the subtraction
+        // rejects it rather than reading each series as its constant part.
+        let d = DA::variable(1).unwrap();
+        let list = RosyValue::Arr(vec![RosyValue::DA(d.clone()), RosyValue::DA(d)]);
+        assert!(list.rosy_neg().is_err());
+        crate::taylor::config::cleanup_taylor();
+    }
+
+    #[test]
+    fn re_of_a_list_cell_is_the_mean() {
+        let re = |v: RosyValue| v.rosy_re_convert();
+        assert_eq!(re(RosyValue::VE(vec![1.0, 2.0, 4.0])).unwrap(), 7.0 / 3.0);
+        let l = |xs: &[f64]| RosyValue::Arr(xs.iter().map(|&x| RosyValue::RE(x)).collect());
+        assert_eq!(re(l(&[1.0, 2.0, 4.0])).unwrap(), 7.0 / 3.0);
+        assert_eq!(re(l(&[5.0])).unwrap(), 5.0);
+        assert!(re(l(&[])).is_err());
+    }
+
+    #[test]
+    fn erf_of_a_list_cell() {
+        let one = RosyValue::Arr(vec![RosyValue::RE(0.5)]);
+        assert_eq!(one.rosy_erf().unwrap().as_f64(), libm::erf(0.5));
+        let two = RosyValue::Arr(vec![RosyValue::RE(0.5), RosyValue::RE(1.0)]);
+        assert!(two.rosy_erf().is_err());
+        assert!(RosyValue::ST("0.5".into()).rosy_erf().is_err());
+    }
+
+    #[test]
+    fn plain_values_unwrap_to_themselves() {
+        use crate::{ExpectCmExt, ExpectLoExt, ExpectVeExt};
+        assert!(!false.expect_lo().unwrap());
+        assert!(true.expect_lo().unwrap());
+        assert_eq!(CM::new(1.0, -2.0).expect_cm().unwrap(), CM::new(1.0, -2.0));
+        assert_eq!(vec![3.0, 0.5].expect_ve().unwrap(), vec![3.0, 0.5]);
+    }
+}
+
 #[cfg(test)]
 mod fast_path_tests {
     use super::*;

@@ -10,9 +10,13 @@
 //!
 //! ## Semantics in Rosy
 //!
-//! There is no COSY memory model in Rosy. MEMDPV is implemented as a debug
-//! print that shows the variable's value using Rust's Debug formatting, writing
-//! to stderr regardless of the unit number.
+//! COSY dumps the variable's words of its memory pool to the unit (a
+//! `** FOXDMP ** DUMP OF INA ...` block). Rosy has no such pool, so MEMDPV
+//! writes one line to the unit instead, `MEMDPV is not supported in Rosy (no
+//! COSY memory pool to dump)`, where a reader of that unit expects the dump
+//! (rosy-team/rosy#123 finding 25; `rosy_lib::core::memory`). It is not an
+//! error: programs call it for diagnostics only. The variable is still
+//! evaluated.
 //!
 //! ## Example
 //! ```text
@@ -82,11 +86,11 @@ impl Transpile for MemdpvStatement {
         })?;
         requested_variables.extend(var_output.requested_variables.iter().cloned());
 
-        // MEMDPV dumps memory contents to a unit. In Rosy, print a debug representation to stderr.
+        // No COSY memory pool to dump: say so on the unit.
         let serialization = format!(
-            "{{ let _unit = {}; eprintln!(\"MEMDPV: {{:?}}\", {}); }}",
+            "{{ let _ = &{}; rosy_lib::core::memory::rosy_mem_unsupported({}, \"MEMDPV\")?; }}",
+            var_output.as_ref(),
             unit_output.as_value(),
-            var_output.as_value(),
         );
 
         Ok(TranspilationOutput {

@@ -134,4 +134,32 @@ impl Transpile for ReadbStatement {
     }
 }
 
-impl TranspileableStatement for ReadbStatement {}
+impl TranspileableStatement for ReadbStatement {
+    /// `READB unit X` stores whatever kind the record holds (each COSY
+    /// record carries its type), so a cell that only READB writes is ANY,
+    /// as for `READ`: without this edge it defaulted to RE and a vector,
+    /// string or DA record failed to decode (rosy-team/rosy#123 finding 2).
+    /// The same exceptions as `READ` keep number cells typed (a `VARIABLE X
+    /// 1` cell, or one used in arithmetic: PHAD's READB parameters).
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        if let Err(e) = resolver.discover_expr_function_calls(&self.unit, ctx) {
+            return Some(Err(e.context(
+                "...while discovering function call dependencies in READB unit expression",
+            )));
+        }
+        resolver.note_dest_store(
+            &self.identifier.name,
+            self.identifier.num_index_dimensions(),
+            rosy_lib::RosyType::ANY(),
+            "READB dest: the kind of the record read (COSY cell)",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

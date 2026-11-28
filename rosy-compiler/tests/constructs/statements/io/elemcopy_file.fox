@@ -6,9 +6,8 @@
   the record after it). Plain destinations (the controls) receive the
   values. WRITEM's VI and DPAR outputs as elements were already discarded
   (finding 23); READ, READS and READB into an element did not compile.
-  Expected values: Intel COSY 10.2 on Metis running this program, checked
-  line by line; written in Rosy's layout (COSY adds a leading blank to a
-  real and pads TRUE/FALSE and vector entries: finding 16). }
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
 BEGIN;
 VARIABLE Z 1 4; VARIABLE S 80 2; VARIABLE W 1; VARIABLE T 80; VARIABLE B 100; VARIABLE ZB 100 4; VARIABLE C 100; VARIABLE I 1;
 VARIABLE X 1; VARIABLE CELLS 10 2; VARIABLE Y 10 3; VARIABLE VI 10; VARIABLE DPAR 10;
@@ -54,25 +53,25 @@ CD
 reads next record
 7.5
 writem elems
- 2.500000000000000
- 7.000000000000000
- 8.000000000000000
- 0.000000000000000
- 0.000000000000000
+  2.500000000000000
+  7.000000000000000
+  8.000000000000000
+  0.000000000000000
+  0.000000000000000
 readm scalar
- 2.500000000000000
+  2.500000000000000
 readm elem
- 9.000000000000000
- 0.000000000000000
+  9.000000000000000
+  0.000000000000000
 read scalar
- 5.500000000000000
+  5.500000000000000
 read elem
- 12.00000000000000
+  12.00000000000000
 read next record
- 7.500000000000000
+  7.500000000000000
 readb scalar
- 7.500000000000000
+  7.500000000000000
 readb elem
- 13.00000000000000
+  13.00000000000000
 readb next record
- 9.500000000000000
+  9.500000000000000

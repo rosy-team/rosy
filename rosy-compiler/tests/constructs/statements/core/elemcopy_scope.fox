@@ -5,9 +5,8 @@
   element as it was; a plain argument B (the control) receives the value
   and passes it back to the caller's W. Q(1) is only ever written through
   STCRE '5' Q(1), so it stays 0.
-  Expected values: Intel COSY 10.2 on Metis running this program, checked
-  line by line; written in Rosy's layout (COSY adds a leading blank to a
-  real and pads TRUE/FALSE and vector entries: finding 16). }
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
 BEGIN;
 VARIABLE Z 1 3; VARIABLE Q 1 2; VARIABLE V 10; VARIABLE K 1; VARIABLE W 1;
 PROCEDURE P A B;
@@ -27,19 +26,19 @@ END;
 
 ======= expect
 never set
- 0.000000000000000
+  0.000000000000000
 in proc
- 12.00000000000000
- 13.00000000000000
- 4.000000000000000
- 31.00000000000000
- 32.00000000000000
+  12.00000000000000
+  13.00000000000000
+  4.000000000000000
+  31.00000000000000
+  32.00000000000000
 after P
- 11.00000000000000
- 12.00000000000000
- 13.00000000000000
- 4.000000000000000
- 1.000000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+  4.000000000000000
+  1.000000000000000
 after R
- 11.00000000000000
- 0.000000000000000
+  11.00000000000000
+  0.000000000000000

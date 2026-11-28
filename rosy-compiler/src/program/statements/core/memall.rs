@@ -1,9 +1,9 @@
 //! # MEMALL Statement
 //!
-//! Returns the total amount of COSY memory that is currently allocated.
-//! In Rosy (Rust), there is no COSY memory pool — Rust's allocator manages memory
-//! automatically, so this always returns `0.0` to indicate nothing is allocated in
-//! COSY's pool.
+//! In COSY, the number of words in use in its memory pool. Rosy has no COSY
+//! memory pool, so MEMALL always gives 0 (MEMFRE gives `isize::MAX`), and
+//! the first MEMALL or MEMFRE prints a one-time warning to stderr
+//! (rosy-team/rosy#123 finding 25; `rosy_lib::core::memory`).
 //!
 //! ## Syntax
 //!
@@ -61,8 +61,7 @@ impl Transpile for MemallStatement {
         })?;
         requested_variables.extend(output.requested_variables.clone());
 
-        // Return the process's current physical memory usage via rosy_lib helper.
-        // Falls back to 0.0 if the platform does not support the query.
+        // Always 0: Rosy has no COSY memory pool.
         // An ANY destination (an untyped cell or an element of an ANY array)
         // takes a RosyValue.
         let rhs = if crate::transpile::TranspileableExpr::type_of(&self.identifier, context)
