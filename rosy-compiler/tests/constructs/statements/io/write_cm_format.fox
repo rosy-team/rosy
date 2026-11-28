@@ -4,12 +4,12 @@
   0.100000000E+010), from 1E16 up, and negative zero
   (rosy-team/rosy#123 findings 10 and 16, parts a and c).
   Expected: Intel COSY 10.2 (this program, run as is, probe fx_format_c_cm).
-  The NaN/Infinity lines (1-4) and the zero lines are COSY's text byte for
-  byte. The others have COSY's digits and exponents in Rosy's current CM
-  layout: COSY right-justifies each part in 17 columns, giving
-  ( 0.100000000E+017,-0.150000000E+017) where Rosy writes
-  (  0.100000000E+017, -.150000000E+017); that CM spacing is a known
-  convention difference left for a separate decision (finding 16).
+  Every line is COSY's text byte for byte (trailing blanks aside): each
+  part is right-justified in 17 columns (G17.9E3), so
+  ( 0.100000000E+017,-0.150000000E+017). Rosy wrote
+  (  0.100000000E+017, -.150000000E+017) until rosy-team/rosy#123
+  finding 16's CM spacing was fixed (more: write_cm_layout.fox; exact
+  bytes: rosy-macros/tests/write_bytes.rs).
 }
 BEGIN;
 PROCEDURE RUN;
@@ -33,11 +33,11 @@ END;
  (         Infinity,  1.00000000     )
  ( -1.00000000     ,              NaN)
  (         Infinity,        -Infinity)
- (  1.00000000     ,  0.250000000     )
- (  0.100000000E+017, -.150000000E+017)
+ (  1.00000000     , 0.250000000     )
+ ( 0.100000000E+017,-0.150000000E+017)
  (  999999999.     , -999999999.     )
- (  1000000000.     ,  0.100000000E+010)
- ( -.100000000E+010,  0.100000000E+101)
- (  0.100000000E+017, -.100000000E+017)
+ ( 1000000000.     , 0.100000000E+010)
+ (-0.100000000E+010, 0.100000000E+101)
+ ( 0.100000000E+017,-0.100000000E+017)
  (  0.00000000     ,  0.00000000     )
  (  1.00000000     ,  0.00000000     )

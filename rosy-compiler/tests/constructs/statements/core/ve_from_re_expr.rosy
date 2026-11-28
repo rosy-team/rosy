@@ -6,7 +6,7 @@ BEGIN;
     LOOP I 2 4;
         X := X & (10^(-2)*J);
     ENDLOOP;
-    WRITE 6 ST(X);
+    WRITE 6 X;
 END;
 
 ======= expect

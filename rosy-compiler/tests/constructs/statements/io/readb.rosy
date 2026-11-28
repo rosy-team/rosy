@@ -8,7 +8,7 @@ BEGIN;
     OPENFB 23 'test_readb_tmp.bin' 'OLD';
     READB 23 V2;
     CLOSEF 23;
-    WRITE 6 ST(V2);
+    WRITE 6 V2;
 END;
 
 ======= expect

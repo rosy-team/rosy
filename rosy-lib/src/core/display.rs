@@ -2,7 +2,16 @@ use crate::core::recst::{fortran_g, non_finite_text};
 use crate::taylor::{MAX_VARS, cosy_display_rank, get_config, get_runtime};
 use crate::{CD, CM, DA, LO, RE, ST, VE};
 
-const ALL_COMPONENTS_ZERO: &str = "     ALL COMPONENTS ZERO\n     -------------------";
+/// COSY's text for a zero DA (DAPRI), trailing blanks included.
+const ALL_COMPONENTS_ZERO: &str = "     ALL COMPONENTS ZERO \n     ------------------- ";
+
+/// COSY's text for a zero CD (CDPRI): three blanks, no dash line, and the
+/// 38-blank line every CD listing ends with.
+const CD_ALL_COMPONENTS_ZERO: &str =
+    "   ALL COMPONENTS ZERO \n                                      ";
+
+/// The line that ends every CD listing in COSY: 38 blanks.
+const CD_END_LINE: &str = "                                      ";
 
 /// One vector element as COSY writes it: Fortran `G14.7E3` (VEPRI in COSY's
 /// dafox.f), so the sign stays on the digits, 0 is `0.000000`, 9999999 keeps
@@ -140,19 +149,24 @@ impl RosyDisplay for &LO {
 
 impl RosyDisplay for &CM {
     fn rosy_display(self) -> String {
-        // COSY format: (  real     ,  imag     )
-        // A NaN or infinity is right-justified in COSY's G17.9E3 field; the
-        // blank after `(` and `,` is that field's first column.
-        let part = |x: f64| display_non_finite(x, 16).unwrap_or_else(|| display_re(x, 9, 4, 5));
-        format!(" ( {}, {})", part(self.re), part(self.im))
+        // COSY's WRITE: (1X,'(',G17.9E3,',',G17.9E3,')'), so each part is
+        // right-justified in 17 columns: ` (  1.00000000     , 0.250000000     )`,
+        // ` ( 0.100000000E+017,-0.150000000E+017)`; NaN and infinities too.
+        format!(
+            " ({},{})",
+            fortran_g(self.re, 17, 9, Some(3)),
+            fortran_g(self.im, 17, 9, Some(3))
+        )
     }
 }
 
 impl RosyDisplay for &VE {
     fn rosy_display(self) -> String {
         // COSY (VEPRI): `(A,250(5(G14.7E3,A):/2X))`, two blanks, then five
-        // elements per line, each followed by a blank.
-        self.chunks(5)
+        // elements per line, each followed by a blank; the last line has
+        // one blank more (Intel COSY 10.2, probe fx_fmt2_ve).
+        let mut text = self
+            .chunks(5)
             .map(|line| {
                 line.iter().fold(String::from("  "), |mut acc, x| {
                     acc.push_str(&display_ve_element(*x));
@@ -161,7 +175,9 @@ impl RosyDisplay for &VE {
                 })
             })
             .collect::<Vec<String>>()
-            .join("\n")
+            .join("\n");
+        text.push(' ');
+        text
     }
 }
 
@@ -169,13 +185,20 @@ impl RosyDisplay for &DA {
     fn rosy_display(self) -> String {
         // Output in COSY format: multi-line with all coefficients
 
-        // Get all coefficients
-        let coeffs: Vec<_> = self.coeffs_iter();
-        if coeffs.is_empty() {
+        // COSY's DAPRI leaves out the terms smaller than the current DAEPS
+        // (|c| < eps; one equal to it is written). They stay stored, and
+        // show again once DAEPS is lowered. The term numbers and the dash
+        // line count only the terms written.
+        let epsilon = get_runtime().map(|rt| rt.config.epsilon).unwrap_or(0.0);
+        let mut sorted: Vec<_> = self
+            .coeffs_iter()
+            .into_iter()
+            .filter(|(_, c)| !(c.abs() < epsilon))
+            .collect();
+        if sorted.is_empty() {
             return ALL_COMPONENTS_ZERO.to_string();
         }
 
-        let mut sorted = coeffs.clone();
         let sort_vars = get_config()
             .map(|config| config.num_vars)
             .unwrap_or(MAX_VARS);
@@ -233,28 +256,22 @@ impl RosyDisplay for &CD {
     fn rosy_display(self) -> String {
         // Output in COSY format: multi-line with all complex coefficients
 
-        // Get real and imaginary parts
-        let real_part = self.real_part();
-        let imag_part = self.imag_part();
-
-        // Combine all monomials from both parts
-        let mut all_monomials = std::collections::HashSet::new();
-        for (m, _) in real_part.coeffs_iter() {
-            all_monomials.insert(m);
-        }
-        for (m, _) in imag_part.coeffs_iter() {
-            all_monomials.insert(m);
-        }
-
-        if all_monomials.is_empty() {
-            return ALL_COMPONENTS_ZERO.to_string();
+        // Unlike a DA, COSY's CDPRI writes every stored term, however small
+        // against DAEPS (Intel COSY 10.2, probe fx_fmt2_eps): the parts are
+        // written as stored.
+        let mut sorted: Vec<_> = self
+            .coeffs_iter()
+            .into_iter()
+            .filter(|(_, c)| c.re != 0.0 || c.im != 0.0)
+            .collect();
+        if sorted.is_empty() {
+            return CD_ALL_COMPONENTS_ZERO.to_string();
         }
 
-        let mut sorted: Vec<_> = all_monomials.into_iter().collect();
         let sort_vars = get_config()
             .map(|config| config.num_vars)
             .unwrap_or(MAX_VARS);
-        sorted.sort_by_cached_key(|m| {
+        sorted.sort_by_cached_key(|(m, _)| {
             (
                 m.total_order,
                 cosy_display_rank(&m.exponents, sort_vars),
@@ -264,9 +281,9 @@ impl RosyDisplay for &CD {
 
         let mut output = String::new();
         output.push_str("     I  COEFFICIENTS                           ORDER EXPONENTS\n");
-        for (idx, monomial) in sorted.iter().enumerate() {
-            let real_coeff = real_part.get_coeff(monomial);
-            let imag_coeff = imag_part.get_coeff(monomial);
+        for (idx, (monomial, coeff)) in sorted.iter().enumerate() {
+            let real_coeff = coeff.re;
+            let imag_coeff = coeff.im;
             let order = monomial.total_order;
             let exp_str = {
                 let exps = &monomial.exponents;
@@ -285,7 +302,7 @@ impl RosyDisplay for &CD {
                 exp_str.trim_end()
             ));
         }
-        output.push_str("                                      ");
+        output.push_str(CD_END_LINE);
         output
     }
 }
@@ -325,7 +342,7 @@ mod tests {
 
         assert_eq!(
             value.rosy_display(),
-            "     ALL COMPONENTS ZERO\n     -------------------"
+            "     ALL COMPONENTS ZERO \n     ------------------- "
         );
         crate::taylor::cleanup_taylor();
     }
