@@ -274,6 +274,7 @@ pub fn reset_globals() {
         DEFAULT_EPSILON.to_bits(),
         std::sync::atomic::Ordering::Relaxed,
     );
+    DAINI_DONE.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
@@ -617,6 +618,29 @@ pub fn set_truncation_order(order: u32) -> Result<u32> {
         rt.config.max_order = order;
         Ok(old)
     })
+}
+
+/// Set by the program's first DAINI (the runtime itself is set up before
+/// the program starts, so `is_initialized` cannot tell).
+static DAINI_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called by every DAINI statement: EPSMIN reports COSY's post-DAINI value
+/// from then on.
+pub fn note_daini() {
+    DAINI_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// EPSMIN: the smallest number COSY reports as representable. Intel COSY
+/// 10.2 gives 1e-99 before the first DAINI and 2^-1013 =
+/// 1.139237815555687e-305 after it (DAINI computes it: mpi_dafox.f
+/// EPSMAC = RINMIN; probe fx_normal_epsmin1.fox). Rosy used to give
+/// f64::MIN_POSITIVE = 2^-1022 always (rosy-team/rosy#123 finding 37).
+pub fn rosy_epsmin() -> f64 {
+    if DAINI_DONE.load(std::sync::atomic::Ordering::Relaxed) {
+        f64::from_bits((1023 - 1013) << 52)
+    } else {
+        1e-99
+    }
 }
 
 /// Check if Taylor system is initialized.
