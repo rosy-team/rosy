@@ -112,6 +112,12 @@ impl RosyST for &CM {
     fn rosy_to_string(self) -> String {
         self.rosy_display()
     }
+
+    fn rosy_st(self) -> String {
+        // WRITE's text without its leading blank: `(  1.00000000     ,-0.250000000     )`.
+        let text = self.rosy_display();
+        text.strip_prefix(' ').map(str::to_string).unwrap_or(text)
+    }
 }
 
 /// Convert Differential Algebra (DA) to strings

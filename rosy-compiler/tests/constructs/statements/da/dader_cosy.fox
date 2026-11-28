@@ -3,10 +3,9 @@
   finding 36: the form did not parse; Rosy's DADER da_var i, which
   differentiates in place, stays for .rosy files).
   Reference: Intel COSY 10.2 prints exactly this (probe
-  fx_daforms_c_der.fox; this file is that program), except one layout
-  difference unrelated to DADER: a zero CD prints in Rosy's DA layout
-  (dashed line) where COSY prints "   ALL COMPONENTS ZERO" and a blank
-  line.
+  fx_daforms_c_der.fox; this file is that program), the zero CDs
+  included ("   ALL COMPONENTS ZERO" and a blank line; Rosy printed the
+  zero-DA text until rosy-team/rosy#123's zero-CD layout was fixed).
   By hand, F = 2 + 3x1 + 5x1^2x2 + 7x3^3 + x1x2x3:
     d/dx1 = 3 + 10x1x2 + x2x3;  d/dx3 = x1x2 + 21x3^2;  d/dx2 = 5x1^2 + x1x3.
   i is rounded and its sign ignored (-2 and 2.4 mean 2, 1.4 means 1,
@@ -111,16 +110,16 @@ DCD2
 
 DCD3
   9.000000000000000
-     ALL COMPONENTS ZERO
-     -------------------
+   ALL COMPONENTS ZERO
+
 DCD4
   9.000000000000000
-     ALL COMPONENTS ZERO
-     -------------------
+   ALL COMPONENTS ZERO
+
 DCM
   9.000000000000000
-     ALL COMPONENTS ZERO
-     -------------------
+   ALL COMPONENTS ZERO
+
 ELEM
   8.000000000000000
 PROC
