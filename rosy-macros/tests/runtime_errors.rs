@@ -355,6 +355,31 @@ fn cd_extract_negative_exponent() {
         cosy,
         "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
          WRITE 6 Z|(-1); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn cd_extract_negative_exponent_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
+         WRITE 6 Z|(-1); END;"
+    );
+}
+
+/// A CD with a vector index: DAPIC checks every exponent before it looks at
+/// the type of the series (`mpi_dafox.f`, SUBROUTINE DAPIC), so this stops too.
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn cd_extract_negative_vector_exponent() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
+         WRITE 6 Z|(0&-1.5); END;"
+    );
+}
 
 // ---- COSY's DADER, DASCL, DASGN, DANORO, DANORS (finding 36) ------------
 // Each message is Intel COSY 10.2's for the same program (probes
@@ -454,26 +479,6 @@ fn dasgn_cosy_count_above_nv() {
 }
 
 #[test]
-#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
-fn cd_extract_negative_exponent_dynamic() {
-    rosy_macros::rosy!(
-        cosy,
-        dynamic,
-        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
-         WRITE 6 Z|(-1); END;"
-    );
-}
-
-/// A CD with a vector index: DAPIC checks every exponent before it looks at
-/// the type of the series (`mpi_dafox.f`, SUBROUTINE DAPIC), so this stops too.
-#[test]
-#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
-fn cd_extract_negative_vector_exponent() {
-    rosy_macros::rosy!(
-        cosy,
-        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
-         WRITE 6 Z|(0&-1.5); END;"
-
 #[should_panic(expected = "$$$ ERROR IN DASGN, 2ND ARGUMENT > DA DIMENSION NVMAX 3")]
 fn dasgn_cosy_count_above_nv_dynamic() {
     rosy_macros::rosy!(
