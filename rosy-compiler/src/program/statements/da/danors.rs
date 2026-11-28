@@ -91,7 +91,7 @@ impl Transpile for DanorsStatement {
         let da_mut = da_output.as_mut_ref();
 
         let serialization = format!(
-            "rosy_lib::core::da_ops::rosy_danors({}, {} as f64)?;",
+            "rosy_lib::core::da_ops::rosy_danors({}, rosy_as_f64(&({})))?;",
             da_mut,
             threshold_output.as_value(),
         );

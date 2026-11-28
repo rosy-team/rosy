@@ -712,6 +712,7 @@ impl crate::intrinsics::conj::RosyCONJ for RosyValue {
         match self {
             Self::CM(v) => Ok(RosyValue::from(v.rosy_conj()?)),
             Self::CD(v) => Ok(RosyValue::from(v.rosy_conj()?)),
+            Self::DA(v) => Ok(RosyValue::DA(v.clone())),
             Self::RE(v) => Ok(RosyValue::RE(*v)),
             other => bail!("CONJ not defined for {}", other.kind_name()),
         }

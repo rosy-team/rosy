@@ -6,12 +6,21 @@ use num_complex::Complex64;
 
 use crate::taylor::config::DERIV_INVALID;
 use crate::taylor::da::{DA as GenericDA, DACoefficient};
-use crate::taylor::{CD, DA, get_filter_da, get_runtime, set_filter_da};
+use crate::taylor::{CD, DA, get_runtime, set_filter_da};
 
 /// DASCL: Scale all coefficients of every DA element in the array by `scalar`.
 ///
 /// Equivalent to `da[i] *= scalar` for all terms i.
-pub fn rosy_dascl(da: &mut Vec<DA>, scalar: f64) -> Result<()> {
+/// DASCL (Rosy form): multiply every DA of the argument by `scalar`. The
+/// argument may be a DA, a DA array or an untyped cell.
+pub fn rosy_dascl(da: &mut impl crate::AsDaDst, scalar: f64) -> Result<()> {
+    let mut v = da.load_da_vec();
+    dascl_vec(&mut v, scalar)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn dascl_vec(da: &mut Vec<DA>, scalar: f64) -> Result<()> {
     for da_el in da.iter_mut() {
         *da_el = (&*da_el * scalar).context("DASCL: failed to scale DA element")?;
     }
@@ -21,7 +30,16 @@ pub fn rosy_dascl(da: &mut Vec<DA>, scalar: f64) -> Result<()> {
 /// DASGN: Negate all coefficients of every DA element in the array (sign flip).
 ///
 /// Equivalent to `da[i] *= -1` for all terms i.
-pub fn rosy_dasgn(da: &mut Vec<DA>) -> Result<()> {
+/// DASGN (Rosy form): negate every DA of the argument (DA, DA array or
+/// untyped cell).
+pub fn rosy_dasgn(da: &mut impl crate::AsDaDst) -> Result<()> {
+    let mut v = da.load_da_vec();
+    dasgn_vec(&mut v)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn dasgn_vec(da: &mut Vec<DA>) -> Result<()> {
     for da_el in da.iter_mut() {
         *da_el = -(&*da_el);
     }
@@ -32,7 +50,15 @@ pub fn rosy_dasgn(da: &mut Vec<DA>) -> Result<()> {
 ///
 /// For each monomial m_k with exponent e_v > 0 in variable v, the derivative contributes
 /// `coeff_k * e_v` to the monomial with exponent v decremented by 1.
-pub fn rosy_dader(da: &mut Vec<DA>, var_index: usize) -> Result<()> {
+/// DADER (Rosy form, in place) on a DA, a DA array or an untyped cell.
+pub fn rosy_dader(da: &mut impl crate::AsDaDst, var_index: usize) -> Result<()> {
+    let mut v = da.load_da_vec();
+    dader_vec(&mut v, var_index)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn dader_vec(da: &mut Vec<DA>, var_index: usize) -> Result<()> {
     // Acquire tables and release lock before building new DAs
     let (epsilon, _num_vars, deriv_target_v, deriv_exp_v) = {
         let rt = get_runtime().context("DADER requires DA to be initialized (call DAINI first)")?;
@@ -95,52 +121,21 @@ pub fn rosy_daint(da: &mut impl crate::AsDaDst, var_index: impl crate::IntoF64) 
 }
 
 fn rosy_daint_inner(da: &mut Vec<DA>, var_index: usize) -> Result<()> {
-    // Acquire tables and release lock before building new DAs
-    let (epsilon, _num_vars, integ_target_v, deriv_exp_v) = {
-        let rt = get_runtime().context("DAINT requires DA to be initialized (call DAINI first)")?;
-        let num_vars = rt.config.num_vars;
-        if var_index == 0 || var_index > num_vars {
-            bail!(
-                "DAINT: variable index {} out of range [1, {}]",
-                var_index,
-                num_vars
-            );
-        }
-        let v = var_index - 1;
-        let n = rt.num_monomials;
-        let base = v * n;
-        let integ_target_v = rt.integ_target[base..base + n].to_vec();
-        // deriv_exp_v[t] = exponent of v in monomial t = (e_v_in_source + 1)
-        let deriv_exp_v = rt.deriv_exponent[base..base + n].to_vec();
-        (rt.config.epsilon, num_vars, integ_target_v, deriv_exp_v)
-    };
-
+    let num_vars = get_runtime()
+        .context("DAINT requires DA to be initialized (call DAINI first)")?
+        .config
+        .num_vars;
+    if var_index == 0 || var_index > num_vars {
+        bail!(
+            "DAINT: variable index {} out of range [1, {}]",
+            var_index,
+            num_vars
+        );
+    }
+    // The same integral as `F%-i`: it truncates at the momentary DANOT
+    // order, not the DAINI order, and steps by the DANOTW weight.
     for da_el in da.iter_mut() {
-        let source: Vec<(usize, f64)> = da_el
-            .nonzero
-            .iter()
-            .map(|&k| (k as usize, da_el.coeffs[k as usize]))
-            .collect();
-
-        let mut new_da = DA::zero();
-
-        for (k, coeff_k) in source {
-            let target = integ_target_v[k];
-            if target == DERIV_INVALID {
-                continue; // result would exceed truncation order
-            }
-            let t = target as usize;
-            // The exponent of v in the target monomial equals (e_v_source + 1)
-            let new_exp = deriv_exp_v[t] as f64;
-            let new_coeff = coeff_k / new_exp;
-            if new_coeff.abs() > epsilon {
-                // Mapping is injective
-                new_da.coeffs[t] = new_coeff;
-                new_da.nonzero.push(target);
-            }
-        }
-
-        *da_el = new_da;
+        *da_el = crate::intrinsics::derive::da_antiderivative(da_el, var_index - 1)?;
     }
     Ok(())
 }
@@ -148,7 +143,15 @@ fn rosy_daint_inner(da: &mut Vec<DA>, var_index: usize) -> Result<()> {
 /// DANORO: Remove all odd-order terms from every DA element in the array.
 ///
 /// Keeps only terms whose total monomial order is even (0, 2, 4, …).
-pub fn rosy_danoro(da: &mut Vec<DA>) -> Result<()> {
+/// DANORO (Rosy form) on a DA, a DA array or an untyped cell.
+pub fn rosy_danoro(da: &mut impl crate::AsDaDst) -> Result<()> {
+    let mut v = da.load_da_vec();
+    danoro_vec(&mut v)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn danoro_vec(da: &mut Vec<DA>) -> Result<()> {
     let monomial_orders = {
         let rt =
             get_runtime().context("DANORO requires DA to be initialized (call DAINI first)")?;
@@ -174,7 +177,15 @@ pub fn rosy_danoro(da: &mut Vec<DA>) -> Result<()> {
 /// DANORS: Remove all coefficients whose absolute value is below `threshold`.
 ///
 /// Keeps only terms with |c| >= threshold.
-pub fn rosy_danors(da: &mut Vec<DA>, threshold: f64) -> Result<()> {
+/// DANORS (Rosy form) on a DA, a DA array or an untyped cell.
+pub fn rosy_danors(da: &mut impl crate::AsDaDst, threshold: f64) -> Result<()> {
+    let mut v = da.load_da_vec();
+    danors_vec(&mut v, threshold)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn danors_vec(da: &mut Vec<DA>, threshold: f64) -> Result<()> {
     for da_el in da.iter_mut() {
         let mut i = 0;
         while i < da_el.nonzero.len() {
@@ -190,13 +201,12 @@ pub fn rosy_danors(da: &mut Vec<DA>, threshold: f64) -> Result<()> {
     Ok(())
 }
 
-/// DAFSET: Set the DA filtering template used by DAFILT.
+/// DAFSET: Set the DA filtering template, or turn filtering off with 0.
 ///
-/// Pass `template = 0.0` (scalar 0) to disable filtering. Otherwise the
-/// single DA value is used as the template for all components.
-/// In Rosy, `template_da` is a `Vec<DA>` with at least one element;
-/// pass an empty vec to disable.
-pub fn rosy_dafset(template_da: Vec<DA>) -> Result<()> {
+/// A monomial survives DAFILT and every DA/CD multiplication only if it has
+/// a nonzero coefficient in the first component of the template.
+pub fn rosy_dafset(template: &impl crate::AsDaRef) -> Result<()> {
+    let template_da = template.as_da_vec();
     if template_da.is_empty() || (template_da.len() == 1 && template_da[0].is_zero()) {
         set_filter_da(None)
     } else {
@@ -205,39 +215,29 @@ pub fn rosy_dafset(template_da: Vec<DA>) -> Result<()> {
 }
 
 /// DAFILT: Filter `input` through the template set by DAFSET, writing to `result`.
-///
-/// For each monomial index, a coefficient is kept only if the corresponding
-/// monomial is nonzero in the template component (component 0 of the template
-/// is used as a universal mask).
-pub fn rosy_dafilt(input: &Vec<DA>, result: &mut Vec<DA>) -> Result<()> {
-    let filter = get_filter_da()?;
-    let epsilon = {
-        let rt = get_runtime().context("DAFILT requires DA initialized")?;
-        rt.config.epsilon
-    };
-
-    match filter {
-        None => {
-            // No filter set — copy input to result unchanged
-            for (r, src) in result.iter_mut().zip(input.iter()) {
-                *r = src.clone();
-            }
-        }
-        Some(template) => {
-            let mask = &template[0]; // use first template component as the monomial mask
-            for (r, src) in result.iter_mut().zip(input.iter()) {
-                // Keep only monomials that are nonzero in the mask
+pub fn rosy_dafilt(input: &impl crate::AsDaRef, result: &mut impl crate::AsDaDst) -> Result<()> {
+    let input = input.as_da_vec();
+    let mask = get_runtime()
+        .context("DAFILT requires DA initialized")?
+        .filter_mask
+        .clone();
+    let out = match mask {
+        None => input,
+        Some(mask) => input
+            .iter()
+            .map(|src| {
                 let mut new_da = DA::zero();
                 for &k in &src.nonzero {
-                    if mask.coeffs[k as usize].abs() > epsilon {
+                    if mask[k as usize] {
                         new_da.coeffs[k as usize] = src.coeffs[k as usize];
                         new_da.nonzero.push(k);
                     }
                 }
-                *r = new_da;
-            }
-        }
-    }
+                new_da
+            })
+            .collect(),
+    };
+    result.store_da_vec(out);
     Ok(())
 }
 
@@ -245,7 +245,18 @@ pub fn rosy_dafilt(input: &Vec<DA>, result: &mut Vec<DA>) -> Result<()> {
 ///
 /// `sparsity` is the fraction of monomials that will be set nonzero
 /// (0.0 = all zero, 1.0 = all filled). Uses the global Rosy RNG.
-pub fn rosy_daran(da: &mut Vec<DA>, sparsity: f64) -> Result<()> {
+/// DARAN on a DA, a DA array or an untyped cell.
+pub fn rosy_daran(da: &mut impl crate::AsDaDst, sparsity: f64) -> Result<()> {
+    let mut v = da.load_da_vec();
+    if v.is_empty() {
+        v.push(DA::zero());
+    }
+    daran_vec(&mut v, sparsity)?;
+    da.store_da_vec(v);
+    Ok(())
+}
+
+fn daran_vec(da: &mut Vec<DA>, sparsity: f64) -> Result<()> {
     let (num_monomials, epsilon) = {
         let rt = get_runtime().context("DARAN requires DA to be initialized (call DAINI first)")?;
         (rt.num_monomials, rt.config.epsilon)
@@ -277,7 +288,20 @@ pub fn rosy_daran(da: &mut Vec<DA>, sparsity: f64) -> Result<()> {
 /// - `f`: array of DAs (vector field, `dim` components)
 /// - `result`: single-component DA output
 /// - `dim`: number of components of f
-pub fn rosy_dagmd(g: &Vec<DA>, f: &Vec<DA>, result: &mut Vec<DA>, dim: usize) -> Result<()> {
+/// DAGMD with each argument a DA, a DA array or an untyped cell.
+pub fn rosy_dagmd(
+    g: &impl crate::AsDaRef,
+    f: &impl crate::AsDaRef,
+    result: &mut impl crate::AsDaDst,
+    dim: usize,
+) -> Result<()> {
+    let mut out = result.load_da_vec();
+    dagmd_vec(&g.as_da_vec(), &f.as_da_vec(), &mut out, dim)?;
+    result.store_da_vec(out);
+    Ok(())
+}
+
+fn dagmd_vec(g: &Vec<DA>, f: &Vec<DA>, result: &mut Vec<DA>, dim: usize) -> Result<()> {
     let (epsilon, num_vars, deriv_targets, deriv_exponents, n) = {
         let rt = get_runtime().context("DAGMD requires DA to be initialized (call DAINI first)")?;
         let num_vars = rt.config.num_vars;
@@ -351,7 +375,19 @@ pub fn rosy_dagmd(g: &Vec<DA>, f: &Vec<DA>, result: &mut Vec<DA>, dim: usize) ->
 /// `[order, num_vars]` for validation against the current DAINI setup.
 ///
 /// `result` is a 2D RE array: `result[m][v]` = exponent of variable v+1 in monomial m.
-pub fn rosy_dacode(params: &Vec<f64>, size: usize, result: &mut Vec<Vec<f64>>) -> Result<()> {
+/// DACODE with the parameter array and the result matrix typed or untyped.
+pub fn rosy_dacode(
+    params: &impl crate::PolvalReSrc,
+    size: usize,
+    result: &mut impl crate::ReMatDst,
+) -> Result<()> {
+    let mut out = result.load_re_mat();
+    dacode_vec(&params.to_re_vec(), size, &mut out)?;
+    result.store_re_mat(out);
+    Ok(())
+}
+
+fn dacode_vec(params: &Vec<f64>, size: usize, result: &mut Vec<Vec<f64>>) -> Result<()> {
     let (num_monomials, num_vars, monomial_list) = {
         let rt =
             get_runtime().context("DACODE requires DA to be initialized (call DAINI first)")?;
@@ -454,6 +490,7 @@ fn lie_derivative_scalar<T: DACoefficient>(
 /// Converges to machine accuracy for polynomial vector fields;
 /// DA truncation guarantees termination for any smooth f.
 fn flow_impl<T: DACoefficient>(
+    name: &str,
     rhs: &[GenericDA<T>],
     ic: &[GenericDA<T>],
     result: &mut Vec<GenericDA<T>>,
@@ -493,13 +530,18 @@ fn flow_impl<T: DACoefficient>(
     // cutoff has to be the live one for the duration of the flow.
     crate::taylor::set_epsilon(epsilon)?;
     let flowed = (|| {
-        const MAX_ITER: usize = 200;
+        // COSY gives up with "NO CONVERGENCE AFTER 200 STEPS". Probed
+        // against COSY 10.2 (x' = 30x, DAEPS placed between the k-th and
+        // (k+1)-th term): a series whose first term below DAEPS is term 201
+        // still converges there, one that needs term 202 stops with the error.
+        const MAX_TERM: usize = 201;
 
         for i in 0..n_ic {
             let mut term = ic[i].clone();
             let mut sum = term.clone();
+            let mut converged = false;
 
-            for k in 1..=MAX_ITER {
+            for k in 1..=MAX_TERM {
                 // term_k = (1/k) · L_f(term_{k-1})
                 let lie = lie_derivative_scalar(
                     &term,
@@ -521,10 +563,14 @@ fn flow_impl<T: DACoefficient>(
                     .fold(0.0f64, f64::max);
 
                 if term_norm < epsilon {
+                    converged = true;
                     break;
                 }
 
                 sum = (&sum + &term).context("Flow: accumulation failed")?;
+            }
+            if !converged {
+                bail!("$$$ ERROR IN {name}, NO CONVERGENCE AFTER 200 STEPS");
             }
 
             if let Some(r) = result.get_mut(i) {
@@ -556,7 +602,7 @@ pub fn rosy_daflo(
     let ic = ic.as_da_vec();
     let dim = crate::rosy_as_usize(&dim.into_f64());
     let mut out = result.load_da_vec();
-    flow_impl(&rhs, &ic, &mut out, dim)?;
+    flow_impl("DAFLO", &rhs, &ic, &mut out, dim)?;
     result.store_da_vec(out);
     Ok(())
 }
@@ -574,7 +620,7 @@ pub fn rosy_cdflo(
     let ic = ic.as_cd_vec();
     let dim = crate::rosy_as_usize(&dim.into_f64());
     let mut out = result.load_cd_vec();
-    flow_impl(&rhs, &ic, &mut out, dim)?;
+    flow_impl("CDFLO", &rhs, &ic, &mut out, dim)?;
     result.store_cd_vec(out);
     Ok(())
 }
@@ -616,6 +662,25 @@ pub fn rosy_danow(
 /// multiplies the coefficient by exp(i * sum_k mu_k * (a_k - b_k))
 /// where mu_k are the phase advances (tunes).
 pub fn rosy_cdf2(
+    input: &impl crate::AsCdRef,
+    tune1: impl crate::IntoF64,
+    tune2: impl crate::IntoF64,
+    tune3: impl crate::IntoF64,
+    result: &mut impl crate::AsCdDst,
+) -> Result<()> {
+    let mut out = result.load_cd_vec();
+    cdf2_vec(
+        &input.as_cd_vec(),
+        tune1.into_f64(),
+        tune2.into_f64(),
+        tune3.into_f64(),
+        &mut out,
+    )?;
+    result.store_cd_vec(out);
+    Ok(())
+}
+
+fn cdf2_vec(
     input: &Vec<CD>,
     tune1: f64,
     tune2: f64,
@@ -664,6 +729,32 @@ pub fn rosy_cdf2(
 /// For each monomial, divides by the resonance denominator (1 - exp(i*net_phase)).
 /// Terms with small denominators (resonant terms) are zeroed out.
 pub fn rosy_cdnf(
+    input: &impl crate::AsCdRef,
+    tune1: impl crate::IntoF64,
+    tune2: impl crate::IntoF64,
+    tune3: impl crate::IntoF64,
+    resonances: &impl crate::PolvalReSrc,
+    res_dims: &impl crate::PolvalReSrc,
+    n_resonances: usize,
+    result: &mut impl crate::AsCdDst,
+) -> Result<()> {
+    let mut out = result.load_cd_vec();
+    cdnf_vec(
+        &input.as_cd_vec(),
+        tune1.into_f64(),
+        tune2.into_f64(),
+        tune3.into_f64(),
+        &resonances.to_re_vec(),
+        &res_dims.to_re_vec(),
+        n_resonances,
+        &mut out,
+    )?;
+    result.store_cd_vec(out);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cdnf_vec(
     input: &Vec<CD>,
     tune1: f64,
     tune2: f64,
@@ -893,4 +984,114 @@ pub fn rosy_cdnfds(
     result.store_cd_vec(out);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::taylor::{cleanup_taylor, init_taylor, set_epsilon};
+    use serial_test::serial;
+
+    /// log10 of the k-th term r^k/k! of the flow of x' = r x from x.
+    fn log_term(r: f64, k: usize) -> f64 {
+        k as f64 * r.log10() - (1..=k).map(|i| (i as f64).log10()).sum::<f64>()
+    }
+
+    /// DAFLO of x' = r x for unit time from x, with DAEPS `eps`.
+    fn flow(r: f64, eps: f64) -> Result<f64> {
+        cleanup_taylor();
+        init_taylor(3, 1)?;
+        set_epsilon(eps)?;
+        let x = DA::variable(1)?;
+        let rhs = vec![(&x * r)?];
+        let mut out: Vec<DA> = Vec::new();
+        let res = rosy_daflo(&rhs, &vec![x], &mut out, 1.0)
+            .map(|_| out[0].get_coeff(&crate::taylor::Monomial::variable(0)));
+        set_epsilon(crate::taylor::DEFAULT_EPSILON)?;
+        cleanup_taylor();
+        res
+    }
+
+    // Intel COSY 10.2 (probe fx_da_flok.fox): x' = 30x with DAEPS halfway
+    // (in log) between the (K-1)-th and K-th term, so the first term below
+    // DAEPS is the K-th. K = 198..201 converge to e^30 = 10686474581524.46;
+    // K = 202 stops with "$$$ ERROR IN DAFLO, NO CONVERGENCE AFTER 200 STEPS".
+    // rosy-team/rosy#123 finding 34.
+    fn eps_for_term(k: usize) -> f64 {
+        10f64.powf((log_term(30.0, k - 1) + log_term(30.0, k)) / 2.0)
+    }
+
+    #[test]
+    #[serial]
+    fn daflo_converges_when_term_201_is_below_daeps() {
+        for k in [198, 200, 201] {
+            let v = flow(30.0, eps_for_term(k)).unwrap_or_else(|e| panic!("K={k}: {e}"));
+            assert!(
+                (v - 30f64.exp()).abs() < 1e-14 * 30f64.exp(),
+                "K={k}: {v} != e^30"
+            );
+        }
+    }
+
+    #[test]
+    #[serial]
+    #[should_panic(expected = "$$$ ERROR IN DAFLO, NO CONVERGENCE AFTER 200 STEPS")]
+    fn daflo_reports_no_convergence_when_term_202_is_needed() {
+        flow(30.0, eps_for_term(202)).unwrap();
+    }
+
+    // The finding's reproducer: x' = 300x. Rosy returned the 201-term
+    // partial sum 9.916e120 (e^300 = 1.94e130) without a message.
+    #[test]
+    #[serial]
+    #[should_panic(expected = "$$$ ERROR IN DAFLO, NO CONVERGENCE AFTER 200 STEPS")]
+    fn daflo_300x_does_not_converge() {
+        flow(300.0, crate::taylor::DEFAULT_EPSILON).unwrap();
+    }
+
+    // COSY 10.2 (probe fx_da_cdflo.fox): CDFLO of x' = 300x stops with
+    // "$$$ ERROR IN CDFLO, NO CONVERGENCE AFTER 200 STEPS".
+    #[test]
+    #[serial]
+    fn cdflo_300x_reports_cdflo() {
+        cleanup_taylor();
+        init_taylor(3, 1).unwrap();
+        let x = CD::variable(1).unwrap();
+        let rhs = vec![(&x * Complex64::new(300.0, 0.0)).unwrap()];
+        let mut out: Vec<CD> = Vec::new();
+        let err = rosy_cdflo(&rhs, &vec![x], &mut out, 1.0).unwrap_err();
+        cleanup_taylor();
+        assert_eq!(
+            err.to_string(),
+            "$$$ ERROR IN CDFLO, NO CONVERGENCE AFTER 200 STEPS"
+        );
+    }
+
+    // Control: a convergent flow at the default DAEPS (COSY: e^30).
+    #[test]
+    #[serial]
+    fn daflo_30x_default_eps() {
+        let v = flow(30.0, crate::taylor::DEFAULT_EPSILON).unwrap();
+        assert_eq!(format!("{v:.2}"), "10686474581524.46");
+    }
+
+    // COSY 10.2: DAINT 0 F G stops with "$$$ ERROR IN DAINT, VARIABLE
+    // NUMBER IS 0"; DAINT 3 F G with two variables crashes COSY (integer
+    // divide by zero, probe fx_da_errdaint3fg.fox). Rosy reports both as
+    // errors; the first and last valid numbers work.
+    #[test]
+    #[serial]
+    fn daint_variable_number_out_of_range_is_an_error() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let mut f = vec![DA::variable(1).unwrap()];
+        let zero = rosy_daint(&mut f.clone(), 0.0);
+        let three = rosy_daint(&mut f.clone(), 3.0);
+        let one = rosy_daint(&mut f.clone(), 1.0);
+        let two = rosy_daint(&mut f, 2.0);
+        cleanup_taylor();
+        assert!(zero.unwrap_err().to_string().contains("out of range"));
+        assert!(three.unwrap_err().to_string().contains("out of range"));
+        assert!(one.is_ok() && two.is_ok());
+    }
 }

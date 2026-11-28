@@ -13,8 +13,8 @@
 //! 1. `da_var`    (DA array, in/out) — DA vector to integrate in place
 //! 2. `var_index` (RE, integer)      — 1-based index of the variable to integrate w.r.t.
 //!
-//! > **COSY note**: In COSY INFINITY, `DAINT` takes 3 arguments `(index, input, result)`
-//! > and writes to a separate output variable. Rosy's form is in-place `(da_var, index)`.
+//! COSY's form `DAINT index input result;` is accepted too and writes
+//! `result`. Both truncate at the momentary DANOT order.
 //!
 //! ## Example
 //! ```text
@@ -22,15 +22,14 @@
 //! ```
 
 use anyhow::{Context, Error, Result, ensure};
-use rosy_lib::RosyType;
 use std::collections::BTreeSet;
 
 use crate::{
     ast::*,
     program::expressions::Expr,
     transpile::{
-        TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, add_context_to_all,
+        TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
+        add_context_to_all,
     },
 };
 
@@ -85,7 +84,6 @@ impl Transpile for DaintStatement {
     ) -> Result<TranspilationOutput, Vec<Error>> {
         let mut requested_variables = BTreeSet::new();
 
-        let da_ty = self.da_expr.type_of(context).map_err(|e| vec![e])?;
         let da_output = self.da_expr.transpile(context).map_err(|e| {
             add_context_to_all(e, "...while transpiling da_var in DAINT".to_string())
         })?;
@@ -101,21 +99,14 @@ impl Transpile for DaintStatement {
                 add_context_to_all(e, "...while transpiling dest in DAINT".to_string())
             })?;
             requested_variables.extend(dest_out.requested_variables.iter().cloned());
-            let dest_ty = dest.type_of(context).unwrap_or_else(|_| RosyType::ANY());
-            let store = if dest_ty.is_any() {
-                format!("{} = RosyValue::from(__daint)", dest_out.as_value())
-            } else if dest_ty.base_type == rosy_lib::RosyBaseType::RE {
-                format!(
-                    "{} = RosyValue::from(__daint).as_f64()",
-                    dest_out.as_value()
-                )
-            } else {
-                format!("{} = __daint", dest_out.as_value())
-            };
+            // COSY `DAINT i in out`: integrate a copy of `in` and store it in
+            // `out` through `AsDaDst`, which takes a DA or DA array variable
+            // and an ANY cell alike (and `in` may be `out`).
             format!(
-                "{{ let mut __daint = {}.clone(); rosy_lib::core::da_ops::rosy_daint(&mut __daint, rosy_as_usize(&({})))?; {store}; }}",
-                da_output.as_owned(&da_ty),
+                "{{ let mut __daint = rosy_lib::rosy_da_input({}); rosy_lib::core::da_ops::rosy_daint(&mut __daint, rosy_as_usize(&({})))?; rosy_lib::rosy_store_da({}, __daint); }}",
+                da_output.as_ref(),
                 index_output.as_value(),
+                dest_out.as_mut_ref(),
             )
         } else {
             format!(
@@ -133,4 +124,18 @@ impl Transpile for DaintStatement {
     }
 }
 
-impl TranspileableStatement for DaintStatement {}
+impl TranspileableStatement for DaintStatement {
+    // The output cell holds a DA (an ANY cell in COSY syntax), so an
+    // untyped destination is not left a real that silently drops it.
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::resolve::TypeResolver,
+        ctx: &mut crate::resolve::ScopeContext,
+        _source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        if let Some(dest) = &self.dest_expr {
+            super::wire_da_result_cell(dest, resolver, ctx, "DAINT");
+        }
+        Some(Ok(()))
+    }
+}

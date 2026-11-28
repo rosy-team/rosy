@@ -56,15 +56,19 @@ impl RosyABS for DA {
     }
 }
 
-/// ABS for CD - returns max absolute value (norm) among all complex coefficients
+/// ABS for CD: the larger of the max norms of the real and imaginary parts
+/// (manual A.3), not the largest complex modulus. (3+4i) x1 gives 4, not 5.
 impl RosyABS for CD {
     type Output = RE;
     fn rosy_abs(&self) -> anyhow::Result<RE> {
-        use crate::taylor::DACoefficient;
-        Ok(self
-            .coeffs_iter()
-            .into_iter()
-            .map(|(_, c)| c.abs())
-            .fold(0.0_f64, f64::max))
+        Ok(cd_max_norm(self))
     }
+}
+
+/// COSY's norm of a CD: max over the coefficients of |Re c| and |Im c|.
+pub fn cd_max_norm(cd: &CD) -> RE {
+    cd.coeffs_iter()
+        .into_iter()
+        .map(|(_, c)| c.re.abs().max(c.im.abs()))
+        .fold(0.0_f64, f64::max)
 }

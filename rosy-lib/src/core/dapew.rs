@@ -45,9 +45,20 @@ fn decode_transport_id(id: u64) -> [u8; MAX_VARS] {
 // DAREA
 // ============================================================================
 
-/// Read a single DA vector from a file unit (inverse of one-component DAPRV).
+/// Read a single DA vector from a file unit.
 ///
-/// The file must contain data in DAPRV format written by [`crate::core::daprv::rosy_daprv`].
+/// Reads the layout `WRITE` produces for a DA, as COSY's DAREA does:
+///
+/// ```text
+///      I  COEFFICIENT            ORDER EXPONENTS
+///      1  -.5000000000000000       0   0 0
+///      2   2.000000000000000       1   1 0
+///      -----------------------------------
+/// ```
+///
+/// (or `ALL COMPONENTS ZERO` for a zero DA). Each row is the term number,
+/// the coefficient, the order and one exponent per variable. Like COSY,
+/// a block in DAPRV's layout reads as the zero DA.
 ///
 /// Arguments:
 /// - `unit`: unit number to read from
@@ -70,8 +81,23 @@ pub fn rosy_darea(
     out[0] = DA::zero();
 
     let nv = num_vars.min(MAX_VARS);
+    let parse_coeff = |tok: &str| -> f64 {
+        tok.parse().unwrap_or_else(|_| {
+            crate::strict::lossy(|| format!("DA coefficient {tok:?} read as 0"));
+            0.0
+        })
+    };
+    let parse_exp = |tok: &str| -> u8 {
+        tok.parse().unwrap_or_else(|_| {
+            crate::strict::lossy(|| format!("DA exponent {tok:?} read as 0"));
+            0
+        })
+    };
 
-    // Read COSY DAPRV format: coefficient lines until separator (all dashes)
+    // Rows count only after WRITE's header line. COSY 10.2 reads nothing
+    // from a block in DAPRV's layout (DAPRV then DAREA gives the zero DA),
+    // and so does Rosy now.
+    let mut in_block = false;
     loop {
         let line = rosy_read_from_unit(unit).context("Failed to read data line in DAREA")?;
         let trimmed = line.trim();
@@ -80,37 +106,28 @@ pub fn rosy_darea(
         if trimmed.chars().all(|c| c == '-') && !trimmed.is_empty() {
             break;
         }
-        if trimmed.is_empty() {
+        if trimmed.contains("COEFFICIENT") {
+            in_block = true;
             continue;
         }
-
-        // COSY DAPRV format: `{coeff:17.12}     {concatenated_exps}`
+        if !in_block {
+            continue;
+        }
+        // I, coefficient, order, one exponent per variable. Any row WRITE
+        // makes has at least four fields; shorter lines are not rows.
         let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-        if tokens.len() < 2 {
+        if tokens.len() < 3 {
             continue;
         }
-
-        let coeff: f64 = tokens[0].parse().unwrap_or_else(|_| {
-            crate::strict::lossy(|| format!("DA coefficient {:?} read as 0", tokens[0]));
-            0.0
-        });
-        if coeff.abs() <= 1e-15 {
-            continue;
-        }
-
-        // Exponents are concatenated single digits, e.g. "10" = x1=1, x2=0
         let mut exponents = [0u8; MAX_VARS];
-        for (i, ch) in tokens[1].chars().enumerate().take(nv) {
-            exponents[i] = ch.to_digit(10).unwrap_or_else(|| {
-                crate::strict::lossy(|| {
-                    format!("exponent digit {ch:?} in {:?} read as 0", tokens[1])
-                });
-                0
-            }) as u8;
+        for (i, tok) in tokens[3..].iter().enumerate().take(nv) {
+            exponents[i] = parse_exp(tok);
         }
-
-        let monomial = Monomial::new(exponents);
-        out[0].set_coeff(monomial, coeff);
+        let coeff = parse_coeff(tokens[1]);
+        if coeff == 0.0 {
+            continue;
+        }
+        out[0].set_coeff(Monomial::new(exponents), coeff);
     }
     da.store_da_vec(out);
 
@@ -373,7 +390,20 @@ pub fn rosy_dapep(
 /// - `i`: variable index (1-based; 0 = aggregate over all variables at order j)
 /// - `j`: target order
 /// - `result`: written with the summation norm estimate
-pub fn rosy_daest(da: &Vec<DA>, i: usize, j: u32, result: &mut f64) -> Result<()> {
+/// DAEST with the DA and the result typed or untyped.
+pub fn rosy_daest(
+    da: &impl crate::AsDaRef,
+    i: usize,
+    j: u32,
+    result: &mut impl crate::SetF64,
+) -> Result<()> {
+    let mut r = 0.0;
+    daest_vec(&da.as_da_vec(), i, j, &mut r)?;
+    result.set_f64(r);
+    Ok(())
+}
+
+fn daest_vec(da: &Vec<DA>, i: usize, j: u32, result: &mut f64) -> Result<()> {
     *result = 0.0;
     if da.is_empty() {
         return Ok(());

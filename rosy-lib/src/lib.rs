@@ -401,6 +401,12 @@ impl PolvalReDst for RosyValue {
 pub trait AsDaDst {
     fn load_da_vec(&self) -> Vec<DA>;
     fn store_da_vec(&mut self, v: Vec<DA>);
+    /// Store results where `None` is COSY's real 0 (DADIU/DADMU when the
+    /// division is not possible). A cell that can hold any type becomes the
+    /// real 0; a DA-typed one gets the zero DA.
+    fn store_da_results(&mut self, v: Vec<Option<DA>>) {
+        self.store_da_vec(v.into_iter().map(|d| d.unwrap_or_else(DA::zero)).collect());
+    }
 }
 impl AsDaDst for Vec<DA> {
     fn load_da_vec(&self) -> Vec<DA> {
@@ -422,6 +428,29 @@ impl AsDaDst for Vec<RosyValue> {
             self[i] = RosyValue::DA(x);
         }
     }
+    fn store_da_results(&mut self, v: Vec<Option<DA>>) {
+        if v.len() > self.len() {
+            self.resize(v.len(), RosyValue::RE(0.0));
+        }
+        for (i, x) in v.into_iter().enumerate() {
+            self[i] = x.map_or(RosyValue::RE(0.0), RosyValue::DA);
+        }
+    }
+}
+/// Store a DA procedure's result into its output argument.
+pub fn rosy_store_da(dst: &mut impl AsDaDst, v: Vec<DA>) {
+    dst.store_da_vec(v);
+}
+
+/// A single DA variable (`VARIABLE (DA) G`) as an output: it takes the
+/// first component.
+impl AsDaDst for DA {
+    fn load_da_vec(&self) -> Vec<DA> {
+        vec![self.clone()]
+    }
+    fn store_da_vec(&mut self, v: Vec<DA>) {
+        *self = v.into_iter().next().unwrap_or_else(DA::zero);
+    }
 }
 impl AsDaDst for f64 {
     fn load_da_vec(&self) -> Vec<DA> {
@@ -440,10 +469,43 @@ impl AsDaDst for RosyValue {
             *self = RosyValue::Arr(v.into_iter().map(RosyValue::DA).collect());
         }
     }
+    fn store_da_results(&mut self, v: Vec<Option<DA>>) {
+        let cell = |x: Option<DA>| x.map_or(RosyValue::RE(0.0), RosyValue::DA);
+        if v.len() == 1 {
+            *self = cell(v.into_iter().next().unwrap());
+        } else {
+            *self = RosyValue::Arr(v.into_iter().map(cell).collect());
+        }
+    }
+}
+
+/// COSY's `DA(x)` of a value that is not a variable number (manual A.3):
+/// DA of a DA has no effect and DA of a CD takes its real part. A real
+/// gives the x-th identity component.
+pub fn rosy_da_of(x: &RosyValue) -> anyhow::Result<DA> {
+    match x {
+        RosyValue::DA(d) => Ok(d.clone()),
+        RosyValue::CD(c) => Ok(c.real_part()),
+        other => DA::variable(rosy_as_usize(&other.as_f64())),
+    }
+}
+/// COSY's `CD(x)`: CD of a DA converts it, CD of a CD has no effect, a real
+/// gives the x-th identity component (manual A.3).
+pub fn rosy_cd_of(x: &RosyValue) -> anyhow::Result<CD> {
+    match x {
+        RosyValue::DA(d) => Ok(CD::from_da(d)),
+        RosyValue::CD(c) => Ok(c.clone()),
+        other => CD::variable(rosy_as_usize(&other.as_f64())),
+    }
 }
 
 pub trait AsDaRef {
     fn as_da_vec(&self) -> Vec<DA>;
+}
+/// Copy a DA procedure's input out before the call, so the same variable
+/// can also be the output (COSY's `DAFILT G G`) without a borrow conflict.
+pub fn rosy_da_input(x: &impl AsDaRef) -> Vec<DA> {
+    x.as_da_vec()
 }
 impl AsDaRef for Vec<DA> {
     fn as_da_vec(&self) -> Vec<DA> {
@@ -747,6 +809,103 @@ pub fn rosy_veunit(v: &impl PolvalReSrc) -> Vec<f64> {
     } else {
         src.iter().map(|x| x / norm).collect()
     }
+}
+
+/// An output matrix of LINV/MBLOCK. Only the leading `n x n` block is
+/// written; COSY leaves the rest of a larger array as it was.
+pub trait ReBlockDst {
+    fn store_re_block(&mut self, block: &[Vec<f64>], n: usize);
+}
+impl ReBlockDst for Vec<Vec<f64>> {
+    fn store_re_block(&mut self, block: &[Vec<f64>], n: usize) {
+        if self.len() < n {
+            self.resize(n, Vec::new());
+        }
+        for (i, row) in self.iter_mut().enumerate().take(n) {
+            if row.len() < n {
+                row.resize(n, 0.0);
+            }
+            for (j, x) in row.iter_mut().enumerate().take(n) {
+                *x = block[i][j];
+            }
+        }
+    }
+}
+impl ReBlockDst for Vec<Vec<RosyValue>> {
+    fn store_re_block(&mut self, block: &[Vec<f64>], n: usize) {
+        if self.len() < n {
+            self.resize(n, Vec::new());
+        }
+        for (i, row) in self.iter_mut().enumerate().take(n) {
+            if row.len() < n {
+                row.resize(n, RosyValue::RE(0.0));
+            }
+            for (j, x) in row.iter_mut().enumerate().take(n) {
+                *x = RosyValue::RE(block[i][j]);
+            }
+        }
+    }
+}
+impl ReBlockDst for RosyValue {
+    fn store_re_block(&mut self, block: &[Vec<f64>], n: usize) {
+        let mut rows: Vec<Vec<RosyValue>> = match self {
+            RosyValue::Arr(rows) => rows
+                .iter()
+                .map(|row| match row {
+                    RosyValue::Arr(v) => v.clone(),
+                    other => vec![other.clone()],
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        rows.store_re_block(block, n);
+        *self = RosyValue::Arr(rows.into_iter().map(RosyValue::Arr).collect());
+    }
+}
+/// A 2-D real output array (DACODE, DACQLC), typed or untyped.
+pub trait ReMatDst {
+    fn load_re_mat(&self) -> Vec<Vec<f64>>;
+    fn store_re_mat(&mut self, m: Vec<Vec<f64>>);
+}
+impl ReMatDst for Vec<Vec<f64>> {
+    fn load_re_mat(&self) -> Vec<Vec<f64>> {
+        self.clone()
+    }
+    fn store_re_mat(&mut self, m: Vec<Vec<f64>>) {
+        *self = m;
+    }
+}
+impl ReMatDst for Vec<Vec<RosyValue>> {
+    fn load_re_mat(&self) -> Vec<Vec<f64>> {
+        self.to_re_mat()
+    }
+    fn store_re_mat(&mut self, m: Vec<Vec<f64>>) {
+        *self = m
+            .into_iter()
+            .map(|row| row.into_iter().map(RosyValue::RE).collect())
+            .collect();
+    }
+}
+impl ReMatDst for RosyValue {
+    fn load_re_mat(&self) -> Vec<Vec<f64>> {
+        self.to_re_mat()
+    }
+    fn store_re_mat(&mut self, m: Vec<Vec<f64>>) {
+        *self = RosyValue::Arr(
+            m.into_iter()
+                .map(|row| RosyValue::Arr(row.into_iter().map(RosyValue::RE).collect()))
+                .collect(),
+        );
+    }
+}
+
+/// Copy a matrix argument (typed or untyped) into `Vec<Vec<f64>>`.
+pub fn rosy_re_mat(x: &impl AsReMat) -> Vec<Vec<f64>> {
+    x.to_re_mat()
+}
+
+pub fn rosy_store_re_block(dst: &mut impl ReBlockDst, block: &[Vec<f64>], n: usize) {
+    dst.store_re_block(block, n);
 }
 
 pub trait AsReMat {
@@ -1787,5 +1946,47 @@ mod parse_real_tests {
         assert_eq!(String::from("1D3").rosy_re_convert().unwrap(), 1000.0);
         assert_eq!(String::from("ABC").rosy_re_convert().unwrap(), 0.0);
         assert_eq!(RosyValue::ST("-.5d1".into()).as_f64(), -5.0);
+    }
+}
+
+/// DA results stored into an untyped array (`Vec<RosyValue>`): element by
+/// element like `store_da_vec`, a "no result" (DADIU's 0) as the real 0,
+/// the rest of the array left alone. (COSY itself retypes the whole
+/// variable; Rosy keeps the array.)
+#[cfg(test)]
+mod da_store_tests {
+    use super::*;
+    use serial_test::serial;
+
+    #[test]
+    #[serial]
+    fn store_da_results_into_untyped_array() {
+        crate::taylor::cleanup_taylor();
+        crate::taylor::init_taylor(2, 1).unwrap();
+        let x = DA::variable(1).unwrap();
+        let mut arr = vec![RosyValue::RE(-7.0), RosyValue::RE(5.0), RosyValue::RE(9.0)];
+        arr.store_da_results(vec![None, Some(x.clone())]);
+        assert!(matches!(arr[0], RosyValue::RE(v) if v == 0.0));
+        assert!(matches!(&arr[1], RosyValue::DA(d) if *d == x));
+        assert!(matches!(arr[2], RosyValue::RE(v) if v == 9.0));
+        assert_eq!(arr.len(), 3);
+        let mut short = vec![RosyValue::RE(1.0)];
+        short.store_da_results(vec![Some(x.clone()), None]);
+        assert_eq!(short.len(), 2);
+        assert!(matches!(short[1], RosyValue::RE(v) if v == 0.0));
+        crate::taylor::cleanup_taylor();
+    }
+
+    // A plain DA variable as an in/out argument hands its value in.
+    #[test]
+    #[serial]
+    fn da_as_output_loads_its_value() {
+        crate::taylor::cleanup_taylor();
+        crate::taylor::init_taylor(2, 1).unwrap();
+        let x = DA::variable(1).unwrap();
+        let v = AsDaDst::load_da_vec(&x);
+        assert_eq!(v.len(), 1);
+        assert!(v[0] == x);
+        crate::taylor::cleanup_taylor();
     }
 }

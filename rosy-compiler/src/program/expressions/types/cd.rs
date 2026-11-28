@@ -86,11 +86,16 @@ impl Transpile for CDExpr {
                 .collect::<Vec<_>>()
         })?;
 
-        // Use CD::variable(usize) to create a CD differential variable
-        let serialization = format!(
-            "CD::variable(rosy_as_usize(&({})))?",
-            index_output.as_value()
-        );
+        // CD(i) of a number is the i-th identity component. COSY also takes
+        // CD of a DA (converts it) and of a CD (no effect), manual A.3.
+        let index_ty = self.index.type_of(context).ok();
+        let v = index_output.as_value();
+        let serialization = match index_ty {
+            Some(t) if t == RosyType::CD() => v,
+            Some(t) if t == RosyType::DA() => format!("CD::from_da(&({v}))"),
+            Some(t) if t.is_any() => format!("rosy_lib::rosy_cd_of(&({v}))?"),
+            _ => format!("CD::variable(rosy_as_usize(&({v})))?"),
+        };
 
         Ok(TranspilationOutput {
             serialization,

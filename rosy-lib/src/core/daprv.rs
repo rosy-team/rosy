@@ -371,7 +371,7 @@ pub fn rosy_darev(
 ///
 /// Arguments:
 /// - `input`: the input DA vector array (`Vec<DA>`)
-/// - `scales`: array of scale factors a_i (one per variable; 1-based indexing used via m1/m2)
+/// - `scales`: array of scale factors a_i, indexed by variable number (a_i = `scales[i-1]`)
 /// - `shifts`: array of translation factors c_i
 /// - `m1`: start index (1-based)
 /// - `m2`: end index (1-based, inclusive)
@@ -392,11 +392,15 @@ pub fn rosy_datrn(
     // Build substitution DAs: for each variable i (1-based), build the DA for the new expression.
     // Variables outside [m1, m2] are identity: new_x_i = x_i.
     // Variables inside [m1, m2] become: new_x_i = a_i * x_i + c_i.
+    // COSY 10.2 transforms the same variables for m1..m2 = 3..2 as for 2..3.
+    let (lo, hi) = (m1.min(m2), m1.max(m2));
     let mut substitutions: Vec<DA> = Vec::with_capacity(num_vars);
     for var_idx in 1..=num_vars {
-        if var_idx >= m1 && var_idx <= m2 {
-            // Index into scales/shifts arrays (0-based offset from m1)
-            let arr_idx = var_idx - m1;
+        if var_idx >= lo && var_idx <= hi {
+            // a_i and c_i are indexed by the variable number i (COSY manual
+            // A.4: "transforms x_i with a_i x_i + c_i for i = m1..m2"), not
+            // by the position from m1.
+            let arr_idx = var_idx - 1;
             let a_i = if arr_idx < scales.len() {
                 scales[arr_idx]
             } else {
@@ -539,126 +543,114 @@ pub fn rosy_daplu(
     Ok(())
 }
 
-/// DADIU: Divide a DA vector by independent variable xi.
+/// Shared body of DADIU and DADMU: divide each DA by x_i and, for DADMU,
+/// multiply by x_j.
 ///
-/// For each term whose xi-exponent ≥ 1, the result is the term with that
-/// exponent decremented by 1. Terms without xi as a factor are dropped (return 0).
+/// COSY divides only when every term of the DA contains x_i (manual A.4:
+/// "If the division is not possible, 0 is returned"). One term without
+/// x_i, a constant included, makes the whole result 0, and COSY's 0 is a
+/// real number (`None` here); a DA that is already zero stays a zero DA.
+fn divide_by_variable(
+    name: &str,
+    da_in: &[DA],
+    var_i: usize,
+    var_j: Option<usize>,
+) -> Result<Vec<Option<DA>>> {
+    let config = get_config()
+        .with_context(|| format!("{name} requires DA to be initialized (call DAINI first)"))?;
+    let check = |v: usize, what: &str| -> Result<usize> {
+        match v.checked_sub(1) {
+            Some(v0) if v0 < config.num_vars => Ok(v0),
+            _ => bail!("{name}: {what} {} out of range [1, {}]", v, config.num_vars),
+        }
+    };
+    // DANOTW stores one power of x_v as exponent w_v.
+    let unit_of = |v0: usize| -> Result<u8> {
+        let rt = crate::taylor::get_runtime()?;
+        Ok(rt.monomial_list[rt.variable_indices[v0] as usize].exponents[v0])
+    };
+    let (i0, ui, j) = match var_j {
+        // COSY 10.2: DADIU by a variable number above the DAINI count is
+        // not an error; no term contains it, so the result is 0.
+        None if var_i > config.num_vars => {
+            return Ok(da_in
+                .iter()
+                .map(|da| if da.is_zero() { Some(DA::zero()) } else { None })
+                .collect());
+        }
+        None => {
+            let i0 = check(var_i, "variable index")?;
+            (i0, unit_of(i0)?, None)
+        }
+        Some(var_j) => {
+            // COSY 10.2 stops when the two variables carry different DANOTW
+            // weights, and treats a variable past the DAINI count (either
+            // one: DADMU 1 3 and DADMU 3 1 with two variables) as one.
+            let weights_differ = || {
+                anyhow::anyhow!(
+                    "$$$ ERROR IN {name}, THE DA WEIGHTS OF DIVIDING AND MULTIPLYING VARIABLES HAVE TO AGREE"
+                )
+            };
+            let i0 = check(var_i, "variable index").map_err(|_| weights_differ())?;
+            let j0 = check(var_j, "second variable index").map_err(|_| weights_differ())?;
+            let (ui, uj) = (unit_of(i0)?, unit_of(j0)?);
+            if ui != uj {
+                return Err(weights_differ());
+            }
+            (i0, ui, Some(j0))
+        }
+    };
+
+    let mut out = Vec::with_capacity(da_in.len());
+    for da in da_in {
+        let terms = da.coeffs_iter();
+        if terms.iter().any(|(m, _)| m.exponents[i0] < ui) {
+            out.push(None);
+            continue;
+        }
+        let mut accum: rustc_hash::FxHashMap<Monomial, f64> = Default::default();
+        for (monomial, coeff) in terms {
+            let mut e = monomial.exponents;
+            e[i0] -= ui;
+            if let Some(j0) = j {
+                e[j0] = e[j0].saturating_add(ui);
+            }
+            *accum.entry(Monomial::new(e)).or_insert(0.0) += coeff;
+        }
+        out.push(Some(DA::from_coeffs(accum)));
+    }
+    Ok(out)
+}
+
+/// DADIU: Divide a DA by independent variable x_i (COSY `DADIU i in out`).
 ///
-/// Arguments:
-/// - `var_idx`: 1-based index of the variable to divide by
-/// - `da_in`:   source DA array
-/// - `result`:  output DA array
+/// Returns 0 when some term of the DA does not contain x_i; see
+/// [`divide_by_variable`].
 pub fn rosy_dadiu(
     var_idx: impl crate::IntoF64,
     da_in: &impl crate::AsDaRef,
     result: &mut impl crate::AsDaDst,
 ) -> Result<()> {
-    use rustc_hash::FxHashMap;
     let var_idx = crate::rosy_as_usize(&var_idx.into_f64());
-    let da_in = da_in.as_da_vec();
-    let mut out = result.load_da_vec();
-
-    let config = get_config().context("DADIU requires DA to be initialized (call OV first)")?;
-    let var_0idx = var_idx
-        .checked_sub(1)
-        .ok_or_else(|| anyhow::anyhow!("DADIU: var_idx must be >= 1, got {}", var_idx))?;
-    if var_0idx >= config.num_vars {
-        bail!(
-            "DADIU: var_idx {} out of range [1, {}]",
-            var_idx,
-            config.num_vars
-        );
-    }
-
-    out.resize_with(da_in.len(), DA::zero);
-
-    for (comp_idx, da) in da_in.iter().enumerate() {
-        let mut accum: FxHashMap<Monomial, f64> = FxHashMap::default();
-
-        for (monomial, coeff) in da.coeffs_iter() {
-            if monomial.total_order as u32 > config.max_order {
-                continue;
-            }
-            if coeff.abs() <= config.epsilon {
-                continue;
-            }
-            let e_v = monomial.exponents[var_0idx];
-            if e_v == 0 {
-                continue; // term not divisible by xi — dropped
-            }
-            let mut new_exps = monomial.exponents;
-            new_exps[var_0idx] = e_v - 1;
-            let new_mono = Monomial::new(new_exps);
-            *accum.entry(new_mono).or_insert(0.0) += coeff;
-        }
-
-        out[comp_idx] = DA::from_coeffs(accum);
-    }
-    result.store_da_vec(out);
-
+    let out = divide_by_variable("DADIU", &da_in.as_da_vec(), var_idx, None)?;
+    result.store_da_results(out);
     Ok(())
 }
 
-/// DADMU: Divide a DA vector by xi then multiply by xj.
+/// DADMU: Divide a DA by x_i, then multiply by x_j (COSY `DADMU i j in out`).
 ///
-/// For each term whose xi-exponent ≥ 1, the result is the term with the
-/// xi-exponent decremented and the xj-exponent incremented.
-/// Terms not divisible by xi are dropped (return 0).
-///
-/// Arguments:
-/// - `var_i`:  1-based index of the variable to divide by
-/// - `var_j`:  1-based index of the variable to multiply by
-/// - `da_in`:  source DA array
-/// - `result`: output DA array
-pub fn rosy_dadmu(var_i: usize, var_j: usize, da_in: &Vec<DA>, result: &mut Vec<DA>) -> Result<()> {
-    use rustc_hash::FxHashMap;
-
-    let config = get_config().context("DADMU requires DA to be initialized (call OV first)")?;
-    let i_0idx = var_i
-        .checked_sub(1)
-        .ok_or_else(|| anyhow::anyhow!("DADMU: var_i must be >= 1, got {}", var_i))?;
-    let j_0idx = var_j
-        .checked_sub(1)
-        .ok_or_else(|| anyhow::anyhow!("DADMU: var_j must be >= 1, got {}", var_j))?;
-    if i_0idx >= config.num_vars {
-        bail!(
-            "DADMU: var_i {} out of range [1, {}]",
-            var_i,
-            config.num_vars
-        );
-    }
-    if j_0idx >= config.num_vars {
-        bail!(
-            "DADMU: var_j {} out of range [1, {}]",
-            var_j,
-            config.num_vars
-        );
-    }
-
-    result.resize_with(da_in.len(), DA::zero);
-
-    for (comp_idx, da) in da_in.iter().enumerate() {
-        let mut accum: FxHashMap<Monomial, f64> = FxHashMap::default();
-
-        for (monomial, coeff) in da.coeffs_iter() {
-            if coeff.abs() <= config.epsilon {
-                continue;
-            }
-            let e_i = monomial.exponents[i_0idx];
-            if e_i == 0 {
-                continue; // not divisible by xi — dropped
-            }
-            let mut new_exps = monomial.exponents;
-            new_exps[i_0idx] = e_i - 1;
-            new_exps[j_0idx] = new_exps[j_0idx].saturating_add(1);
-            // total_order is unchanged (div by xi cancels mul by xj)
-            let new_mono = Monomial::new(new_exps);
-            *accum.entry(new_mono).or_insert(0.0) += coeff;
-        }
-
-        result[comp_idx] = DA::from_coeffs(accum);
-    }
-
+/// Returns 0 when some term of the DA does not contain x_i; see
+/// [`divide_by_variable`].
+pub fn rosy_dadmu(
+    var_i: impl crate::IntoF64,
+    var_j: impl crate::IntoF64,
+    da_in: &impl crate::AsDaRef,
+    result: &mut impl crate::AsDaDst,
+) -> Result<()> {
+    let var_i = crate::rosy_as_usize(&var_i.into_f64());
+    let var_j = crate::rosy_as_usize(&var_j.into_f64());
+    let out = divide_by_variable("DADMU", &da_in.as_da_vec(), var_i, Some(var_j))?;
+    result.store_da_results(out);
     Ok(())
 }
 
@@ -720,6 +712,21 @@ pub fn rosy_dacliw(
 /// - `linear`:   n-element output vector
 /// - `constant`: output scalar (constant term)
 pub fn rosy_dacqlc(
+    da: &impl crate::AsDaRef,
+    n: usize,
+    hessian: &mut impl crate::ReMatDst,
+    linear: &mut impl crate::PolvalReDst,
+    constant: &mut impl crate::SetF64,
+) -> Result<()> {
+    let (mut h, mut l, mut c) = (hessian.load_re_mat(), linear.load_re_vec(), 0.0);
+    dacqlc_vec(&da.as_da_vec(), n, &mut h, &mut l, &mut c)?;
+    hessian.store_re_mat(h);
+    linear.store_re_vec(l);
+    constant.set_f64(c);
+    Ok(())
+}
+
+fn dacqlc_vec(
     da: &Vec<DA>,
     n: usize,
     hessian: &mut Vec<Vec<f64>>,
@@ -735,8 +742,11 @@ pub fn rosy_dacqlc(
     // Constant term
     *constant = da_ref.get_coeff(&Monomial::constant());
 
-    // Linear terms
-    linear.resize(n, 0.0);
+    // Linear terms: the first n entries; the rest of a longer array is
+    // left alone (COSY 10.2: L(3) keeps its value for size 2).
+    if linear.len() < n {
+        linear.resize(n, 0.0);
+    }
     for i in 0..n {
         if i < config.num_vars {
             linear[i] = da_ref.get_coeff(&Monomial::variable(i));
@@ -745,10 +755,14 @@ pub fn rosy_dacqlc(
         }
     }
 
-    // Quadratic (Hessian) terms
-    hessian.resize_with(n, || vec![0.0; n]);
-    for row in hessian.iter_mut() {
-        row.resize(n, 0.0);
+    // Quadratic (Hessian) terms. COSY 10.2 writes the whole n x n block,
+    // zeros where n is above the number of variables.
+    if hessian.len() < n {
+        hessian.resize_with(n, || vec![0.0; n]);
+    }
+    for row in hessian.iter_mut().take(n) {
+        row.resize(n.max(row.len()), 0.0);
+        row[..n].fill(0.0);
     }
 
     for i in 0..n.min(config.num_vars) {
@@ -777,6 +791,7 @@ mod tests {
     use super::*;
     use serial_test::serial;
 
+    use crate::RosyValue;
     use crate::taylor::{cleanup_taylor, init_taylor};
 
     #[test]
@@ -874,5 +889,102 @@ mod tests {
         let garbage = "hello world";
         assert!(!is_cosy_daprv_row(garbage, 5, 6));
         assert!(!is_legacy_daprv_row(garbage, 6));
+    }
+
+    // COSY 10.2 (probe fx_da_errdadmu13.fox): DADMU 1 3 F G with two
+    // variables stops with this message (x3 carries no weight).
+    #[test]
+    #[serial]
+    fn dadmu_to_a_variable_past_daini_is_an_error() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let f = vec![(&DA::variable(1).unwrap() * &DA::variable(2).unwrap()).unwrap()];
+        let mut g: Vec<DA> = Vec::new();
+        let err = rosy_dadmu(1.0, 3.0, &f, &mut g).unwrap_err().to_string();
+        let ok = rosy_dadmu(1.0, 2.0, &f, &mut g);
+        cleanup_taylor();
+        assert_eq!(
+            err,
+            "$$$ ERROR IN DADMU, THE DA WEIGHTS OF DIVIDING AND MULTIPLYING VARIABLES HAVE TO AGREE"
+        );
+        assert!(ok.is_ok());
+    }
+
+    // COSY 10.2 (probe fx_da_errdadmu31fg.fox) gives the same message for
+    // DADMU 3 1. At the largest number of variables Rosy supports, the
+    // last variable works and one past it is the same error (not an
+    // index past the runtime's tables).
+    #[test]
+    #[serial]
+    fn dadmu_variable_numbers_at_and_past_the_last() {
+        cleanup_taylor();
+        init_taylor(1, crate::taylor::MAX_VARS).unwrap();
+        let n = crate::taylor::MAX_VARS as f64;
+        let f = vec![DA::variable(1).unwrap()];
+        let mut g: Vec<DA> = Vec::new();
+        let last = rosy_dadmu(1.0, n, &f, &mut g);
+        let past_j = rosy_dadmu(1.0, n + 1.0, &f, &mut g).map_err(|e| e.to_string());
+        let past_i = rosy_dadmu(n + 1.0, 1.0, &f, &mut g).map_err(|e| e.to_string());
+        cleanup_taylor();
+        assert!(last.is_ok());
+        assert!(past_j.unwrap_err().contains("HAVE TO AGREE"));
+        assert!(past_i.unwrap_err().contains("HAVE TO AGREE"));
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let f = vec![(&DA::variable(1).unwrap() * &DA::variable(2).unwrap()).unwrap()];
+        let three_one = rosy_dadmu(3.0, 1.0, &f, &mut g).map_err(|e| e.to_string());
+        cleanup_taylor();
+        assert!(three_one.unwrap_err().contains("HAVE TO AGREE"));
+    }
+
+    // DADIU by the last variable divides; by one past it gives 0 (COSY
+    // 10.2: DADIU 2 F G of x1x2 is x1, DADIU 3 F G is 0).
+    #[test]
+    #[serial]
+    fn dadiu_at_and_past_the_last_variable() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let x1 = DA::variable(1).unwrap();
+        let f = vec![(&x1 * &DA::variable(2).unwrap()).unwrap()];
+        let mut g: Vec<RosyValue> = Vec::new();
+        rosy_dadiu(2.0, &f, &mut g).unwrap();
+        let at = matches!(&g[0], RosyValue::DA(d) if *d == x1);
+        rosy_dadiu(3.0, &f, &mut g).unwrap();
+        let past = matches!(g[0], RosyValue::RE(v) if v == 0.0);
+        cleanup_taylor();
+        assert!(at, "DADIU 2 of x1x2 is x1");
+        assert!(past, "DADIU 3 with two variables is the real 0");
+    }
+
+    // COSY 10.2 stops the same way when x_i and x_j have different DANOTW
+    // weights (its message names that case).
+    #[test]
+    #[serial]
+    fn dadmu_between_different_weights_is_an_error() {
+        cleanup_taylor();
+        crate::taylor::set_weight_vector(vec![1, 2]).unwrap();
+        init_taylor(4, 2).unwrap();
+        let f = vec![(&DA::variable(1).unwrap() * &DA::variable(2).unwrap()).unwrap()];
+        let mut g: Vec<DA> = Vec::new();
+        let err = rosy_dadmu(1.0, 2.0, &f, &mut g).map_err(|e| e.to_string());
+        let same = rosy_dadmu(1.0, 1.0, &f, &mut g);
+        cleanup_taylor();
+        assert!(err.unwrap_err().contains("HAVE TO AGREE"));
+        assert!(same.is_ok());
+    }
+
+    // DADIU by variable 0 has no meaning; COSY's DAINT says "VARIABLE
+    // NUMBER IS 0" for the same mistake. Rosy reports it instead of
+    // reading exponent -1.
+    #[test]
+    #[serial]
+    fn dadiu_by_variable_zero_is_an_error() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let f = vec![DA::variable(1).unwrap()];
+        let mut g: Vec<DA> = Vec::new();
+        let r = rosy_dadiu(0.0, &f, &mut g);
+        cleanup_taylor();
+        assert!(r.unwrap_err().to_string().contains("out of range"));
     }
 }

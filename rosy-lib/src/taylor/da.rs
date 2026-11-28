@@ -1086,6 +1086,19 @@ pub(crate) fn multiply_truncated_into<T: DACoefficient>(
     }
 }
 
+/// DAFSET: drop the product terms whose monomial is not in the filter
+/// template (COSY applies the filter to DA and CD multiplications).
+fn apply_filter_mask<T: DACoefficient>(coeffs: &mut [T], nonzero: &mut Vec<u32>, mask: &[bool]) {
+    nonzero.retain(|&k| {
+        if mask[k as usize] {
+            true
+        } else {
+            coeffs[k as usize] = T::zero();
+            false
+        }
+    });
+}
+
 impl<T: DACoefficient> Mul<&DA<T>> for &DA<T> {
     type Output = Result<DA<T>>;
 
@@ -1169,6 +1182,9 @@ impl<T: DACoefficient> Mul<&DA<T>> for &DA<T> {
                     *c = T::zero();
                 }
             }
+            if let Some(mask) = &rt.filter_mask {
+                apply_filter_mask(&mut result, &mut nonzero, mask);
+            }
             return Ok(DA {
                 coeffs: result,
                 nonzero,
@@ -1227,6 +1243,9 @@ impl<T: DACoefficient> Mul<&DA<T>> for &DA<T> {
         }
 
         bitset_pool_return(written);
+        if let Some(mask) = &rt.filter_mask {
+            apply_filter_mask(&mut result, &mut nonzero, mask);
+        }
 
         Ok(DA {
             coeffs: result,

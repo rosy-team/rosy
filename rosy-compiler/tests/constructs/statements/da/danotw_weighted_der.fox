@@ -1,0 +1,82 @@
+{
+  Derivatives and integrals with respect to a variable that has a DANOTW
+  weight. rosy-team/rosy#123 finding 32: Rosy stepped the stored exponent by
+  1 instead of by the weight, so every derivative and integral in x2
+  (weight 2) was 0.
+  With W = (1,2) one power of x2 costs order 2 and is stored (and printed,
+  by COSY too) as exponent 2. DAINI 4 2 gives 9 monomials.
+  F = x1 + x2 + x1x2 + x2^2 (weighted orders 1, 2, 3, 4).
+  Reference: Intel COSY 10.2 for everything up to DAINT1 (probe
+  fx_da_danotw3.fox), which agrees with the hand values:
+    dF/dx2 = 1 + x1 + 2x2;  dF/dx1 = 1 + x2;
+    for 3 + x1^2x2 + x2^2: d/dx2 = x1^2 + 2x2, d/dx1 = 2x1x2;
+    int dx1 = x1^2/2 (order 2) + x1x2 (3) + x1^2x2/2 (4), x1x2^2 (5) dropped.
+  IX2 and DAINT2 are hand values only: COSY 10.2 is wrong there (it prints
+  x1^2 + 2x1x2 + x1^2x2, which is 2 int F dx1; finding 32). By hand,
+  int F dx2 = x1x2 (order 3) + x2^2/2 (order 4); x1x2^2/2 (order 5) and
+  x2^3/3 (order 6) are above the order 4.
+}
+BEGIN;
+VARIABLE W 10 2; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200;
+W(1) := 1; W(2) := 2;
+DANOTW W 2;
+DAINI 4 2 0 NM;
+WRITE 6 'NM' NM;
+F := DA(1) + DA(2) + DA(1)*DA(2) + DA(2)*DA(2);
+G := F%2; WRITE 6 'DX2' G;
+G := F%1; WRITE 6 'DX1' G;
+F := 3 + DA(1)*DA(1)*DA(2) + DA(2)*DA(2);
+G := F%2; WRITE 6 'DX2B' G;
+G := F%1; WRITE 6 'DX1B' G;
+F := DA(1) + DA(2) + DA(1)*DA(2) + DA(2)*DA(2);
+G := F%-1; WRITE 6 'IX1' G;
+DAINT 1 F G; WRITE 6 'DAINT1' G;
+G := F%-2; WRITE 6 'IX2' G;
+DAINT 2 F G; WRITE 6 'DAINT2' G;
+END;
+
+======= expect
+NM
+ 9.000000000000000
+DX2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   1.000000000000000       1   1 0
+     3   2.000000000000000       2   0 2
+     -----------------------------------
+DX1
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   1.000000000000000       2   0 2
+     -----------------------------------
+DX2B
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       2   2 0
+     2   2.000000000000000       2   0 2
+     -----------------------------------
+DX1B
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   2.000000000000000       3   1 2
+     -----------------------------------
+IX1
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.5000000000000000       2   2 0
+     2   1.000000000000000       3   1 2
+     3  0.5000000000000000       4   2 2
+     -----------------------------------
+DAINT1
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.5000000000000000       2   2 0
+     2   1.000000000000000       3   1 2
+     3  0.5000000000000000       4   2 2
+     -----------------------------------
+IX2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       3   1 2
+     2  0.5000000000000000       4   0 4
+     -----------------------------------
+DAINT2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       3   1 2
+     2  0.5000000000000000       4   0 4
+     -----------------------------------

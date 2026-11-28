@@ -254,10 +254,10 @@ impl ExprRecipe {
     }
 }
 
-/// `CONS` / `VMIN` / `LENGTH` return a real even when the argument is a series.
+/// `CONS` / `VMIN` / `LENGTH` / `ABS` return a real even when the argument is a series.
 fn real_result_intrinsic(name: &str) -> bool {
     const NAMES: &[&str] = &[
-        "CONS", "TYPE", "LENGTH", "VMIN", "VMAX", "NINT", "INT", "NORM",
+        "CONS", "TYPE", "LENGTH", "VMIN", "VMAX", "NINT", "INT", "NORM", "ABS",
     ];
     NAMES.iter().any(|n| name.eq_ignore_ascii_case(n))
 }
@@ -1590,11 +1590,20 @@ impl TypeResolver {
 
         let slots: Vec<TypeSlot> = self.nodes.keys().cloned().collect();
         for slot in slots {
-            let (explicit, ty, saw_da, saw_vec, probed, indexed, recipes) = {
+            let (explicit, ty, saw_da, saw_vec, probed, indexed, recipes, holds_cd) = {
                 let Some(node) = self.nodes.get(&slot) else {
                     continue;
                 };
                 let Some(ty) = node.resolved else { continue };
+                // A cell that is also given a CD (`Z := (3+4*I)*CD(1) + 1`
+                // next to a statically CD assignment) must not be narrowed
+                // to a DA: that drops the imaginary parts.
+                let holds_cd = ty.is_any()
+                    && node.saw_da
+                    && node.assign_recipes.iter().any(|r| {
+                        self.evaluate_recipe(r)
+                            .is_ok_and(|t| t.base_type == rosy_lib::RosyBaseType::CD)
+                    });
                 (
                     matches!(node.rule, ResolutionRule::Explicit(_)),
                     ty,
@@ -1607,6 +1616,7 @@ impl TypeResolver {
                     } else {
                         Vec::new()
                     },
+                    holds_cd,
                 )
             };
             // `&` is also string glue. A literal in the recipe is enough to
@@ -1630,6 +1640,7 @@ impl TypeResolver {
                 }
             } else if saw_da
                 && !saw_vec
+                && !holds_cd
                 && matches!(
                     ty.base_type,
                     rosy_lib::RosyBaseType::RE

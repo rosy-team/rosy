@@ -67,7 +67,8 @@ impl Transpile for DaepsmStatement {
 
         let result_ref = result_output.as_mut_ref();
 
-        let serialization = format!("*{result_ref} = taylor::get_config()?.epsilon;");
+        let serialization =
+            format!("rosy_lib::SetF64::set_f64({result_ref}, taylor::get_config()?.epsilon);");
 
         Ok(TranspilationOutput {
             serialization,
