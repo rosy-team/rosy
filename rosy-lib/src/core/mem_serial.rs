@@ -761,6 +761,22 @@ mod tests {
     }
 
     #[test]
+    fn vector_reads_exactly_n_reals() {
+        // The READM side of arrays_exactly_n_long_are_enough: DP exactly
+        // VI(2) long reads the whole vector; one short is an error, not a
+        // panic on the slice.
+        let vi = [5.0, 3.0, WRITEM_VERSION];
+        let dp = [1.5, -2.0, 7.0];
+        let v = Vec::<f64>::readm(&vi, 3.0, &dp, &[], &[]).unwrap();
+        assert_eq!(v, [1.5, -2.0, 7.0]);
+        let err = Vec::<f64>::readm(&vi, 3.0, &dp[..2], &[], &[]).unwrap_err();
+        assert!(
+            err.to_string().contains("2 elements but VE length is 3"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn arrays_exactly_n_long_are_enough() {
         let mut vi = vec![];
         let mut dp = vec![0.0; 3];
