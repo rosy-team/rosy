@@ -470,7 +470,7 @@ pub fn function_call_transpile_helper(
         // Loc-split: name in requested_variables is the outer cell even
         // when the function also has an arg of that name.
         // The MPI context is passed bare, as at a procedure call.
-        if var == "rosy_mpi_context" {
+        if var == crate::transpile::MPI_CONTEXT_KEY {
             serialized_args.push("rosy_mpi_context".to_string());
             continue;
         }

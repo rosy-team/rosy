@@ -27,7 +27,6 @@ use crate::{
     resolve::{ScopeContext, TypeResolver},
     transpile::*,
 };
-use pest::Parser;
 use rosy_lib::{RosyBaseType, RosyType};
 
 /// COSY's graphics procedures (Programmer's Manual 10.2, Appendix A.4, CLEAR
@@ -142,7 +141,7 @@ fn split_raw_call_args(raw: &str, name: &str) -> Vec<String> {
 }
 
 fn parse_expr_arg(src: &str) -> Result<Expr> {
-    let pair = CosyParser::parse(Rule::expr, src)
+    let pair = crate::ast::parse_expr(src)
         .with_context(|| format!("Failed to parse procedure argument '{src}'"))?
         .next()
         .ok_or_else(|| anyhow!("Expected expression in procedure argument '{src}'"))?;
@@ -180,6 +179,7 @@ fn promote_arg_to_expected(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pest::Parser;
 
     #[test]
     fn procedure_call_splits_negative_numeric_argument() {
@@ -288,7 +288,7 @@ impl Transpile for ProcedureCallStatement {
             // bodies (as a parameter). Pass the binding bare and let Rust
             // auto-reborrow; the surrounding scope's request propagation
             // happens via line 281's `requested_variables.extend(...)`.
-            if var == "rosy_mpi_context" {
+            if var == crate::transpile::MPI_CONTEXT_KEY {
                 serialized_args.push("rosy_mpi_context".to_string());
                 continue;
             }

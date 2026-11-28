@@ -1,0 +1,61 @@
+{ In COSY syntax AND and OR are ordinary names (rosy-team/rosy#123
+  finding 50): COSY has no AND/OR operators, so WRITE 6 P OR Q is three
+  arguments, and AND/OR work as variables, procedure arguments and in IF.
+  Rosy syntax keeps them as operators (and_or_args.rosy).
+  Expected values: Intel COSY 10.2 on Metis, this program (fox section).
+  Layout is Rosy's (COSY adds a leading blank); values checked line by
+  line. }
+BEGIN;
+VARIABLE OR 1; VARIABLE AND 1; VARIABLE P 1; VARIABLE Q 1; VARIABLE ORX 1;
+VARIABLE ANDV 1 3; VARIABLE I 1;
+PROCEDURE SHOW A B C; WRITE 6 'SHOW' A B C; ENDPROCEDURE;
+PROCEDURE OR2 AND OR; WRITE 6 'OR2' AND+OR; ENDPROCEDURE;
+OR := 1=2; AND := 5; P := 1=1; Q := 1=1; ORX := 7;
+WRITE 6 P OR Q;
+WRITE 6 'and' AND AND+1 2*AND;
+SHOW P OR Q;
+SHOW AND 3 AND;
+OR2 AND 10;
+IF OR; WRITE 6 'yes'; ELSEIF P; WRITE 6 'no'; ENDIF;
+LOOP I 1 3; ANDV(I) := I*AND; ENDLOOP;
+WRITE 6 ANDV(3) ORX;
+END;
+
+======= expect
+TRUE
+FALSE
+TRUE
+and
+ 5.000000000000000
+ 6.000000000000000
+ 10.00000000000000
+SHOW
+TRUE
+FALSE
+TRUE
+SHOW
+ 5.000000000000000
+ 3.000000000000000
+ 5.000000000000000
+OR2
+ 15.00000000000000
+no
+ 15.00000000000000
+ 7.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE OR 1; VARIABLE AND 1; VARIABLE P 1; VARIABLE Q 1; VARIABLE ORX 1;
+VARIABLE ANDV 1 3; VARIABLE I 1;
+PROCEDURE SHOW A B C; WRITE 6 'SHOW' A B C; ENDPROCEDURE;
+PROCEDURE OR2 AND OR; WRITE 6 'OR2' AND+OR; ENDPROCEDURE;
+OR := 1=2; AND := 5; P := 1=1; Q := 1=1; ORX := 7;
+WRITE 6 P OR Q;
+WRITE 6 'and' AND AND+1 2*AND;
+SHOW P OR Q;
+SHOW AND 3 AND;
+OR2 AND 10;
+IF OR; WRITE 6 'yes'; ELSEIF P; WRITE 6 'no'; ENDIF;
+LOOP I 1 3; ANDV(I) := I*AND; ENDLOOP;
+WRITE 6 ANDV(3) ORX;
+END;

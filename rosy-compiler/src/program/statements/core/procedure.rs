@@ -97,6 +97,11 @@ impl FromRule for ProcedureStatement {
             (name, args)
         };
 
+        // Arguments and locals shadow intrinsics inside the body (finding 46).
+        let _names = crate::syntax_config::enter_name_scope();
+        for arg in &args {
+            crate::syntax_config::declare_name(&arg.name);
+        }
         let body = {
             let mut statements = Vec::new();
 
@@ -403,7 +408,7 @@ impl Transpile for ProcedureStatement {
                 // (used by PLOOP, see ploop/mod.rs). It threads through the
                 // procedure call chain as a typed reference so PLOOP works
                 // inside nested procedures, not just at top-level.
-                if var_name == "rosy_mpi_context" {
+                if var_name == crate::transpile::MPI_CONTEXT_KEY {
                     serialized_args.push("rosy_mpi_context: &mut RosyMPIContext".to_string());
                     continue;
                 }

@@ -259,6 +259,8 @@ impl FromRule for VarDeclStatement {
             unit_cell,
         };
 
+        // From here on `NAME(args)` is this variable, not an intrinsic.
+        crate::syntax_config::declare_name(&data.name);
         Ok(Some(VarDeclStatement { data }))
     }
 }

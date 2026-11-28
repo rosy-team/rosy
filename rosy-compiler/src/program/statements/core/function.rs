@@ -109,6 +109,11 @@ impl FromRule for FunctionStatement {
             (return_type, name, args)
         };
 
+        // Arguments and locals shadow intrinsics inside the body (finding 46).
+        let _names = crate::syntax_config::enter_name_scope();
+        for arg in &args {
+            crate::syntax_config::declare_name(&arg.name);
+        }
         let body = {
             let mut statements = vec![Statement {
                 inner: VarDeclStatement {
@@ -472,7 +477,7 @@ impl Transpile for FunctionStatement {
                 }
                 // The MPI context (PNPRO, PROOT, PLOOP) threads through
                 // functions as it does through procedures (procedure.rs).
-                if var_name == "rosy_mpi_context" {
+                if var_name == crate::transpile::MPI_CONTEXT_KEY {
                     serialized_args.push("rosy_mpi_context: &mut RosyMPIContext".to_string());
                     continue;
                 }

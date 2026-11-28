@@ -95,7 +95,7 @@ impl Transpile for ProotStatement {
         } else {
             "rosy_mpi_context.proot()"
         };
-        requested_variables.insert("rosy_mpi_context".to_string());
+        requested_variables.insert(crate::transpile::MPI_CONTEXT_KEY.to_string());
         let serialization = format!("{dereference}{} = {rhs};", output.serialization);
 
         Ok(TranspilationOutput {

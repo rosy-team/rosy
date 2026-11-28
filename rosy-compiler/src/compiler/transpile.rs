@@ -508,7 +508,7 @@ pub fn detect_alias_pattern<E: TranspileableExpr>(
     // the cell can't be shared.
     let mut roots: HashMap<String, Option<(AliasTarget, RosyType)>> = HashMap::new();
     for var in captures {
-        if var == "rosy_mpi_context" {
+        if var == crate::transpile::MPI_CONTEXT_KEY {
             continue;
         }
         let Some(cell) = context.variables.get(var) else {
@@ -517,11 +517,14 @@ pub fn detect_alias_pattern<E: TranspileableExpr>(
         let child_ty = capture_types.get(var).cloned().unwrap_or(cell.data.r#type);
         let use_outer = context.pass_outer_cell(var, &child_ty, inner_shadows);
         let rust = if use_outer {
-            context
-                .outer_bindings
-                .get(var)
-                .map(|o| o.data.name.clone())
-                .unwrap_or_else(|| var.clone())
+            // Spelled as capture_param_name spells it (keyword escaping).
+            TranspilationInputContext::escape_ident(
+                context
+                    .outer_bindings
+                    .get(var)
+                    .map(|o| o.data.name.clone())
+                    .unwrap_or_else(|| var.clone()),
+            )
         } else {
             context.rust_ident(var)
         };
@@ -577,6 +580,78 @@ pub struct TranspilationInputContext {
     pub aliases: Rc<RefCell<AliasRegistry>>,
 }
 
+/// Rust keywords (strict, reserved, and edition-2024 `gen`) plus the
+/// prelude variants a `let` cannot bind. See `escape_ident`.
+const RUST_RESERVED_IDENTS: &[&str] = &[
+    "as",
+    "async",
+    "await",
+    "break",
+    "const",
+    "continue",
+    "crate",
+    "dyn",
+    "else",
+    "enum",
+    "extern",
+    "false",
+    "fn",
+    "for",
+    "gen",
+    "if",
+    "impl",
+    "in",
+    "let",
+    "loop",
+    "match",
+    "mod",
+    "move",
+    "mut",
+    "pub",
+    "ref",
+    "return",
+    "self",
+    "Self",
+    "static",
+    "struct",
+    "super",
+    "trait",
+    "true",
+    "type",
+    "unsafe",
+    "use",
+    "where",
+    "while",
+    "abstract",
+    "become",
+    "box",
+    "do",
+    "final",
+    "macro",
+    "override",
+    "priv",
+    "try",
+    "typeof",
+    "unsized",
+    "virtual",
+    "yield",
+    "union",
+    "Some",
+    "None",
+    "Ok",
+    "Err",
+    // Bindings of the generated program (output_template/main.rs).
+    "rosy_mpi_context",
+    "rosy_mpi_context_inner",
+    "rosy_elapsed_seconds",
+];
+
+/// `requested_variables` key of the MPI context the generated program
+/// threads through procedures (bound as `rosy_mpi_context`). A space can't
+/// occur in a COSY name, so a user variable called `rosy_mpi_context` no
+/// longer collides with it (rosy-team/rosy#123 finding 52).
+pub const MPI_CONTEXT_KEY: &str = "rosy mpi context";
+
 impl TranspilationInputContext {
     /// Find a case-insensitive match for `name` among the given candidates.
     /// Returns a hint string like " (did you mean 'FOO'? Rosy is case-sensitive)" or empty.
@@ -605,6 +680,18 @@ impl TranspilationInputContext {
 
     pub fn loc_ident(name: &str) -> String {
         format!("__loc_{name}")
+    }
+
+    /// A user variable spelled like a Rust keyword (`fn`, `match`, `self`)
+    /// or a prelude variant (`Some`, `None`, `Ok`, `Err`) can't be a Rust
+    /// binding; it is emitted as `__kw_<name>` (rosy-team/rosy#123
+    /// finding 52). Other names pass through.
+    pub fn escape_ident(name: String) -> String {
+        if RUST_RESERVED_IDENTS.contains(&name.as_str()) {
+            format!("__kw_{name}")
+        } else {
+            name
+        }
     }
 
     /// Local/arg that shadows an outer binding. Keep both: callee captures
@@ -665,7 +752,7 @@ impl TranspilationInputContext {
         if self.uses_loc_ident(name) {
             Self::loc_ident(declared)
         } else {
-            declared.to_string()
+            Self::escape_ident(declared.to_string())
         }
     }
 
@@ -674,10 +761,12 @@ impl TranspilationInputContext {
     /// that bare spelling; the shadow is `shadow_param_name`.
     pub fn capture_param_name(&self, name: &str) -> String {
         if self.uses_loc_ident(name) {
-            self.outer_bindings
-                .get(name)
-                .map(|o| o.data.name.clone())
-                .unwrap_or_else(|| name.to_string())
+            Self::escape_ident(
+                self.outer_bindings
+                    .get(name)
+                    .map(|o| o.data.name.clone())
+                    .unwrap_or_else(|| name.to_string()),
+            )
         } else {
             self.rust_ident(name)
         }

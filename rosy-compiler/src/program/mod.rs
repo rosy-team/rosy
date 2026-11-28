@@ -100,6 +100,10 @@ impl Program {
         source_path: Option<&Path>,
         tracker: &mut IncludeTracker,
     ) -> Result<Option<Program>> {
+        // A fresh tracker means a top-level program (INCLUDEs reuse theirs).
+        if tracker.in_progress.is_empty() && tracker.completed.is_empty() {
+            crate::syntax_config::reset_declared_names();
+        }
         crate::syntax_config::with_path(source_path, || {
             Self::from_rule_with_includes_inner(pair, source_path, tracker)
         })
@@ -847,6 +851,42 @@ mod tests {
                 .file
                 .as_ref()
                 .is_some_and(|p| p.ends_with("lib.fox"))
+        );
+    }
+
+    /// rosy-team/rosy#123 finding 46: names declared before an INCLUDE stay
+    /// visible inside the included file (the include does not reset them),
+    /// and the next top-level program starts afresh.
+    #[test]
+    fn declared_names_survive_include_and_reset_per_program() {
+        let dir = include_scratch("declared");
+        let lib = dir.join("lib.fox");
+        let main = dir.join("main.fox");
+        let other = dir.join("other.fox");
+        std::fs::write(&lib, "PROCEDURE P;\nWRITE 6 RE(2);\nENDPROCEDURE;\n").unwrap();
+        std::fs::write(&main, "VARIABLE RE 1 3;\nINCLUDE 'lib.fox';\n").unwrap();
+        std::fs::write(&other, "WRITE 6 RE(2);\n").unwrap();
+        let build = |path: &Path| {
+            let src = std::fs::read_to_string(path).unwrap();
+            let pair = crate::syntax_config::with_path(Some(path), || {
+                ast::parse_source(&src).unwrap().next().unwrap()
+            });
+            let prog =
+                Program::from_rule_with_includes(pair, Some(path), &mut IncludeTracker::default())
+                    .unwrap()
+                    .unwrap();
+            format!("{:?}", prog.statements)
+        };
+        let main_ast = build(&main);
+        assert!(
+            main_ast.contains("VarExpr"),
+            "RE(2) in lib.fox is the array: {main_ast}"
+        );
+        assert!(!main_ast.contains("IntrinsicCallExpr"), "{main_ast}");
+        let other_ast = build(&other);
+        assert!(
+            other_ast.contains("IntrinsicCallExpr"),
+            "no RE declared in this program: {other_ast}"
         );
     }
 }

@@ -34,10 +34,14 @@ use std::collections::BTreeSet;
 
 use crate::{
     ast::*,
-    program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
+    program::{
+        expressions::{Expr, core::variable_identifier::VariableIdentifier},
+        statements::SourceLocation,
+    },
+    resolve::{ScopeContext, TypeResolver},
     transpile::{
-        TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, ValueKind, add_context_to_all,
+        TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
+        add_context_to_all,
     },
 };
 
@@ -144,16 +148,6 @@ impl Transpile for ReadmStatement {
             }
         };
 
-        // Get the Rust type of the output variable so we can call the right impl
-        let var_type = match self.output_var.type_of(context) {
-            Ok(t) => t,
-            Err(e) => {
-                errors.push(e.context("...while determining type of output_var in READM"));
-                return Err(errors);
-            }
-        };
-        let rust_type = var_type.as_rust_type();
-
         // Helper: transpile a single expression, accumulating errors and requested_variables.
         let mut macro_transpile = |expr: &Expr,
                                    label: &str,
@@ -163,7 +157,7 @@ impl Transpile for ReadmStatement {
             match expr.transpile(context) {
                 Ok(o) => {
                     reqs.extend(o.requested_variables.iter().cloned());
-                    Some(o.as_value())
+                    Some(o.as_ref())
                 }
                 Err(e) => {
                     errors.extend(add_context_to_all(
@@ -217,34 +211,12 @@ impl Transpile for ReadmStatement {
         let int_s = int_s.unwrap();
         let da_s = da_s.unwrap();
 
-        // Build lvalue assignment for output variable
-        fn make_lvalue(ser: &str, value_kind: ValueKind, rhs: &str) -> String {
-            if value_kind == ValueKind::Owned {
-                format!("{ser} = {rhs}")
-            } else if let Some(bare) = ser.strip_prefix('&') {
-                format!("{bare} = {rhs}")
-            } else {
-                format!("*{ser} = {rhs}")
-            }
-        }
-
-        let out_assign = make_lvalue(
-            &out_output.serialization,
-            out_output.value_kind,
-            "_readm_result",
-        );
-
-        // Fix #1/#4: var_info is stored in a temp binding `_readm_var_info` so it
-        // is evaluated exactly once, and the bounds check happens inside readm().
-        // The `length` argument is also evaluated once and passed through.
+        // The output's own type picks the RosyReadm impl (ANY dispatches on
+        // the stored type code).
         let serialization = format!(
-            "{{ \
-                let _readm_var_info = {var_info_s}; \
-                let _readm_result = <{rust_type} as rosy_lib::core::mem_serial::RosyReadm>::readm(\
-                    &_readm_var_info, {length_s}, &{dp_s}, &{int_s}, &{da_s}\
-                )?; \
-                {out_assign}; \
-            }}",
+            "rosy_lib::core::mem_serial::readm_load({}, {var_info_s}, rosy_as_f64({length_s}), \
+             {dp_s}, {int_s}, {da_s})?;",
+            out_output.as_mut_ref(),
         );
 
         Ok(TranspilationOutput {
@@ -255,4 +227,29 @@ impl Transpile for ReadmStatement {
     }
 }
 
-impl TranspileableStatement for ReadmStatement {}
+impl TranspileableStatement for ReadmStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut TypeResolver,
+        ctx: &mut ScopeContext,
+        _source_location: SourceLocation,
+    ) -> Option<Result<()>> {
+        for e in [
+            &self.var_info_expr,
+            &self.length_expr,
+            &self.dp_array_expr,
+            &self.int_array_expr,
+            &self.da_params_expr,
+        ] {
+            if let Err(err) = resolver.discover_expr_function_calls(e, ctx) {
+                return Some(Err(
+                    err.context("...while discovering function calls in READM")
+                ));
+            }
+        }
+        if self.output_var.paren_groups.is_empty() && self.output_var.bracket_indices.is_empty() {
+            super::writem::wire_mem_cell(&self.output_var.name, None, resolver, ctx, "READM");
+        }
+        Some(Ok(()))
+    }
+}
