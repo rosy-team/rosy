@@ -663,6 +663,9 @@ rosy_value_unary!(RosyTANH, rosy_tanh, RE, VE, DA);
 rosy_value_unary!(RosyACOS, rosy_acos, RE, VE, DA);
 rosy_value_unary!(RosyASIN, rosy_asin, RE, VE, DA);
 rosy_value_unary!(RosyISRT, rosy_isrt, RE, VE, DA);
+// ISRT3 read the cell as a vector, so a real gave a one-element vector and
+// a DA the ISRT3 of its constant part (rosy-team/rosy#123 finding 60).
+rosy_value_unary!(RosyISRT3, rosy_isrt3, RE, VE, DA);
 rosy_value_unary!(RosyINT, rosy_int, RE, VE);
 rosy_value_unary!(RosyNINT, rosy_nint, RE, VE);
 
@@ -735,8 +738,16 @@ impl RosyVMIN for RosyValue {
 }
 
 impl RosyREConvert for RosyValue {
+    /// As the typed RE(): a vector gives the average of its entries (COSY,
+    /// manual A.3). Reading the cell as one real took the first entry
+    /// (rosy-team/rosy#123 finding 60).
     fn rosy_re_convert(&self) -> Result<RE> {
-        Ok(self.as_f64())
+        match self {
+            Self::VE(v) => v.rosy_re_convert(),
+            Self::Arr(items) if items.len() > 1 => self.clone().expect_ve()?.rosy_re_convert(),
+            Self::Arr(items) if items.len() == 1 => items[0].rosy_re_convert(),
+            other => Ok(other.as_f64()),
+        }
     }
 }
 
