@@ -295,3 +295,88 @@ fn complex_extract_rounds_to_three() {
         "BEGIN; VARIABLE C 2; C := CM(3&4); WRITE 6 C|2.5; END;"
     );
 }
+
+// ---- DA|r / CD|r with a negative exponent (finding 59) ------------------
+// COSY's DAPIC rounds each exponent with NINT and stops on one below zero:
+// `$$$ ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN` (Intel COSY 10.2, probes
+// fx_dynrt_dapicneg1..4). -0.4999 rounds to 0 and reads the constant part:
+// that control is in the construct case extract_da_exponent.
+
+/// COSY: `F|(-0.4999)` is fine, then `F|(-0.5)` stops (probe fx_dynrt_dapicneg1).
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn da_extract_negative_half() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE F 100; DAINI 3 2 0 N; F := 10+DA(1)+5*DA(2); \
+         WRITE 6 F|(-0.5); END;"
+    );
+}
+
+/// The same through a variable on the dynamic path (probe fx_dynrt_dapicneg4).
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn da_extract_negative_half_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE F 100; VARIABLE B 1; DAINI 3 2 0 N; \
+         F := 10+DA(1)+5*DA(2); B := 0-0.5; WRITE 6 F|B; END;"
+    );
+}
+
+/// A vector index with one negative exponent (probe fx_dynrt_dapicneg2).
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn da_extract_negative_vector_exponent() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE F 100; DAINI 3 2 0 N; F := 10+DA(1)+5*DA(2); \
+         WRITE 6 F|(1&-0.6); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn da_extract_negative_vector_exponent_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE F 100; DAINI 3 2 0 N; F := 10+DA(1)+5*DA(2); \
+         WRITE 6 F|(1&-0.6); END;"
+    );
+}
+
+/// A CD (probe fx_dynrt_dapicneg3: `Z|1` prints, `Z|(-1)` stops).
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn cd_extract_negative_exponent() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
+         WRITE 6 Z|(-1); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn cd_extract_negative_exponent_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
+         WRITE 6 Z|(-1); END;"
+    );
+}
+
+/// A CD with a vector index: DAPIC checks every exponent before it looks at
+/// the type of the series (`mpi_dafox.f`, SUBROUTINE DAPIC), so this stops too.
+#[test]
+#[should_panic(expected = "ERROR IN DAPIC, NEGATIVE EXPONENT IS GIVEN")]
+fn cd_extract_negative_vector_exponent() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE Z 200; DAINI 3 2 0 N; Z := CM(1&2)+CD(1); \
+         WRITE 6 Z|(0&-1.5); END;"
+    );
+}
