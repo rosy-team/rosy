@@ -1,0 +1,79 @@
+{ Text to number with a Fortran D exponent (rosy-team/rosy#123 finding 15):
+  STCRE '1D2' gave 0 and RE('1D3') aborted with `invalid float literal`;
+  READ already took 1D3. Expected: Intel COSY 10.2, the fox section (probe
+  fx_runtime_stcre_case), line by line: D or d exponents, blanks around the
+  number, a leading '.', '+3'; text that isn't a number ('ABC', '') gives 0
+  in both STCRE and RE. Also through a string variable, an array element
+  and a literal passed to a procedure. (COSY also reads 'INF' and 'NAN';
+  Rosy does too, checked in a rosy-lib unit test, but Rosy prints infinity
+  as ` 0.`, an unrelated WRITE bug, so they aren't printed here.) Rosy's
+  layout of reals is used. }
+BEGIN;
+VARIABLE X 1; VARIABLE W 80; VARIABLE SA 80 2;
+PROCEDURE CONV S;
+    VARIABLE Y 1;
+    Y := 5; STCRE S Y; WRITE 6 Y;
+    WRITE 6 RE(S);
+ENDPROCEDURE;
+X := 5; STCRE '1D2' X; WRITE 6 X;
+X := 5; STCRE '1d2' X; WRITE 6 X;
+X := 5; STCRE '-1.5D-1' X; WRITE 6 X;
+X := 5; STCRE ' 2.5E1 ' X; WRITE 6 X;
+X := 5; STCRE '.5' X; WRITE 6 X;
+X := 5; STCRE '-.5D1' X; WRITE 6 X;
+X := 5; STCRE '+3' X; WRITE 6 X;
+X := 5; STCRE '1.25' X; WRITE 6 X;
+X := 5; STCRE 'ABC' X; WRITE 6 X;
+WRITE 6 RE('1D3') RE('1d-2') RE('ABC') RE('.25') RE('-.5D1') RE(' 7 ') RE('2.5E1') RE('');
+W := '3D1'; CONV W;
+SA(2) := '-2.5d0'; CONV SA(2);
+CONV '42';
+END;
+
+======= expect
+ 100.0000000000000
+ 100.0000000000000
+-.1500000000000000
+ 25.00000000000000
+ 0.5000000000000000
+-5.000000000000000
+ 3.000000000000000
+ 1.250000000000000
+ 0.000000000000000
+ 1000.000000000000
+ 0.1000000000000000E-001
+ 0.000000000000000
+ 0.2500000000000000
+-5.000000000000000
+ 7.000000000000000
+ 25.00000000000000
+ 0.000000000000000
+ 30.00000000000000
+ 30.00000000000000
+-2.500000000000000
+-2.500000000000000
+ 42.00000000000000
+ 42.00000000000000
+
+======= fox
+BEGIN;
+VARIABLE X 1; VARIABLE W 80; VARIABLE SA 80 2;
+PROCEDURE CONV S;
+    VARIABLE Y 1;
+    Y := 5; STCRE S Y; WRITE 6 Y;
+    WRITE 6 RE(S);
+ENDPROCEDURE;
+X := 5; STCRE '1D2' X; WRITE 6 X;
+X := 5; STCRE '1d2' X; WRITE 6 X;
+X := 5; STCRE '-1.5D-1' X; WRITE 6 X;
+X := 5; STCRE ' 2.5E1 ' X; WRITE 6 X;
+X := 5; STCRE '.5' X; WRITE 6 X;
+X := 5; STCRE '-.5D1' X; WRITE 6 X;
+X := 5; STCRE '+3' X; WRITE 6 X;
+X := 5; STCRE '1.25' X; WRITE 6 X;
+X := 5; STCRE 'ABC' X; WRITE 6 X;
+WRITE 6 RE('1D3') RE('1d-2') RE('ABC') RE('.25') RE('-.5D1') RE(' 7 ') RE('2.5E1') RE('');
+W := '3D1'; CONV W;
+SA(2) := '-2.5d0'; CONV SA(2);
+CONV '42';
+END;

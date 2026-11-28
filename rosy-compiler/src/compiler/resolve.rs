@@ -262,6 +262,43 @@ fn real_result_intrinsic(name: &str) -> bool {
     NAMES.iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
+/// `slot` is an operand of `+ - * / ^` or of a numeric function somewhere
+/// in `recipe`. A string there is a COSY type error.
+fn arithmetic_use(recipe: &ExprRecipe, slot: &TypeSlot) -> bool {
+    let is_slot = |r: &ExprRecipe| matches!(r, ExprRecipe::Variable(s) | ExprRecipe::IndexedVariable(s, _) if s == slot);
+    match recipe {
+        ExprRecipe::Literal(_)
+        | ExprRecipe::Unknown(_)
+        | ExprRecipe::Variable(_)
+        | ExprRecipe::IndexedVariable(..) => false,
+        ExprRecipe::BinaryOp { op, left, right } => {
+            let arithmetic = matches!(
+                op,
+                rosy_lib::BinaryOp::Add
+                    | rosy_lib::BinaryOp::Sub
+                    | rosy_lib::BinaryOp::Mult
+                    | rosy_lib::BinaryOp::Div
+                    | rosy_lib::BinaryOp::Pow
+            );
+            (arithmetic && (is_slot(left) || is_slot(right)))
+                || arithmetic_use(left, slot)
+                || arithmetic_use(right, slot)
+        }
+        ExprRecipe::Concat(left, right) => {
+            arithmetic_use(left, slot) || arithmetic_use(right, slot)
+        }
+        ExprRecipe::UnaryIntrinsic { name, inner } => {
+            const NUMERIC: &[&str] = &[
+                "SQRT", "SQR", "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "SINH", "COSH", "TANH",
+                "EXP", "LOG", "INT", "NINT", "ABS",
+            ];
+            (NUMERIC.iter().any(|n| name.eq_ignore_ascii_case(n)) && is_slot(inner))
+                || arithmetic_use(inner, slot)
+        }
+        ExprRecipe::WithDimensions(inner, _) => arithmetic_use(inner, slot),
+    }
+}
+
 /// `M(I)` on a 0-d cell is a COSY array. A scalar DA cannot be indexed.
 fn scalar_index_blocks_da(node: &GraphNode) -> bool {
     node.indexed && node.resolved.is_none_or(|ty| ty.dimensions == 0)
@@ -326,6 +363,12 @@ pub struct GraphNode {
     /// `TYPE(name)` reads the runtime kind. Those cells stay ANY so an empty
     /// real still looks empty. `FMMDOWN` uses that to skip index 0.
     pub type_probed: bool,
+    /// `WRITE` prints this cell (or an expression of it), so its runtime kind
+    /// shows: a DA holding 7 prints a coefficient table where COSY prints 7.
+    pub kind_observed: bool,
+    /// `READ unit name` stores into this cell: a real or a string, by the
+    /// text. Typed in `type_read_dests` once every assignment is known.
+    pub read_dest: bool,
     /// Every assignment recipe, kept so a later real-vector promotion can
     /// retype readers (`x1 := x1i|s`) that were locked to ANY too early.
     pub assign_recipes: Vec<ExprRecipe>,
@@ -448,6 +491,9 @@ pub struct TypeResolver {
     pub call_arg_deps: Vec<(TypeSlot, Vec<TypeSlot>)>,
     /// (formal, cell) for arguments that are a bare cell: `RAD(OUTPUT(1),L)`.
     pub call_arg_cells: Vec<(TypeSlot, TypeSlot)>,
+    /// (formal, variable) for arguments that are a whole variable, `CS Y`:
+    /// if that variable is an array, the formal holds the array.
+    pub call_arg_whole: Vec<(TypeSlot, TypeSlot)>,
 }
 
 impl Default for TypeResolver {
@@ -462,6 +508,7 @@ impl TypeResolver {
             nodes: HashMap::new(),
             call_arg_deps: Vec::new(),
             call_arg_cells: Vec::new(),
+            call_arg_whole: Vec::new(),
         }
     }
 
@@ -477,6 +524,7 @@ impl TypeResolver {
 
         // Phase 1: Walk AST, discover all slots and build dependency graph
         resolver.discover_slots(&program.statements, &mut ctx)?;
+        resolver.type_read_dests();
 
         // Phase 2: Topological sort + resolve
         let warnings = resolver.topological_resolve()?;
@@ -575,6 +623,8 @@ impl TypeResolver {
                     series_flow: HashSet::new(),
                     indexed: false,
                     type_probed: false,
+                    kind_observed: false,
+                    read_dest: false,
                     assign_recipes: Vec::new(),
                 },
             );
@@ -597,6 +647,8 @@ impl TypeResolver {
                 series_flow: HashSet::new(),
                 indexed: false,
                 type_probed: false,
+                kind_observed: false,
+                read_dest: false,
                 assign_recipes: Vec::new(),
             });
         }
@@ -636,6 +688,78 @@ impl TypeResolver {
         }
         node.seen_deps.extend(deps.iter().cloned());
         node.series_flow.extend(flow);
+    }
+
+    /// A statement that stores a value of a known kind into a bare cell:
+    /// `READS`, `ARGGET` and `SUBSTR` store a string, `LTRUE` / `LFALSE` a
+    /// logical, and `READ` a real or a string depending on the text (ANY).
+    /// Without this the cell had no inference edge and defaulted to RE.
+    /// Another store of a different kind makes the cell ANY, as for two
+    /// assignments. Indexed destinations and explicit types are left alone.
+    pub fn note_dest_store(
+        &mut self,
+        name: &str,
+        num_indices: usize,
+        ty: RosyType,
+        reason: &str,
+        ctx: &ScopeContext,
+        source_location: SourceLocation,
+    ) {
+        if num_indices > 0 {
+            return;
+        }
+        let Some(slot) = ctx.variables.get(name).cloned() else {
+            return;
+        };
+        if self
+            .nodes
+            .get(&slot)
+            .is_none_or(|n| matches!(n.rule, ResolutionRule::Explicit(_)))
+        {
+            return;
+        }
+        if ty.is_any() {
+            if let Some(node) = self.nodes.get_mut(&slot) {
+                node.read_dest = true;
+            }
+            return;
+        }
+        self.note_assignment(&slot, &ExprRecipe::Literal(ty), &HashSet::new());
+        let cosy = syntax_config::is_cosy_syntax();
+        let previous = match &self.nodes[&slot].rule {
+            ResolutionRule::InferredFrom { recipe, .. } => Some(self.evaluate_recipe(recipe)),
+            _ => None,
+        };
+        let resolved = self.nodes[&slot].resolved;
+        let node = self.nodes.get_mut(&slot).unwrap();
+        let next = if let Some(cur) = resolved {
+            (cosy && cur != ty && !cur.is_any()).then(RosyType::ANY)
+        } else {
+            match (&node.rule, previous) {
+                (ResolutionRule::Unresolved, _) => {
+                    node.rule = ResolutionRule::InferredFrom {
+                        recipe: ExprRecipe::Literal(ty),
+                        reason: reason.to_string(),
+                    };
+                    node.depends_on.clear();
+                    node.assigned_at = Some(source_location);
+                    None
+                }
+                // `S := 5; READS 21 S`: a real, then a string.
+                (ResolutionRule::InferredFrom { .. }, Some(Ok(t))) if t == ty => None,
+                (ResolutionRule::InferredFrom { .. }, _) if cosy => Some(RosyType::ANY()),
+                _ => None,
+            }
+        };
+        // `next` is only ever ANY: this store and another of a different kind.
+        if let Some(next_ty) = next {
+            node.rule = ResolutionRule::InferredFrom {
+                recipe: ExprRecipe::Literal(next_ty),
+                reason: "reused as multiple types".to_string(),
+            };
+            node.resolved = Some(next_ty);
+            node.depends_on.clear();
+        }
     }
 
     /// `name|0` or `name(i)|0` is a Taylor coefficient, not a vector element.
@@ -699,6 +823,45 @@ impl TypeResolver {
             ExprKind::Da(da) => self.note_type_probes(&da.index, ctx),
             ExprKind::Cd(cd) => self.note_type_probes(&cd.index, ctx),
             ExprKind::Ident(_)
+            | ExprKind::Number(_)
+            | ExprKind::Boolean(_)
+            | ExprKind::String(_) => {}
+        }
+    }
+
+    /// `WRITE 6 Y` or `WRITE 6 Y+1`: the printed value shows Y's runtime
+    /// kind. Index expressions and real-result intrinsics (`CONS(Y)`,
+    /// `TYPE(Y)`, `VMAX(V)`) print a real whatever Y holds, so they don't
+    /// count. `reopen_mixed_reals` keeps such a cell untyped when it holds a
+    /// real at one time and a DA or vector at another.
+    pub fn note_observed(&mut self, expr: &Expr, ctx: &ScopeContext) {
+        let mark = |name: &str, nodes: &mut HashMap<TypeSlot, GraphNode>| {
+            if let Some(slot) = ctx.variables.get(name)
+                && let Some(node) = nodes.get_mut(slot)
+            {
+                node.kind_observed = true;
+            }
+        };
+        match &expr.inner {
+            ExprKind::Var(var) => mark(&var.identifier.name, &mut self.nodes),
+            ExprKind::Ident(ident) => mark(&ident.name, &mut self.nodes),
+            ExprKind::Binary(bin) => {
+                self.note_observed(&bin.left, ctx);
+                if bin.op != rosy_lib::BinaryOp::Extract {
+                    self.note_observed(&bin.right, ctx);
+                }
+            }
+            ExprKind::Neg(neg) => self.note_observed(&neg.operand, ctx),
+            ExprKind::Not(not) => self.note_observed(&not.operand, ctx),
+            ExprKind::Intrinsic(call) => {
+                if !real_result_intrinsic(&call.name) {
+                    for arg in &call.args {
+                        self.note_observed(arg, ctx);
+                    }
+                }
+            }
+            ExprKind::Da(_)
+            | ExprKind::Cd(_)
             | ExprKind::Number(_)
             | ExprKind::Boolean(_)
             | ExprKind::String(_) => {}
@@ -791,6 +954,9 @@ impl TypeResolver {
                         &recipe
                     {
                         self.call_arg_cells.push((param_slot.clone(), cell.clone()));
+                    }
+                    if let ExprRecipe::Variable(cell) = &recipe {
+                        self.call_arg_whole.push((param_slot.clone(), cell.clone()));
                     }
                     self.call_arg_deps
                         .push((param_slot.clone(), flow.into_iter().collect()));
@@ -1370,9 +1536,19 @@ impl TypeResolver {
                     entry.1 += 1;
                 }
             }
+            // A whole array passed in (`CS Y` with `Y` a list of series)
+            // is not one series: the formal stays an untyped cell holding
+            // the array (rosy-team/rosy#123 finding 45). Only a fox formal
+            // is an explicit ANY that this can retype, and a fox array's
+            // rank is its declared dimension count (`VARIABLE Y 100 6`).
+            let gets_array = |param: &TypeSlot| {
+                self.call_arg_whole.iter().any(|(p, cell)| {
+                    p == param && self.nodes.get(cell).is_some_and(|n| n.extra_dims > 0)
+                })
+            };
             let promote: Vec<TypeSlot> = calls
                 .into_iter()
-                .filter(|(_, (total, hits))| *total > 0 && hits == total)
+                .filter(|(param, (total, hits))| *total > 0 && hits == total && !gets_array(param))
                 .map(|(param, _)| param)
                 .collect();
             for param in promote {
@@ -1516,7 +1692,108 @@ impl TypeResolver {
                 };
             }
         }
+        self.keep_kind_changes_untyped();
         self.refine_real_uses();
+    }
+
+    /// `READ` stores a real when the line is a legal number and a string
+    /// otherwise (COSY manual 3.5), so its cell is ANY. Two exceptions keep
+    /// read parameters (PHAD's `READ 77 timestepsize`) off the dynamic path,
+    /// and `READ` into them stops on a line that is not a number instead of
+    /// keeping a part of it:
+    /// - a `VARIABLE name 1` cell: COSY keeps only the first character of a
+    ///   string there (`abc` reads as `a`), so it is a number cell;
+    /// - a cell whose value some assignment uses in arithmetic
+    ///   (`H := TSTEP/2`): it must hold a real there, or COSY itself stops
+    ///   with a type error.
+    fn type_read_dests(&mut self) {
+        let dests: Vec<TypeSlot> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.read_dest && !matches!(n.rule, ResolutionRule::Explicit(_)))
+            .map(|(s, _)| s.clone())
+            .collect();
+        for slot in dests {
+            let numeric = self.nodes[&slot].unit_cell
+                || self
+                    .nodes
+                    .values()
+                    .any(|n| n.assign_recipes.iter().any(|r| arithmetic_use(r, &slot)));
+            let node = self.nodes.get_mut(&slot).unwrap();
+            if node.resolved.is_some() {
+                continue;
+            }
+            match (&node.rule, numeric) {
+                (ResolutionRule::Unresolved, true) => {
+                    node.rule = ResolutionRule::InferredFrom {
+                        recipe: ExprRecipe::Literal(RosyType::RE()),
+                        reason: "READ dest: a number cell".to_string(),
+                    };
+                }
+                // Another assignment types the cell (`N := 0; READ 5 N`).
+                (ResolutionRule::InferredFrom { .. } | ResolutionRule::Mirror { .. }, true) => {}
+                _ => {
+                    node.rule = ResolutionRule::InferredFrom {
+                        recipe: ExprRecipe::Literal(RosyType::ANY()),
+                        reason: "READ dest: a real or a string, by the text".to_string(),
+                    };
+                    node.resolved = Some(RosyType::ANY());
+                    node.depends_on.clear();
+                    node.assign_recipes
+                        .push(ExprRecipe::Literal(RosyType::ANY()));
+                }
+            }
+        }
+    }
+
+    /// A COSY cell holds whatever was assigned last. `Y := 6; Y := DA(1);
+    /// Y := 7` holds a real again, and `WRITE 6 Y` prints 7, not a one-term
+    /// DA table. A DA (or vector) cell that is also assigned a real is only
+    /// an approximation: it computes the same numbers, but its kind is wrong
+    /// while it holds the real. That stays a static DA (PHAD's `Y(I) :=
+    /// source_x(P)` before the Taylor step) unless the kind shows: the cell is
+    /// printed, or `TYPE` reads it (already ANY). A store the DA or vector
+    /// cannot hold at all (a string, a logical) always makes the cell ANY.
+    fn keep_kind_changes_untyped(&mut self) {
+        use rosy_lib::RosyBaseType as B;
+        let mut untyped: Vec<TypeSlot> = Vec::new();
+        for (slot, node) in &self.nodes {
+            let Some(ty) = node.resolved else { continue };
+            if matches!(node.rule, ResolutionRule::Explicit(_))
+                || !matches!(ty.base_type, B::DA | B::CD | B::VE)
+            {
+                continue;
+            }
+            let mut approx = false;
+            let mut foreign = false;
+            for recipe in &node.assign_recipes {
+                let Ok(t) = self.evaluate_recipe(recipe) else {
+                    continue;
+                };
+                if t.is_any() || t.dimensions != ty.dimensions || t.base_type == ty.base_type {
+                    continue;
+                }
+                match (ty.base_type, t.base_type) {
+                    (B::DA | B::VE, B::RE) | (B::CD, B::RE | B::CM | B::DA) => approx = true,
+                    _ => foreign = true,
+                }
+            }
+            if foreign || (approx && node.kind_observed) {
+                untyped.push(slot.clone());
+            }
+        }
+        for slot in untyped {
+            if let Some(node) = self.nodes.get_mut(&slot)
+                && let Some(ty) = node.resolved
+            {
+                let any = RosyType::new(rosy_lib::RosyBaseType::ANY, ty.dimensions);
+                node.resolved = Some(any);
+                node.rule = ResolutionRule::InferredFrom {
+                    recipe: ExprRecipe::Literal(any),
+                    reason: "holds different kinds at different times".to_string(),
+                };
+            }
+        }
     }
 
     /// A mirror copied its source while the source still had its first type.
@@ -1899,5 +2176,168 @@ impl TypeResolver {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod array_of_series_formal_tests {
+    //! A procedure argument that every call gives a series becomes a series
+    //! (DA); one that a call gives a whole array of series holds the array
+    //! and stays an untyped cell (rosy-team/rosy#123 finding 45).
+    use super::*;
+    use crate::ast;
+    use crate::program::{IncludeTracker, Program, syntax_config};
+    use std::path::Path;
+
+    fn resolve(src: &str, file: &str) -> TypeResolver {
+        syntax_config::with_path(Some(Path::new(file)), || {
+            let program = ast::parse_source(src).unwrap().next().expect("program");
+            let mut ast = Program::from_rule_with_includes(
+                program,
+                Some(Path::new(file)),
+                &mut IncludeTracker::default(),
+            )
+            .unwrap()
+            .expect("ast");
+            TypeResolver::resolve(&mut ast).unwrap().0
+        })
+    }
+
+    fn arg_type(resolver: &TypeResolver, proc: &str, arg: &str) -> RosyType {
+        resolver
+            .nodes
+            .iter()
+            .find_map(|(slot, node)| match slot {
+                TypeSlot::Argument(_, p, a) if p == proc && a == arg => node.resolved,
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no type for {proc} {arg}"))
+    }
+
+    /// One procedure, two arguments: a list of series (declared array) and
+    /// a single series. Each argument is judged by its own call value.
+    #[test]
+    fn a_list_of_series_stays_untyped_a_series_becomes_da() {
+        let r = resolve(
+            "BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE K 1; VARIABLE Y 100 6; VARIABLE S 100;
+    PROCEDURE P YY SS; WRITE 6 YY SS; ENDPROCEDURE;
+    DAINI 2 1 0 NM;
+    LOOP K 1 6; Y(K) := K+DA(1); ENDLOOP;
+    S := 2+DA(1);
+    P Y S;
+ENDPROCEDURE;
+RUN;
+END;
+",
+            "t.fox",
+        );
+        assert_eq!(arg_type(&r, "P", "YY"), RosyType::ANY());
+        assert_eq!(arg_type(&r, "P", "SS"), RosyType::DA());
+    }
+
+    /// The control: an element of the list is one series.
+    #[test]
+    fn an_element_of_a_list_of_series_becomes_da() {
+        let r = resolve(
+            "BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE K 1; VARIABLE Y 100 6;
+    PROCEDURE P YY; WRITE 6 YY; ENDPROCEDURE;
+    DAINI 2 1 0 NM;
+    LOOP K 1 6; Y(K) := K+DA(1); ENDLOOP;
+    P Y(2);
+ENDPROCEDURE;
+RUN;
+END;
+",
+            "t.fox",
+        );
+        assert_eq!(arg_type(&r, "P", "YY"), RosyType::DA());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn loc() -> SourceLocation {
+        SourceLocation {
+            line: 1,
+            col: 1,
+            snippet: String::new(),
+            file: None,
+        }
+    }
+
+    /// A store of kind `ty` (READS, LTRUE, ...) into a cell that is already
+    /// resolved to `resolved` when the store is wired. In a COSY program
+    /// that is a cell stamped earlier; the resolver only gets there with
+    /// ANY today, so the other kinds are checked on the function directly.
+    fn store_into(resolved: RosyType, ty: RosyType, path: &str) -> RosyType {
+        syntax_config::with_path(Some(Path::new(path)), || {
+            let mut resolver = TypeResolver::new();
+            let slot = TypeSlot::Variable(vec![], "X".to_string());
+            resolver.insert_slot(slot.clone(), None, None);
+            resolver.nodes.get_mut(&slot).unwrap().resolved = Some(resolved);
+            let mut ctx = ScopeContext::default();
+            ctx.variables.insert("X".to_string(), slot.clone());
+            resolver.note_dest_store("X", 0, ty, "test store", &ctx, loc());
+            resolver.nodes[&slot].resolved.unwrap()
+        })
+    }
+
+    #[test]
+    fn dest_store_into_an_already_resolved_cell() {
+        // COSY: a real cell that also gets a string is ANY.
+        assert_eq!(
+            store_into(RosyType::RE(), RosyType::ST(), "t.fox"),
+            RosyType::ANY()
+        );
+        // The same kind again changes nothing.
+        assert_eq!(
+            store_into(RosyType::ST(), RosyType::ST(), "t.fox"),
+            RosyType::ST()
+        );
+        // An ANY cell stays ANY.
+        assert_eq!(
+            store_into(RosyType::ANY(), RosyType::LO(), "t.fox"),
+            RosyType::ANY()
+        );
+        // Rosy syntax has no fallback to ANY: the declared kind stays and
+        // the transpiler reports the mismatch.
+        assert_eq!(
+            store_into(RosyType::RE(), RosyType::ST(), "t.rosy"),
+            RosyType::RE()
+        );
+    }
+
+    /// The pass retypes only inferred DA, CD and VE cells. An explicit type
+    /// is never replaced, even with a real store and a WRITE of the cell.
+    #[test]
+    fn kind_changes_leave_explicit_cells_alone() {
+        let mut resolver = TypeResolver::new();
+        let explicit = TypeSlot::Variable(vec![], "E".to_string());
+        let inferred = TypeSlot::Variable(vec![], "I".to_string());
+        let quiet = TypeSlot::Variable(vec![], "Q".to_string());
+        resolver.insert_slot(explicit.clone(), Some(&RosyType::DA()), None);
+        for slot in [&inferred, &quiet] {
+            resolver.insert_slot(slot.clone(), None, None);
+            resolver.nodes.get_mut(slot).unwrap().resolved = Some(RosyType::DA());
+        }
+        for slot in [&explicit, &inferred, &quiet] {
+            let node = resolver.nodes.get_mut(slot).unwrap();
+            node.assign_recipes
+                .push(ExprRecipe::Literal(RosyType::RE()));
+            node.assign_recipes
+                .push(ExprRecipe::Literal(RosyType::DA()));
+            node.kind_observed = slot != &quiet;
+        }
+        resolver.keep_kind_changes_untyped();
+        assert_eq!(resolver.nodes[&explicit].resolved, Some(RosyType::DA()));
+        assert_eq!(resolver.nodes[&inferred].resolved, Some(RosyType::ANY()));
+        assert_eq!(resolver.nodes[&quiet].resolved, Some(RosyType::DA()));
     }
 }

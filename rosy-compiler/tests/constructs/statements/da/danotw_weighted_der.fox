@@ -15,10 +15,6 @@
   x1^2 + 2x1x2 + x1^2x2, which is 2 int F dx1; finding 32). By hand,
   int F dx2 = x1x2 (order 3) + x2^2/2 (order 4); x1x2^2/2 (order 5) and
   x2^3/3 (order 6) are above the order 4.
-  The expect section is COSY's output in Rosy's current DA layout, checked
-  value by value against COSY: a coefficient below 1 gets one more leading
-  blank and the dashed line one more dash (layout differences of the
-  finding 16 kind).
 }
 BEGIN;
 VARIABLE W 10 2; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200;
@@ -64,23 +60,23 @@ DX1B
      -----------------------------------
 IX1
      I  COEFFICIENT            ORDER EXPONENTS
-     1   0.5000000000000000       2   2 0
+     1  0.5000000000000000       2   2 0
      2   1.000000000000000       3   1 2
-     3   0.5000000000000000       4   2 2
-     ------------------------------------
+     3  0.5000000000000000       4   2 2
+     -----------------------------------
 DAINT1
      I  COEFFICIENT            ORDER EXPONENTS
-     1   0.5000000000000000       2   2 0
+     1  0.5000000000000000       2   2 0
      2   1.000000000000000       3   1 2
-     3   0.5000000000000000       4   2 2
-     ------------------------------------
+     3  0.5000000000000000       4   2 2
+     -----------------------------------
 IX2
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       3   1 2
-     2   0.5000000000000000       4   0 4
-     ------------------------------------
+     2  0.5000000000000000       4   0 4
+     -----------------------------------
 DAINT2
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       3   1 2
-     2   0.5000000000000000       4   0 4
-     ------------------------------------
+     2  0.5000000000000000       4   0 4
+     -----------------------------------

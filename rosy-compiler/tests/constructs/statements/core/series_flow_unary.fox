@@ -7,9 +7,7 @@
   and printed 0).
   Reference: Intel COSY 10.2 prints exactly this (probe fx_da_sflow.fox;
   this file is that program). By hand at order 3: SIN(2x) = 2x - 8x^3/6,
-  EXP(x) = 1 + x + x^2/2 + x^3/6, ABS(2x) = 2 (max norm). Expect in
-  Rosy's DA layout (a coefficient below 1 gets one more blank, the dashed
-  line one more dash), checked value by value against COSY.
+  EXP(x) = 1 + x + x^2/2 + x^3/6, ABS(2x) = 2 (max norm).
 }
 BEGIN;
 VARIABLE NM 1; VARIABLE P 100; VARIABLE Y 100; VARIABLE Q 100; VARIABLE E 100; VARIABLE A 1;
@@ -29,8 +27,8 @@ EXP
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       0   0
      2   1.000000000000000       1   1
-     3   0.5000000000000000       2   2
-     4   0.1666666666666667       3   3
-     ----------------------------------
+     3  0.5000000000000000       2   2
+     4  0.1666666666666667       3   3
+     ---------------------------------
 ABS
  2.000000000000000

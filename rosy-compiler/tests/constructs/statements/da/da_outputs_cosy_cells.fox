@@ -17,8 +17,6 @@
     CDF2 with tunes 0.125, 0.25 (radians): each coefficient times
       exp(i mu (a-b)): x1 -> e^{0.125i} = 0.99220 + 0.12467i, x2 (its
       conjugate) e^{-0.125i}, x3 and x1^2 e^{0.25i} = 0.96891 + 0.24740i.
-  The CD rows are in Rosy's layout (one more blank before a positive
-  real part), checked value by value against COSY.
   H2/L2/C2: DACQLC with size 2 into the same 3 x 3 and 3 arrays. COSY then
   fills the 2 x 2 Hessian into the first four cells of the array in its
   memory order (H(1,2) = 0, H(2,2) = -9, H(3,1) = 1, probe
@@ -100,7 +98,7 @@ RZ
  0.000000000000000
 RC
      I  COEFFICIENTS                           ORDER EXPONENTS
-     1  0.9921976672293290      0.1246747333852277       1   1 0  0 0
-     2  0.9921976672293290     -.1246747333852277       1   0 1  0 0
-     3  0.9689124217106447      0.2474039592545229       1   0 0  1 0
-     4  0.9689124217106447      0.2474039592545229       2   2 0  0 0
+     1 0.9921976672293290     0.1246747333852277       1   1 0  0 0
+     2 0.9921976672293290     -.1246747333852277       1   0 1  0 0
+     3 0.9689124217106447     0.2474039592545229       1   0 0  1 0
+     4 0.9689124217106447     0.2474039592545229       2   2 0  0 0

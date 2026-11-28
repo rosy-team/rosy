@@ -147,7 +147,7 @@ fn main() {
                 }
                 continue;
             }
-            Ok(t) if t.uses_mpi => {
+            Ok(t) if t.needs_real_mpi => {
                 ignore(&mut code, &name, "needs a real MPI build");
                 continue;
             }

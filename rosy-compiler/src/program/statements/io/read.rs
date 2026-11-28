@@ -137,9 +137,12 @@ impl Transpile for ReadStatement {
             if __rosy_unit == 5 {{ \
                 {deref}{dest} = rosy_lib::intrinsics::from_st::from_stdin::<{typ}>().context(\"Failed to READ into {name}\")?; \
             }} else {{ \
-                let __rosy_read_str = rosy_lib::core::file_io::rosy_read_from_unit(__rosy_unit as u64)?; \
-                {deref}{dest} = <{typ} as rosy_lib::intrinsics::from_st::RosyFromST>::rosy_from_st(__rosy_read_str)\
-                    .context(\"Failed to parse value from file unit into {name}\")?; \
+                {deref}{dest} = match rosy_lib::core::file_io::rosy_read_record_from_unit(__rosy_unit as u64)? {{ \
+                    Some(__rosy_read_str) => <{typ} as rosy_lib::intrinsics::from_st::RosyFromST>::rosy_from_st(__rosy_read_str)\
+                        .context(\"Failed to parse value from file unit into {name}\")?, \
+                    None => <{typ} as rosy_lib::intrinsics::from_st::RosyFromST>::rosy_at_end_of_file()\
+                        .context(\"Failed to READ into {name}\")?, \
+                }}; \
             }} }}",
             unit_output.as_value(),
             deref = dereference,
@@ -159,4 +162,21 @@ impl Transpile for ReadStatement {
     }
 }
 
-impl TranspileableStatement for ReadStatement {}
+impl TranspileableStatement for ReadStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.identifier.name,
+            self.identifier.num_index_dimensions(),
+            rosy_lib::RosyType::ANY(),
+            "READ dest: a real or a string, by the text (COSY cell)",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

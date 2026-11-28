@@ -1,0 +1,114 @@
+{ OPENF statuses on missing and existing files (rosy-team/rosy#123
+  finding 24).  COSY opens every unit for reading and writing, whatever
+  the status: a WRITE to an 'OLD' unit writes (Rosy: "not open for
+  writing"), a READ from a 'NEW' or 'REPLACE' unit after REWF reads back
+  (Rosy: "not open for reading"); 'SCRATCH' is a nameless file that never
+  appears and leaves the named file alone (Rosy rejected it); a status with
+  a blank ('OLD ') or in lower case is accepted (Rosy rejected 'OLD ').
+  'OLD' on a missing file and 'NEW' on an existing one stop COSY with
+  "file not found" / "cannot overwrite existing file"; those error paths
+  are unit tests in rosy-lib (file_io.rs).
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80;
+PROCEDURE SHOW T;
+  WRITE 6 T;
+  OS 'if [ -e test_fio_st.txt ]; then tr "\n" " " < test_fio_st.txt; echo; else echo "(no file)"; fi';
+ENDPROCEDURE;
+PROCEDURE MK; OS 'printf "xa\nxb\n" > test_fio_st.txt'; ENDPROCEDURE;
+PROCEDURE RM; OS 'rm -f test_fio_st.txt'; ENDPROCEDURE;
+S := '';
+RM; OPENF 21 'test_fio_st.txt' 'UNKNOWN'; CLOSEF 21; SHOW 'unknown, missing, nothing written';
+MK; OPENF 21 'test_fio_st.txt' 'UNKNOWN'; READ 21 S; CLOSEF 21; SHOW 'unknown, existing, read '&S;
+RM; OPENF 21 'test_fio_st.txt' 'REPLACE'; WRITE 21 'nA'; CLOSEF 21; SHOW 'replace, missing';
+MK; OPENF 21 'test_fio_st.txt' 'REPLACE'; CLOSEF 21; SHOW 'replace, existing, nothing written';
+MK; OPENF 21 'test_fio_st.txt' 'REPLACE'; WRITE 21 'pA'; REWF 21; READ 21 S; CLOSEF 21; SHOW 'replace, existing, read back '&S;
+RM; OPENF 21 'test_fio_st.txt' 'NEW'; WRITE 21 'nA'; WRITE 21 'nB'; REWF 21; READ 21 S; CLOSEF 21; SHOW 'new, missing, read back '&S;
+MK; OPENF 21 'test_fio_st.txt' 'OLD'; CLOSEF 21; SHOW 'old, existing, nothing done';
+MK; OPENF 21 'test_fio_st.txt' 'OLD'; WRITE 21 'oA'; CLOSEF 21; SHOW 'old, existing, write first';
+MK; OPENF 21 'test_fio_st.txt' 'OLD'; READ 21 S; WRITE 21 'oB'; CLOSEF 21; SHOW 'old, existing, read then write';
+MK; OPENF 21 'test_fio_st.txt' 'OLD '; READ 21 S; CLOSEF 21; SHOW 'status OLD with a blank: '&S;
+MK; OPENF 21 'test_fio_st.txt' 'old'; READ 21 S; CLOSEF 21; SHOW 'status old in lower case: '&S;
+MK; OPENF 21 'test_fio_st.txt' 'Unknown  '; READ 21 S; CLOSEF 21; SHOW 'status Unknown with blanks: '&S;
+RM; OPENF 21 'test_fio_st.txt' 'SCRATCH'; WRITE 21 'sA'; WRITE 21 'sB'; REWF 21; READ 21 S;
+WRITE 6 'scratch, missing, read back '&S;
+SHOW 'scratch, missing, before close'; CLOSEF 21; SHOW 'scratch, missing, after close';
+MK; OPENF 21 'test_fio_st.txt' 'SCRATCH'; READS 21 S; WRITE 6 'scratch, existing, first read <'&S&'>';
+WRITE 21 'sC'; CLOSEF 21; SHOW 'scratch, existing, after close';
+RM;
+END;
+
+======= expect
+unknown, missing, nothing written
+
+unknown, existing, read xa
+xa xb 
+replace, missing
+nA 
+replace, existing, nothing written
+
+replace, existing, read back pA
+pA 
+new, missing, read back nA
+nA nB 
+old, existing, nothing done
+xa xb 
+old, existing, write first
+oA 
+old, existing, read then write
+xa oB 
+status OLD with a blank: xa
+xa xb 
+status old in lower case: xa
+xa xb 
+status Unknown with blanks: xa
+xa xb 
+scratch, missing, read back sA
+scratch, missing, before close
+(no file)
+scratch, missing, after close
+(no file)
+scratch, existing, first read <>
+scratch, existing, after close
+xa xb 
+
+======= fox
+{ OPENF statuses on missing and existing files (rosy-team/rosy#123
+  finding 24).  COSY opens every unit for reading and writing, whatever
+  the status: a WRITE to an 'OLD' unit writes (Rosy: "not open for
+  writing"), a READ from a 'NEW' or 'REPLACE' unit after REWF reads back
+  (Rosy: "not open for reading"); 'SCRATCH' is a nameless file that never
+  appears and leaves the named file alone (Rosy rejected it); a status with
+  a blank ('OLD ') or in lower case is accepted (Rosy rejected 'OLD ').
+  'OLD' on a missing file and 'NEW' on an existing one stop COSY with
+  "file not found" / "cannot overwrite existing file"; those error paths
+  are unit tests in rosy-lib (file_io.rs).
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80;
+PROCEDURE SHOW T;
+  WRITE 6 T;
+  OS 'if [ -e test_fio_st.txt ]; then tr "\n" " " < test_fio_st.txt; echo; else echo "(no file)"; fi';
+ENDPROCEDURE;
+PROCEDURE MK; OS 'printf "xa\nxb\n" > test_fio_st.txt'; ENDPROCEDURE;
+PROCEDURE RM; OS 'rm -f test_fio_st.txt'; ENDPROCEDURE;
+S := '';
+RM; OPENF 21 'test_fio_st.txt' 'UNKNOWN'; CLOSEF 21; SHOW 'unknown, missing, nothing written';
+MK; OPENF 21 'test_fio_st.txt' 'UNKNOWN'; READ 21 S; CLOSEF 21; SHOW 'unknown, existing, read '&S;
+RM; OPENF 21 'test_fio_st.txt' 'REPLACE'; WRITE 21 'nA'; CLOSEF 21; SHOW 'replace, missing';
+MK; OPENF 21 'test_fio_st.txt' 'REPLACE'; CLOSEF 21; SHOW 'replace, existing, nothing written';
+MK; OPENF 21 'test_fio_st.txt' 'REPLACE'; WRITE 21 'pA'; REWF 21; READ 21 S; CLOSEF 21; SHOW 'replace, existing, read back '&S;
+RM; OPENF 21 'test_fio_st.txt' 'NEW'; WRITE 21 'nA'; WRITE 21 'nB'; REWF 21; READ 21 S; CLOSEF 21; SHOW 'new, missing, read back '&S;
+MK; OPENF 21 'test_fio_st.txt' 'OLD'; CLOSEF 21; SHOW 'old, existing, nothing done';
+MK; OPENF 21 'test_fio_st.txt' 'OLD'; WRITE 21 'oA'; CLOSEF 21; SHOW 'old, existing, write first';
+MK; OPENF 21 'test_fio_st.txt' 'OLD'; READ 21 S; WRITE 21 'oB'; CLOSEF 21; SHOW 'old, existing, read then write';
+MK; OPENF 21 'test_fio_st.txt' 'OLD '; READ 21 S; CLOSEF 21; SHOW 'status OLD with a blank: '&S;
+MK; OPENF 21 'test_fio_st.txt' 'old'; READ 21 S; CLOSEF 21; SHOW 'status old in lower case: '&S;
+MK; OPENF 21 'test_fio_st.txt' 'Unknown  '; READ 21 S; CLOSEF 21; SHOW 'status Unknown with blanks: '&S;
+RM; OPENF 21 'test_fio_st.txt' 'SCRATCH'; WRITE 21 'sA'; WRITE 21 'sB'; REWF 21; READ 21 S;
+WRITE 6 'scratch, missing, read back '&S;
+SHOW 'scratch, missing, before close'; CLOSEF 21; SHOW 'scratch, missing, after close';
+MK; OPENF 21 'test_fio_st.txt' 'SCRATCH'; READS 21 S; WRITE 6 'scratch, existing, first read <'&S&'>';
+WRITE 21 'sC'; CLOSEF 21; SHOW 'scratch, existing, after close';
+RM;
+END;

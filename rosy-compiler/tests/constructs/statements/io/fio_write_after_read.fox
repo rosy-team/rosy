@@ -1,0 +1,85 @@
+{ A WRITE after READs on an 'UNKNOWN' unit (rosy-team/rosy#123 finding 18).
+  Fortran sequential files: a write after reading record k replaces
+  everything after record k.  Rosy appended at the end of the file instead
+  (the reader's read-ahead had moved the shared descriptor there).  Covers a
+  write after reading the first, a middle and the last record, after reading
+  past the end, and the control case of a write with no read before it.
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1; VARIABLE K 1;
+PROCEDURE MK5;
+  OPENF 22 'test_fio_war.txt' 'REPLACE';
+  WRITE 22 'L1'; WRITE 22 'L2'; WRITE 22 'L3'; WRITE 22 'L4'; WRITE 22 'L5';
+  CLOSEF 22;
+ENDPROCEDURE;
+PROCEDURE SHOW T;
+  WRITE 6 T;
+  OS 'wc -c < test_fio_war.txt | tr -d " "; tr "\n" " " < test_fio_war.txt; echo';
+ENDPROCEDURE;
+S := '';
+MK5; OPENF 21 'test_fio_war.txt' 'UNKNOWN'; WRITE 21 'XX'; CLOSEF 21;
+SHOW 'no read, write';
+LOOP K 1 5 2;
+  MK5; OPENF 21 'test_fio_war.txt' 'UNKNOWN';
+  LOOP I 1 K; READ 21 S; ENDLOOP;
+  WRITE 21 'XX'; WRITE 21 'YY'; CLOSEF 21;
+  SHOW 'write after reading up to '&S;
+ENDLOOP;
+MK5; OPENF 21 'test_fio_war.txt' 'UNKNOWN';
+LOOP I 1 6; READS 21 S; ENDLOOP;
+WRITE 21 'ZZ'; CLOSEF 21;
+SHOW 'write after reading past the end';
+OS 'rm -f test_fio_war.txt';
+END;
+
+======= expect
+no read, write
+3
+XX 
+write after reading up to L1
+9
+L1 XX YY 
+write after reading up to L3
+15
+L1 L2 L3 XX YY 
+write after reading up to L5
+21
+L1 L2 L3 L4 L5 XX YY 
+write after reading past the end
+18
+L1 L2 L3 L4 L5 ZZ 
+
+======= fox
+{ A WRITE after READs on an 'UNKNOWN' unit (rosy-team/rosy#123 finding 18).
+  Fortran sequential files: a write after reading record k replaces
+  everything after record k.  Rosy appended at the end of the file instead
+  (the reader's read-ahead had moved the shared descriptor there).  Covers a
+  write after reading the first, a middle and the last record, after reading
+  past the end, and the control case of a write with no read before it.
+  Expected output: Intel COSY 10.2 running this program (fox section). }
+BEGIN;
+VARIABLE S 80; VARIABLE I 1; VARIABLE K 1;
+PROCEDURE MK5;
+  OPENF 22 'test_fio_war.txt' 'REPLACE';
+  WRITE 22 'L1'; WRITE 22 'L2'; WRITE 22 'L3'; WRITE 22 'L4'; WRITE 22 'L5';
+  CLOSEF 22;
+ENDPROCEDURE;
+PROCEDURE SHOW T;
+  WRITE 6 T;
+  OS 'wc -c < test_fio_war.txt | tr -d " "; tr "\n" " " < test_fio_war.txt; echo';
+ENDPROCEDURE;
+S := '';
+MK5; OPENF 21 'test_fio_war.txt' 'UNKNOWN'; WRITE 21 'XX'; CLOSEF 21;
+SHOW 'no read, write';
+LOOP K 1 5 2;
+  MK5; OPENF 21 'test_fio_war.txt' 'UNKNOWN';
+  LOOP I 1 K; READ 21 S; ENDLOOP;
+  WRITE 21 'XX'; WRITE 21 'YY'; CLOSEF 21;
+  SHOW 'write after reading up to '&S;
+ENDLOOP;
+MK5; OPENF 21 'test_fio_war.txt' 'UNKNOWN';
+LOOP I 1 6; READS 21 S; ENDLOOP;
+WRITE 21 'ZZ'; CLOSEF 21;
+SHOW 'write after reading past the end';
+OS 'rm -f test_fio_war.txt';
+END;

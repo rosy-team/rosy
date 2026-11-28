@@ -13,10 +13,6 @@
   coefficient 2 at x1 and x2 and 3 at x1^2 (the ways of splitting the
   monomial), the other terms filtered; P itself is untouched. The CD
   product is filtered the same way. After DAFSET 0 nothing is filtered.
-  The expect section is COSY's output in Rosy's current DA layout, checked
-  value by value against COSY: a coefficient below 1 gets one more leading
-  blank and the dashed line one more dash, and the term number 10 is one
-  column wider (layout differences of the finding 16 kind).
   SMALL: a template term whose coefficient (1e-12) is below the current
   DAEPS (1e-10) still counts in COSY, so (1+x1)(1+x2) keeps x1 and x2.
 }
@@ -85,8 +81,8 @@ PKEPT
      7   1.000000000000000       3   3 0
      8   1.000000000000000       3   2 1
      9   1.000000000000000       3   1 2
-     10   1.000000000000000       3   0 3
-     ------------------------------------
+    10   1.000000000000000       3   0 3
+    ------------------------------------
 CDPROD
      I  COEFFICIENTS                           ORDER EXPONENTS
      1  1.000000000000000      0.000000000000000       1   1 0

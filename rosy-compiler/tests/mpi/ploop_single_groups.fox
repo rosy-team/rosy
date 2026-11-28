@@ -1,0 +1,13 @@
+{ As ploop_single.fox, with one group per rank: COSY 10.2 leaves each rank's value
+  alone (no error, no exchange). }
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE X 1; VARIABLE NP 1;
+    PROCEDURE GATHERS S NN; VARIABLE KK 1;
+        PLOOP KK 1 NN; S := KK; ENDPLOOP S; ENDPROCEDURE;
+    PNPRO NP;
+    X := 2; GATHERS X NP;
+    WRITE 6 'SCAL2 X '&ST(X);
+ENDPROCEDURE;
+RUN;
+END;

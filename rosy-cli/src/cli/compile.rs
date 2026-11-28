@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use rosy_compiler::{ast, embedded, program::Program, resolve, transpile::*};
 use std::{
-    fs::write,
     path::{Path, PathBuf},
     process::Command,
     time::Instant,
@@ -221,8 +220,12 @@ pub(crate) fn compile_source(
         new_contents.push_str(&format!("\n#[path = {path:?}]\nmod {module};\n"));
     }
 
-    write(rosy_output_path.join("src").join("main.rs"), &new_contents)
-        .context("Failed to write Rust output file!")?;
+    embedded::write_project_source(
+        &rosy_output_path,
+        rosy_output_path.join("src").join("main.rs"),
+        &new_contents,
+    )
+    .context("Failed to write Rust output file!")?;
     if !quiet {
         step_done(t);
         eprintln!("{BOLD}{CYAN}[6/6]{RESET} Compiling generated Rust code...");
@@ -291,4 +294,30 @@ pub(crate) fn compile_source(
     }
 
     Ok(binary_path)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The parts of a build that come before cargo (the end-to-end rebuild
+    //! check, which runs cargo, is rosy-cli/tests/rebuild_same_dir.rs).
+    use super::*;
+
+    fn build(source: &str) -> Result<PathBuf> {
+        let dir = tempfile::tempdir().unwrap();
+        compile_source(source, None, dir.path().join("out"), false, false, true, false)
+    }
+
+    #[test]
+    fn a_program_that_does_not_parse_is_an_error() {
+        let err = build("BEGIN;\n VARIABLE (RE) X\nEND;\n").unwrap_err();
+        assert!(format!("{err:#}").contains("Couldn't parse"), "{err:#}");
+    }
+
+    #[test]
+    fn a_program_that_does_not_transpile_is_an_error() {
+        let err = build("BEGIN;\n WRITE 6 NOSUCH;\nEND;\n").unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("Failed to transpile"), "{text}");
+        assert!(text.contains("NOSUCH"), "{text}");
+    }
 }
