@@ -12,8 +12,9 @@
   compile (the result was unwrapped as if it were a cell). Expected:
   Intel COSY 10.2 for this program (probe fx_dynrt_dynintr), with COSY's
   warnings "$$$ WARNING IN REERF / DAERF, THIS ROUTINE IS UNDER
-  DEVELOPMENT" left out and reals in Rosy's layout (also the CM, TRUE and
-  FALSE spacing, a known format difference, finding 16).
+  DEVELOPMENT" left out; the CM line keeps Rosy's spacing inside the
+  parentheses (a known format difference, finding 16); every other line
+  is COSY's text (probe l_cell_series_intrinsics.fox, Nov 27 2026).
   ERF is taken at +-0.5 and ISRT3 of a series at 1 and 4 on purpose: COSY's
   ERF(1) is 0.8427006897 against the true 0.8427007929, and at 0.5 Rosy's
   ISRT3 slope differs from COSY's in the last digit, both unrelated. }
@@ -57,8 +58,8 @@ E3
      3  0.4393912894677224       2   2
      ---------------------------------
 I1
- 1.000000000000000
- 8.000000000000000
+  1.000000000000000
+  8.000000000000000
 I2
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       0   0
@@ -68,25 +69,25 @@ I2
 I3
    8.000000      0.1250000
 N1
- 3.000000000000000
- 4.000000000000000
+  3.000000000000000
+  4.000000000000000
 N2
- 3.000000000000000
- 5.000000000000000
+  3.000000000000000
+  5.000000000000000
 R1
- 2.333333333333333
- 7.000000000000000
--1.000000000000000
- 8.000000000000000
- 7.000000000000000
+  2.333333333333333
+  7.000000000000000
+ -1.000000000000000
+  8.000000000000000
+  7.000000000000000
 C1
  (  0.500000000     ,  0.00000000     )
  (  3.00000000     ,  4.00000000     )
    3.000000       4.000000
-TRUE
-FALSE
+ TRUE
+ FALSE
  0.2763263901682370
- 8.000000000000000
+  8.000000000000000
      I  COEFFICIENT            ORDER EXPONENTS
      1  0.5204998778130465       0   0
      2  0.8787825789354448       1   1
@@ -103,7 +104,7 @@ T1
      2  0.8787825789354448       1   1
      3  -.4393912894677224       2   2
      ---------------------------------
- 1.000000000000000
+  1.000000000000000
      I  COEFFICIENT            ORDER EXPONENTS
      1  0.1250000000000000       0   0
      2  -.4687500000000000E-01   1   1
