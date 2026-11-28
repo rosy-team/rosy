@@ -6,9 +6,8 @@
   probe fx_format_c_nonfinite). COSY writes a real as 1X,G23.16E3, so NaN is
   right-justified in 24 columns; ST is G23.16E3 (23 columns). Every line
   with a NaN or infinity is COSY's text byte for byte. The last three lines
-  are finite control values: their digits are COSY's, in Rosy's current
-  layout (COSY puts one more leading blank on 1.5 and -1.5), a known,
-  separate convention difference (finding 16, out of scope here).
+  are finite control values, also COSY's line for line (trailing blanks
+  aside).
 }
 BEGIN;
 PROCEDURE SHOW A;
@@ -40,6 +39,6 @@ END;
                      NaN
                -Infinity
 |              -Infinity|
- 1.500000000000000
+  1.500000000000000
 | 1.500000000000000|
--1.500000000000000
+ -1.500000000000000

@@ -4,10 +4,9 @@
   CM). rosy-team/rosy#123 finding 37: Rosy returned CDs (TYPE 9, the value
   printed as a CD listing), and a typed CM argument array did not compile
   (E0277). By hand: P1 = 1 + x1 + x1 x2 at (1+2i, 0.5-i) is 2+2i + (0.5+2)
-  = 4.5+2i; P2 = 2x2 - x1^2 is 1-2i - (-3+4i) = 4-6i. The reals are in
-  Rosy's layout (one leading blank where COSY has two, finding 16);
-  otherwise Intel COSY 10.2 prints these lines for the fox section (probe
-  fx_normal_polcm2.fox, the start of fx_normal_polcm1.fox).
+  = 4.5+2i; P2 = 2x2 - x1^2 is 1-2i - (-3+4i) = 4-6i. Intel COSY 10.2
+  prints these lines for the fox section (probe fx_normal_polcm2.fox, the
+  start of fx_normal_polcm1.fox).
 }
 BEGIN;
 VARIABLE (RE) NM; VARIABLE (DA 2) P; VARIABLE (CM 2) A; VARIABLE (CM 2) R;
@@ -26,8 +25,8 @@ R1
 R2
  (  4.00000000     , -6.00000000     )
 TYPES
- 4.000000000000000
- 4.000000000000000
+  4.000000000000000
+  4.000000000000000
 
 ======= fox
 BEGIN;

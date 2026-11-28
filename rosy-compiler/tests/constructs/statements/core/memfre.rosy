@@ -1,21 +1,36 @@
+{ MEMFRE has no meaning in Rosy (rosy-team/rosy#123 finding 25): COSY gives
+  the free words of its memory pool (Intel COSY 10.2: 199899966 for the fox
+  program below), Rosy has no such pool and always gives isize::MAX, which
+  as a double is 2^63 = 9223372036854775808 (printed 0.9223372036854776E+019),
+  so a program's "is there room?" test passes, even for COSY's whole pool
+  of 2E8 words; the first call warns once on stderr. Expected: Rosy's
+  documented value (rosy_lib::core::memory), not COSY's, by design. Calling
+  it twice gives the same value (it no longer depends on the process). }
 BEGIN;
     VARIABLE (RE) M;
+    VARIABLE (RE) N;
     MEMFRE M;
-    IF M > 0;
-        WRITE 6 'memfre ok';
+    WRITE 6 M;
+    IF M > 2E8;
+        WRITE 6 'room for 2E8 words';
     ENDIF;
+    MEMFRE N;
+    WRITE 6 N-M;
 END;
 
 ======= expect
-memfre ok
+0.9223372036854776E+019
+room for 2E8 words
+  0.000000000000000
 
 ======= fox
 BEGIN;
 PROCEDURE RUN;
     VARIABLE M 1;
     MEMFRE M;
-    IF M > 0;
-        WRITE 6 'memfre ok';
+    WRITE 6 M;
+    IF M > 2E8;
+        WRITE 6 'room for 2E8 words';
     ENDIF;
 ENDPROCEDURE;
 RUN;

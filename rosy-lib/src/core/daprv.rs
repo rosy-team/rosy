@@ -6,7 +6,7 @@
 use anyhow::{Context, Result, bail};
 
 use crate::taylor::Monomial;
-use crate::taylor::{DA, cosy_display_rank, get_config, get_runtime};
+use crate::taylor::{DA, get_config, get_runtime};
 
 /// Write an array of DA vectors in COSY INFINITY DAPRV format.
 ///
@@ -162,16 +162,18 @@ fn format_daprv(array: &Vec<DA>, num_components: usize, mp: i64, np: i64) -> Res
         }
     }
 
-    // Rows within an order follow COSY's monomial numbering, which depends
-    // on the DAINI variable count, not on NP (probe fx_normal_daprv1.fox:
-    // the same row order for NP = 1, 2 and 3 with three variables).
-    let sort_vars = num_vars.max(1);
+    // COSY's DAPRV writes the rows of each order by its monomial
+    // number (taylor::cosy_numbering, the numbering DACODE reports); it
+    // does not depend on NP (probe fx_normal_daprv1.fox).
+    let numbering = crate::taylor::cosy_numbering::cosy_numbering(&rt)?;
     all_monomials.sort_by_cached_key(|m| {
-        (
-            m.total_order,
-            cosy_display_rank(&m.exponents, sort_vars),
-            m.exponents,
-        )
+        let idx = rt.monomial_index.get(m).copied().unwrap_or(u32::MAX);
+        let number = numbering
+            .cosy_number
+            .get(idx as usize)
+            .copied()
+            .unwrap_or(u32::MAX);
+        (m.total_order, number, m.exponents)
     });
 
     let components = num_components.min(array.len());

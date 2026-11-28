@@ -8,7 +8,7 @@ END;
 
 ======= expect
 TRUE
-FALSE
+ FALSE
 
 ======= fox
 BEGIN;

@@ -7,8 +7,8 @@
   control: a local array gathered directly. Cells the PLOOP does not reach
   keep their value (-1 .. -5).
   Expected values: Intel COSY 10.2 on one process (probe
-  fx_mpibuild_pformal, the program below), printed in Rosy's layout for
-  reals (finding 16), values equal line by line; by hand: AA(1) = 1*1+0.25,
+  fx_mpibuild_pformal, the program below), line for line (trailing
+  blanks aside); by hand: AA(1) = 1*1+0.25,
   BB(r,1) = 10r+1, DD(p,r,1) = 100p+10r+1, CC(1) = 7, GG(1) = 1.5, X = 2+5.
   Several ranks: rosy-compiler/tests/mpi/run_mpi_checks.sh. }
 BEGIN;
@@ -51,27 +51,27 @@ END;
 
 ======= expect
 AA
- 1.250000000000000
--1.000000000000000
+  1.250000000000000
+ -1.000000000000000
 AA2
- 1.250000000000000
--1.000000000000000
+  1.250000000000000
+ -1.000000000000000
 BB
- 11.00000000000000
- 31.00000000000000
--4.000000000000000
+  11.00000000000000
+  31.00000000000000
+ -4.000000000000000
 DD
- 111.0000000000000
- 221.0000000000000
--5.000000000000000
+  111.0000000000000
+  221.0000000000000
+ -5.000000000000000
 CC
- 7.000000000000000
--3.000000000000000
+  7.000000000000000
+ -3.000000000000000
 GG
- 1.500000000000000
--2.000000000000000
+  1.500000000000000
+ -2.000000000000000
 X
- 7.000000000000000
+  7.000000000000000
 
 ======= fox
 BEGIN;
