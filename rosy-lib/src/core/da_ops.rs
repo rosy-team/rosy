@@ -368,69 +368,45 @@ fn dagmd_vec(g: &Vec<DA>, f: &Vec<DA>, result: &mut Vec<DA>, dim: usize) -> Resu
     Ok(())
 }
 
-/// DACODE: Decode monomial indices into exponent arrays.
+/// DACODE: the exponents of every monomial, in COSY's numbering.
 ///
-/// For each monomial index m (0-based internally, 1-based in ROSY), writes the
-/// exponent vector into `result[m]`. The `params` vector should contain at least
-/// `[order, num_vars]` for validation against the current DAINI setup.
-///
-/// `result` is a 2D RE array: `result[m][v]` = exponent of variable v+1 in monomial m.
-/// DACODE with the parameter array and the result matrix typed or untyped.
+/// `params` is a DA setup (order, number of variables, optionally the
+/// weights, as WRITEM stores it), checked against the current DAINI setup
+/// as COSY's DACHK does. `size` must be at least the number of monomials.
+/// Element k of `result` receives the exponents of COSY's monomial number
+/// k (rosy-team/rosy#123 finding 37): a VE of one exponent per variable, a
+/// RE with one variable. COSY's numbering, not Rosy's storage order: see
+/// `taylor::cosy_numbering`.
 pub fn rosy_dacode(
     params: &impl crate::PolvalReSrc,
     size: usize,
-    result: &mut impl crate::ReMatDst,
+    result: &mut impl crate::DacodeDst,
 ) -> Result<()> {
-    let mut out = result.load_re_mat();
-    dacode_vec(&params.to_re_vec(), size, &mut out)?;
-    result.store_re_mat(out);
-    Ok(())
+    let rows = dacode_rows(&params.to_re_vec(), size)?;
+    result.store_exponents(rows)
 }
 
-fn dacode_vec(params: &Vec<f64>, size: usize, result: &mut Vec<Vec<f64>>) -> Result<()> {
-    let (num_monomials, num_vars, monomial_list) = {
-        let rt =
-            get_runtime().context("DACODE requires DA to be initialized (call DAINI first)")?;
-        (
-            rt.num_monomials,
-            rt.config.num_vars,
-            rt.monomial_list.clone(),
-        )
-    };
-
-    // Validate params against current setup
-    if params.len() >= 2 {
-        let p_order = params[0] as u32;
-        let p_vars = params[1] as usize;
-        let rt = get_runtime()?;
-        if p_order != rt.config.max_order {
-            bail!(
-                "DACODE: params order ({}) does not match current DA order ({})",
-                p_order,
-                rt.config.max_order
-            );
-        }
-        if p_vars != num_vars {
-            bail!(
-                "DACODE: params num_vars ({}) does not match current DA num_vars ({})",
-                p_vars,
-                num_vars
-            );
-        }
+fn dacode_rows(params: &[f64], size: usize) -> Result<Vec<Vec<f64>>> {
+    let rt = get_runtime().context("DACODE requires DA to be initialized (call DAINI first)")?;
+    crate::taylor::cosy_numbering::check_da_setup(&rt, params, "DACODE")?;
+    if size < rt.num_monomials {
+        bail!(
+            "DACODE: array length (2nd argument) {size} not enough, need {}",
+            rt.num_monomials
+        );
     }
-
-    let count = size.min(num_monomials).min(result.len());
-
-    for m in 0..count {
-        let mono = &monomial_list[m];
-        let inner = &mut result[m];
-        let vlen = inner.len().min(num_vars);
-        for v in 0..vlen {
-            inner[v] = mono.exponents[v] as f64;
-        }
-    }
-
-    Ok(())
+    let nv = rt.config.num_vars;
+    let numbering = crate::taylor::cosy_numbering::cosy_numbering(&rt)?;
+    Ok(numbering
+        .rosy_index
+        .iter()
+        .map(|&i| {
+            rt.monomial_list[i as usize].exponents[..nv]
+                .iter()
+                .map(|&e| e as f64)
+                .collect()
+        })
+        .collect())
 }
 
 // ============================================================================
@@ -1093,5 +1069,123 @@ mod tests {
         assert!(zero.unwrap_err().to_string().contains("out of range"));
         assert!(three.unwrap_err().to_string().contains("out of range"));
         assert!(one.is_ok() && two.is_ok());
+    }
+
+    /// Runs DACODE after `DAINI order nv` (with DANOTW `weights` if given,
+    /// and DANOT `cut` if given) and returns the rows, or the error text.
+    fn dacode(
+        order: u32,
+        nv: usize,
+        weights: Option<Vec<u32>>,
+        cut: Option<u32>,
+        params: Vec<f64>,
+        size: usize,
+        mut out: Vec<crate::RosyValue>,
+    ) -> std::result::Result<Vec<crate::RosyValue>, String> {
+        cleanup_taylor();
+        if let Some(w) = weights {
+            crate::taylor::set_weight_vector(w).unwrap();
+        }
+        init_taylor(order, nv).unwrap();
+        if let Some(c) = cut {
+            crate::taylor::set_truncation_order(c).unwrap();
+        }
+        let r = rosy_dacode(&params, size, &mut out).map(|_| out);
+        cleanup_taylor();
+        r.map_err(|e| e.to_string())
+    }
+
+    fn cells(n: usize) -> Vec<crate::RosyValue> {
+        vec![crate::RosyValue::RE(-7.0); n]
+    }
+
+    fn show(v: &[crate::RosyValue]) -> Vec<String> {
+        v.iter()
+            .map(|x| match x {
+                crate::RosyValue::VE(e) => e.iter().map(|x| format!("{x}")).collect(),
+                crate::RosyValue::RE(x) => format!("{x}"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    // Intel COSY 10.2, probes fx_monomial_num*.fox, fx_monomial_rd.fox and
+    // fx_monomial_w.fox (rosy-team/rosy#123 finding 37): DACODE gives
+    // COSY's numbering, one VE per element (a RE for one variable); the
+    // elements after the last monomial stay as they were.
+    #[test]
+    #[serial]
+    fn dacode_gives_cosy_numbering() {
+        let r = dacode(3, 2, None, None, vec![3.0, 2.0], 10, cells(11)).unwrap();
+        assert_eq!(
+            show(&r),
+            [
+                "00", "10", "20", "30", "01", "11", "21", "02", "12", "03", "-7"
+            ]
+        );
+        let r = dacode(5, 1, None, None, vec![5.0, 1.0], 6, cells(6)).unwrap();
+        assert_eq!(show(&r), ["0", "1", "2", "3", "4", "5"]);
+        let r = dacode(1, 6, None, None, vec![1.0, 6.0], 7, cells(7)).unwrap();
+        assert_eq!(
+            show(&r),
+            [
+                "000000", "100000", "010000", "001000", "000100", "000010", "000001"
+            ]
+        );
+        // DANOT does not change the numbering or the setup DACHK wants
+        // (COSY: DAINI 3 3, DANOT 2, DACODE 3&3: R(13) = 011, R(20) = 003).
+        let r = dacode(3, 3, None, Some(2), vec![3.0, 3.0], 20, cells(20)).unwrap();
+        assert_eq!(show(&r)[12], "011");
+        assert_eq!(show(&r)[19], "003");
+        // DANOTW 1 2 1, DAINI 4 3: the setup carries the weights.
+        let r = dacode(
+            4,
+            3,
+            Some(vec![1, 2, 1]),
+            None,
+            vec![4.0, 3.0, 1.0, 2.0, 1.0],
+            22,
+            cells(22),
+        )
+        .unwrap();
+        assert_eq!(
+            show(&r)[..10],
+            [
+                "000", "100", "200", "020", "300", "120", "400", "220", "040", "001"
+            ]
+        );
+        assert_eq!(show(&r)[21], "004");
+    }
+
+    // COSY: "$$$ ERROR IN DACODE, ARRAY LENGTH (2ND ARGUMENT) NOT ENOUGH.
+    // NEED 28" for DAINI 2 6 and length 27 (fx_monomial_rd.fox); DACHK's
+    // "DAINI SETUP INCOMPATIBLE" and "DA WEIGHT MISMATCHES" (dafox.f).
+    #[test]
+    #[serial]
+    fn dacode_errors_like_cosy() {
+        let e = dacode(2, 6, None, None, vec![2.0, 6.0], 27, cells(40)).unwrap_err();
+        assert!(e.contains("not enough, need 28"), "{e}");
+        assert!(dacode(2, 6, None, None, vec![2.0, 6.0], 28, cells(28)).is_ok());
+        let e = dacode(2, 6, None, None, vec![2.0, 6.0], 28, cells(27)).unwrap_err();
+        assert!(e.contains("27 elements but 28"), "{e}");
+        let e = dacode(3, 2, None, None, vec![2.0, 2.0], 10, cells(10)).unwrap_err();
+        assert!(e.contains("DAINI setup incompatible"), "{e}");
+        let e = dacode(3, 2, None, None, vec![3.0, 3.0], 10, cells(10)).unwrap_err();
+        assert!(e.contains("DAINI setup incompatible"), "{e}");
+        let e = dacode(3, 2, None, None, vec![3.0], 10, cells(10)).unwrap_err();
+        assert!(e.contains("must be a vector"), "{e}");
+        let e = dacode(
+            4,
+            3,
+            Some(vec![1, 2, 1]),
+            None,
+            vec![4.0, 3.0],
+            22,
+            cells(22),
+        )
+        .unwrap_err();
+        assert!(e.contains("weight mismatches"), "{e}");
+        let e = dacode(3, 2, None, None, vec![3.0, 2.0, 1.0, 2.0], 10, cells(10)).unwrap_err();
+        assert!(e.contains("weight mismatches"), "{e}");
     }
 }

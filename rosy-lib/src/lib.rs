@@ -862,7 +862,69 @@ impl ReBlockDst for RosyValue {
         *self = RosyValue::Arr(rows.into_iter().map(RosyValue::Arr).collect());
     }
 }
-/// A 2-D real output array (DACODE, DACQLC), typed or untyped.
+/// DACODE's result array: element k receives the exponents of monomial
+/// k. COSY makes each element a VE (a RE when there is one variable); a
+/// typed 2-D RE or VE array gets them as row k. An array with fewer
+/// elements than monomials is an error.
+pub trait DacodeDst {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()>;
+}
+fn dacode_room(have: usize, need: usize) -> anyhow::Result<()> {
+    if have < need {
+        anyhow::bail!("DACODE: the result array has {have} elements but {need} are needed");
+    }
+    Ok(())
+}
+impl DacodeDst for Vec<Vec<f64>> {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()> {
+        dacode_room(self.len(), rows.len())?;
+        for (dst, row) in self.iter_mut().zip(rows) {
+            if dst.len() < row.len() {
+                dst.resize(row.len(), 0.0);
+            }
+            dst[..row.len()].copy_from_slice(&row);
+        }
+        Ok(())
+    }
+}
+impl DacodeDst for Vec<Vec<RosyValue>> {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()> {
+        dacode_room(self.len(), rows.len())?;
+        for (dst, row) in self.iter_mut().zip(rows) {
+            if dst.len() < row.len() {
+                dst.resize(row.len(), RosyValue::RE(0.0));
+            }
+            for (d, x) in dst.iter_mut().zip(row) {
+                *d = RosyValue::RE(x);
+            }
+        }
+        Ok(())
+    }
+}
+impl DacodeDst for Vec<RosyValue> {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()> {
+        dacode_room(self.len(), rows.len())?;
+        for (dst, row) in self.iter_mut().zip(rows) {
+            *dst = match row[..] {
+                [x] => RosyValue::RE(x),
+                _ => RosyValue::VE(row),
+            };
+        }
+        Ok(())
+    }
+}
+impl DacodeDst for RosyValue {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()> {
+        match self {
+            RosyValue::Arr(a) => a.store_exponents(rows),
+            other => anyhow::bail!(
+                "DACODE: the 3rd argument must be an array, found a {} variable",
+                other.kind_name()
+            ),
+        }
+    }
+}
+/// A 2-D real output array (DACQLC), typed or untyped.
 pub trait ReMatDst {
     fn load_re_mat(&self) -> Vec<Vec<f64>>;
     fn store_re_mat(&mut self, m: Vec<Vec<f64>>);
