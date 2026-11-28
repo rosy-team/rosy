@@ -366,8 +366,9 @@ pub struct GraphNode {
     /// `WRITE` prints this cell (or an expression of it), so its runtime kind
     /// shows: a DA holding 7 prints a coefficient table where COSY prints 7.
     pub kind_observed: bool,
-    /// `READ unit name` stores into this cell: a real or a string, by the
-    /// text. Typed in `type_read_dests` once every assignment is known.
+    /// `READ unit name` stores into this cell (a real or a string, by the
+    /// text), or `READB unit name` (the kind of the record). Typed in
+    /// `type_read_dests` once every assignment is known.
     pub read_dest: bool,
     /// Every assignment recipe, kept so a later real-vector promotion can
     /// retype readers (`x1 := x1i|s`) that were locked to ANY too early.
@@ -692,7 +693,8 @@ impl TypeResolver {
 
     /// A statement that stores a value of a known kind into a bare cell:
     /// `READS`, `ARGGET` and `SUBSTR` store a string, `LTRUE` / `LFALSE` a
-    /// logical, and `READ` a real or a string depending on the text (ANY).
+    /// logical, `READ` a real or a string depending on the text (ANY), and
+    /// `READB` whatever kind the record holds (ANY).
     /// Without this the cell had no inference edge and defaulted to RE.
     /// Another store of a different kind makes the cell ANY, as for two
     /// assignments. Indexed destinations and explicit types are left alone.
@@ -1697,12 +1699,15 @@ impl TypeResolver {
     }
 
     /// `READ` stores a real when the line is a legal number and a string
-    /// otherwise (COSY manual 3.5), so its cell is ANY. Two exceptions keep
-    /// read parameters (PHAD's `READ 77 timestepsize`) off the dynamic path,
-    /// and `READ` into them stops on a line that is not a number instead of
-    /// keeping a part of it:
+    /// otherwise (COSY manual 3.5), and `READB` the kind of the record read
+    /// (each COSY record carries its type), so their cell is ANY. Two
+    /// exceptions keep read parameters (PHAD's `READ 77 timestepsize`,
+    /// `READB 77 NT`) off the dynamic path, and `READ` into them stops on a
+    /// line that is not a number instead of keeping a part of it (`READB`
+    /// stops on a record that is not a real):
     /// - a `VARIABLE name 1` cell: COSY keeps only the first character of a
-    ///   string there (`abc` reads as `a`), so it is a number cell;
+    ///   string there (`abc` reads as `a`), and one word holds no vector or
+    ///   DA, so it is a number cell;
     /// - a cell whose value some assignment uses in arithmetic
     ///   (`H := TSTEP/2`): it must hold a real there, or COSY itself stops
     ///   with a type error.
@@ -2235,6 +2240,56 @@ END;
         );
         assert_eq!(arg_type(&r, "P", "YY"), RosyType::ANY());
         assert_eq!(arg_type(&r, "P", "SS"), RosyType::DA());
+    }
+
+    fn var_type(resolver: &TypeResolver, name: &str) -> RosyType {
+        resolver
+            .nodes
+            .iter()
+            .find_map(|(slot, node)| match slot {
+                TypeSlot::Variable(_, n) if n == name => node.resolved,
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no type for {name}"))
+    }
+
+    /// `READB` stores the record's kind (rosy-team/rosy#123 finding 2): a
+    /// cell only READB writes is ANY, also one that held a real before;
+    /// a one-word cell and a cell used in arithmetic stay real (PHAD's
+    /// `READB 77 NT`), like READ dests; an explicit type is kept.
+    #[test]
+    fn readb_dests_take_the_record_kind() {
+        let r = resolve(
+            "BEGIN;
+PROCEDURE RUN;
+    VARIABLE W 10; VARIABLE Z 10; VARIABLE ONE 1; VARIABLE H 10; VARIABLE B 10;
+    Z := 5;
+    OPENFB 23 'x.bin' 'OLD';
+    READB 23 W; READB 23 Z; READB 23 ONE; READB 23 H; READB 23 B;
+    CLOSEF 23;
+    B := H/2;
+    WRITE 6 W Z ONE B;
+ENDPROCEDURE;
+RUN;
+END;
+",
+            "t.fox",
+        );
+        assert_eq!(var_type(&r, "W"), RosyType::ANY());
+        assert_eq!(var_type(&r, "Z"), RosyType::ANY());
+        assert_eq!(var_type(&r, "ONE"), RosyType::RE());
+        assert_eq!(var_type(&r, "H"), RosyType::RE());
+        let r = resolve(
+            "BEGIN;
+    VARIABLE (VE) V;
+    OPENFB 23 'x.bin' 'OLD';
+    READB 23 V;
+    WRITE 6 V;
+END;
+",
+            "t.rosy",
+        );
+        assert_eq!(var_type(&r, "V"), RosyType::VE());
     }
 
     /// The control: an element of the list is one series.
