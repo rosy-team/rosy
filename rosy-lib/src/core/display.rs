@@ -185,13 +185,20 @@ impl RosyDisplay for &DA {
     fn rosy_display(self) -> String {
         // Output in COSY format: multi-line with all coefficients
 
-        // Get all coefficients
-        let coeffs: Vec<_> = self.coeffs_iter();
-        if coeffs.is_empty() {
+        // COSY's DAPRI leaves out the terms smaller than the current DAEPS
+        // (|c| < eps; one equal to it is written). They stay stored, and
+        // show again once DAEPS is lowered. The term numbers and the dash
+        // line count only the terms written.
+        let epsilon = get_runtime().map(|rt| rt.config.epsilon).unwrap_or(0.0);
+        let mut sorted: Vec<_> = self
+            .coeffs_iter()
+            .into_iter()
+            .filter(|(_, c)| !(c.abs() < epsilon))
+            .collect();
+        if sorted.is_empty() {
             return ALL_COMPONENTS_ZERO.to_string();
         }
 
-        let mut sorted = coeffs.clone();
         let sort_vars = get_config()
             .map(|config| config.num_vars)
             .unwrap_or(MAX_VARS);
@@ -249,28 +256,22 @@ impl RosyDisplay for &CD {
     fn rosy_display(self) -> String {
         // Output in COSY format: multi-line with all complex coefficients
 
-        // Get real and imaginary parts
-        let real_part = self.real_part();
-        let imag_part = self.imag_part();
-
-        // Combine all monomials from both parts
-        let mut all_monomials = std::collections::HashSet::new();
-        for (m, _) in real_part.coeffs_iter() {
-            all_monomials.insert(m);
-        }
-        for (m, _) in imag_part.coeffs_iter() {
-            all_monomials.insert(m);
-        }
-
-        if all_monomials.is_empty() {
+        // Unlike a DA, COSY's CDPRI writes every stored term, however small
+        // against DAEPS (Intel COSY 10.2, probe fx_fmt2_eps): the parts are
+        // written as stored.
+        let mut sorted: Vec<_> = self
+            .coeffs_iter()
+            .into_iter()
+            .filter(|(_, c)| c.re != 0.0 || c.im != 0.0)
+            .collect();
+        if sorted.is_empty() {
             return CD_ALL_COMPONENTS_ZERO.to_string();
         }
 
-        let mut sorted: Vec<_> = all_monomials.into_iter().collect();
         let sort_vars = get_config()
             .map(|config| config.num_vars)
             .unwrap_or(MAX_VARS);
-        sorted.sort_by_cached_key(|m| {
+        sorted.sort_by_cached_key(|(m, _)| {
             (
                 m.total_order,
                 cosy_display_rank(&m.exponents, sort_vars),
@@ -280,9 +281,9 @@ impl RosyDisplay for &CD {
 
         let mut output = String::new();
         output.push_str("     I  COEFFICIENTS                           ORDER EXPONENTS\n");
-        for (idx, monomial) in sorted.iter().enumerate() {
-            let real_coeff = real_part.get_coeff(monomial);
-            let imag_coeff = imag_part.get_coeff(monomial);
+        for (idx, (monomial, coeff)) in sorted.iter().enumerate() {
+            let real_coeff = coeff.re;
+            let imag_coeff = coeff.im;
             let order = monomial.total_order;
             let exp_str = {
                 let exps = &monomial.exponents;

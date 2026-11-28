@@ -145,7 +145,6 @@ fn daprv_field(na: usize) -> Result<(usize, usize)> {
 /// ignoring the third argument.
 fn format_daprv(array: &Vec<DA>, num_components: usize, mp: i64, np: i64) -> Result<String> {
     let rt = get_runtime().context("DAPRV requires DA to be initialized (call OV first)")?;
-    let epsilon = rt.config.epsilon;
     let num_vars = rt.config.num_vars;
     let (w, d) = daprv_field(num_components)?;
     let layout = daprv_layout(mp, np, num_vars as i64);
@@ -176,17 +175,18 @@ fn format_daprv(array: &Vec<DA>, num_components: usize, mp: i64, np: i64) -> Res
         (m.total_order, number, m.exponents)
     });
 
+    // Unlike WRITE, COSY's DAPRV writes every stored term, however small
+    // against DAEPS (Intel COSY 10.2, probes fx_fmt2_eps and fx_fmt2_eps2:
+    // 1e-25 at DAEPS 1e-20, 1e-12 at DAEPS 1e-10).
     let components = num_components.min(array.len());
     for monomial in &all_monomials {
-        if !(0..components).any(|comp_idx| array[comp_idx].get_coeff(monomial).abs() > epsilon) {
+        if (0..components).all(|comp_idx| array[comp_idx].get_coeff(monomial) == 0.0) {
             continue;
         }
 
         output.push(' ');
         for component in array.iter().take(components) {
-            let coeff = component.get_coeff(monomial);
-            let coeff = if coeff.abs() <= epsilon { 0.0 } else { coeff };
-            output.push_str(&format_fortran_g(coeff, w, d));
+            output.push_str(&format_fortran_g(component.get_coeff(monomial), w, d));
         }
         output.push(' ');
         for slot in &layout {
