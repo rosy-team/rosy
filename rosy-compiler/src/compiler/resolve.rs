@@ -1793,8 +1793,8 @@ impl TypeResolver {
                 untyped.push(slot.clone());
             }
         }
-        for slot in untyped {
-            if let Some(node) = self.nodes.get_mut(&slot)
+        for slot in &untyped {
+            if let Some(node) = self.nodes.get_mut(slot)
                 && let Some(ty) = node.resolved
             {
                 let any = RosyType::new(rosy_lib::RosyBaseType::ANY, ty.dimensions);
@@ -1804,6 +1804,59 @@ impl TypeResolver {
                     reason: "holds different kinds at different times".to_string(),
                 };
             }
+        }
+        self.untype_copies_of(untyped);
+    }
+
+    /// `Y := 1.5; Z := Y; WRITE 6 Z; Y := DA(1)`: Z was typed from Y while Y
+    /// was still a static DA, but in COSY Z holds whatever Y held when it
+    /// was copied, here the real 1.5. Once Y is untyped, every inferred cell
+    /// with an assignment computed from Y that now evaluates to ANY is
+    /// untyped too, as is every argument a call passes a value of Y, and so
+    /// on along chains (`W := Z`) until nothing changes (rosy-team/rosy#123
+    /// finding 60).
+    fn untype_copies_of(&mut self, mut changed: Vec<TypeSlot>) {
+        let mut done: HashSet<TypeSlot> = changed.iter().cloned().collect();
+        while !changed.is_empty() {
+            let next: Vec<TypeSlot> = self
+                .nodes
+                .iter()
+                .filter(|(slot, node)| {
+                    if done.contains(*slot)
+                        || matches!(node.rule, ResolutionRule::Explicit(_))
+                        || !node.resolved.is_some_and(|t| !t.is_any())
+                    {
+                        return false;
+                    }
+                    let copies = node.assign_recipes.iter().any(|r| {
+                        changed.iter().any(|c| r.references_slot(c))
+                            && self.evaluate_recipe(r).is_ok_and(|t| t.is_any())
+                    });
+                    // An argument typed from its calls (a fox formal made a
+                    // DA because every call passes a series, or an untyped
+                    // Rosy-syntax formal: `SHOW Z`) holds Z's kinds once Z
+                    // is untyped.
+                    let passed = self.call_arg_deps.iter().any(|(param, flows)| {
+                        param == *slot && flows.iter().any(|f| changed.contains(f))
+                    });
+                    copies || passed
+                })
+                .map(|(slot, _)| slot.clone())
+                .collect();
+            for slot in &next {
+                if let Some(node) = self.nodes.get_mut(slot)
+                    && let Some(ty) = node.resolved
+                {
+                    let any = RosyType::new(rosy_lib::RosyBaseType::ANY, ty.dimensions);
+                    node.resolved = Some(any);
+                    node.rule = ResolutionRule::InferredFrom {
+                        recipe: ExprRecipe::Literal(any),
+                        reason: "copies a cell that holds different kinds".to_string(),
+                    };
+                }
+                done.insert(slot.clone());
+            }
+            changed = next;
         }
     }
 
@@ -2418,9 +2471,10 @@ mod tests {
 
 #[cfg(test)]
 mod copies_and_write_back_tests {
-    //! Variables a callee writes through an argument (rosy-team/rosy#123
-    //! finding 57). The construct case checks the printed values; this
-    //! checks that the fix leaves the common cells statically typed.
+    //! Cells that copy a cell whose kind changes (rosy-team/rosy#123
+    //! finding 60), and variables a callee writes through an argument
+    //! (finding 57). The construct cases check the printed values; these
+    //! check that the fixes leave the common cells statically typed.
     use super::*;
     use crate::ast;
     use crate::program::{IncludeTracker, Program, syntax_config};
@@ -2448,6 +2502,27 @@ mod copies_and_write_back_tests {
                 })
                 .collect()
         })
+    }
+
+    #[test]
+    fn copies_of_a_kind_changing_cell_are_untyped_others_stay_typed() {
+        let t = types(
+            "BEGIN;
+VARIABLE N 1; VARIABLE Y 100; VARIABLE Z 100; VARIABLE W 100;
+VARIABLE S 100; VARIABLE T 100; VARIABLE D 100; VARIABLE E 100;
+DAINI 2 1 0 N;
+Y := 1.5; Z := Y; W := Z; S := 1.5; T := S; D := DA(1); E := D;
+WRITE 6 Z W T E;
+Y := DA(1); WRITE 6 Y;
+END;
+",
+        );
+        assert_eq!(t["Y"], RosyType::ANY());
+        assert_eq!(t["Z"], RosyType::ANY());
+        assert_eq!(t["W"], RosyType::ANY());
+        // Controls: a real copied from a real, a DA copied from a DA.
+        assert_eq!(t["T"], RosyType::RE());
+        assert_eq!(t["E"], RosyType::DA());
     }
 
     #[test]

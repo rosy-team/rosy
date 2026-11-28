@@ -1,0 +1,59 @@
+{ A copy of a cell whose kind changes (rosy-team/rosy#123 finding 60,
+  third part). Y holds the real 1.5 and later the DA x1; WRITE shows both
+  kinds, so Y is an untyped cell. Z := Y copies Y while it holds 1.5, so Z
+  is the real 1.5 in COSY; Rosy had typed Z from Y before Y was untyped
+  and printed a one-term DA table for it.
+  Covered: a direct copy (Z), a copy of the copy (W := Z), arithmetic on
+  Y (V := Y*2: 3), an array element (A(1)), a procedure argument made from
+  the copy (SHOW Z) and a copy of that argument inside the procedure (T2),
+  a procedure-local copy of the global (CPY's Q, called before and after
+  Y changes kind), a copy taken after the change (U: the DA), and the
+  control: a cell whose kind never changes and its copy (S, T: 1.5).
+  Expected values: Intel COSY 10.2 run of this program, unchanged (probe
+  fx_aliascap_cp, Metis, Nov 27 2026), line by line; Rosy prints one
+  leading blank before a real where COSY prints two plus trailing blanks
+  (finding 16), so the layout of the reals is Rosy's. }
+BEGIN;
+VARIABLE N 1; VARIABLE Y 100; VARIABLE Z 100; VARIABLE W 100; VARIABLE A 100 2;
+VARIABLE U 100; VARIABLE V 100; VARIABLE S 100; VARIABLE T 100;
+PROCEDURE SHOW X; VARIABLE T2 100; T2 := X; WRITE 6 'SHOW' X 'T2' T2;
+  ENDPROCEDURE;
+PROCEDURE CPY; VARIABLE Q 100; Q := Y; WRITE 6 'Q' Q; ENDPROCEDURE;
+DAINI 2 1 0 N;
+Y := 1.5; Z := Y; W := Z; A(1) := Y; V := Y*2; S := 1.5; T := S;
+WRITE 6 'Z' Z 'W' W 'A1' A(1) 'V' V 'T' T;
+SHOW Z; CPY;
+Y := DA(1); WRITE 6 'Y' Y;
+U := Y; WRITE 6 'U' U;
+CPY;
+END;
+
+======= expect
+Z
+ 1.500000000000000
+W
+ 1.500000000000000
+A1
+ 1.500000000000000
+V
+ 3.000000000000000
+T
+ 1.500000000000000
+SHOW
+ 1.500000000000000
+T2
+ 1.500000000000000
+Q
+ 1.500000000000000
+Y
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1
+     ---------------------------------
+U
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1
+     ---------------------------------
+Q
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1
+     ---------------------------------

@@ -1,0 +1,37 @@
+{ The Rosy-syntax side of retype_copies.fox (rosy-team/rosy#123 finding
+  60, third part): Y holds 1.5 and then the DA x1, Z := Y copies the real,
+  and SHOW's untyped argument X is inferred from the call SHOW Z, so both
+  must print the real 1.5, not a one-term DA table. Expected values:
+  Intel COSY 10.2 run of the fox section (probe fx_aliascap_rs, Metis,
+  Nov 27 2026); the reals are in Rosy's layout (finding 16). }
+BEGIN;
+    VARIABLE Y;
+    VARIABLE Z;
+    PROCEDURE SHOW X;
+        WRITE 6 X;
+    ENDPROCEDURE;
+    VARIABLE (RE) NM;
+    DAINI 2 1 0 NM;
+    Y := 1.5;
+    Z := Y;
+    SHOW Z;
+    WRITE 6 Z;
+    Y := DA(1);
+    WRITE 6 Y;
+END;
+
+======= expect
+ 1.500000000000000
+ 1.500000000000000
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1
+     ---------------------------------
+
+======= fox
+BEGIN;
+VARIABLE NM 1; VARIABLE Y 100; VARIABLE Z 100;
+PROCEDURE SHOW X; WRITE 6 X; ENDPROCEDURE;
+DAINI 2 1 0 NM;
+Y := 1.5; Z := Y; SHOW Z; WRITE 6 Z;
+Y := DA(1); WRITE 6 Y;
+END;
