@@ -1,20 +1,24 @@
-//! # DANORS Statement (DA Remove Small Coefficients)
+//! # DANORS Statement (DA Small Coefficients / Summation Norms)
 //!
-//! Removes all coefficients whose absolute value is below a given threshold.
+//! Rosy syntax removes small coefficients of a DA; COSY syntax computes
+//! the summation norms of its power-sorted parts.
 //!
 //! ## Syntax
 //!
 //! ```text
-//! DANORS da_var threshold;
+//! DANORS da_var threshold;     { Rosy syntax (.rosy) }
+//! DANORS F i m C N;            { COSY syntax (.fox) }
 //! ```
 //!
-//! Arguments:
-//! 1. `da_var`    (DA array, in/out) — DA vector to filter in place
-//! 2. `threshold` (RE)               — minimum absolute coefficient to retain
+//! Rosy syntax: `da_var` (DA or DA array, in/out) keeps only the terms
+//! with |coefficient| >= `threshold` (RE).
 //!
-//! > **COSY note**: In COSY INFINITY, `DANORS` has completely different semantics —
-//! > it computes the **summation norms of power-sorted parts** of a DA and takes
-//! > 5 arguments `(DA, var_index, array_size, norms_out, max_power_out)`.
+//! > **COSY note**: in a `.fox` file DANORS takes COSY's arguments and
+//! > computes COSY's result (rosy-team/rosy#123 finding 36): the same as
+//! > COSY's DANORO (see [`super::danoro`]) with each norm the sum of the
+//! > |coefficients| of the power-k part instead of the largest one.
+//! > Rosy's two-argument form is not accepted in a `.fox` file, nor
+//! > COSY's in a `.rosy` file.
 //!
 //! ## Example
 //! ```text
@@ -24,20 +28,22 @@
 use anyhow::{Context, Error, Result, ensure};
 use std::collections::BTreeSet;
 
+use super::DanormCosyArgs;
 use crate::{
     ast::*,
     program::expressions::Expr,
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        add_context_to_all,
     },
 };
 
-/// AST node for `DANORS da_var threshold;`.
+/// The two argument forms of DANORS.
 #[derive(Debug)]
-pub struct DanorsStatement {
-    pub da_expr: Expr,
-    pub threshold_expr: Expr,
+pub enum DanorsStatement {
+    /// Rosy's `DANORS da_var threshold;`.
+    Rosy { da_expr: Expr, threshold_expr: Expr },
+    /// COSY's `DANORS F i m C N;`.
+    Cosy(DanormCosyArgs),
 }
 
 impl FromRule for DanorsStatement {
@@ -47,26 +53,21 @@ impl FromRule for DanorsStatement {
             "Expected `danors` rule when building DANORS statement, found: {:?}",
             pair.as_rule()
         );
-
-        let mut inner = pair.into_inner();
-
-        let da_pair = inner
-            .next()
-            .context("Missing da_var parameter in DANORS!")?;
-        let da_expr = Expr::from_rule(da_pair)
-            .context("Failed to build da_var expression in DANORS")?
-            .ok_or_else(|| anyhow::anyhow!("Expected da_var expression in DANORS"))?;
-
-        let threshold_pair = inner
-            .next()
-            .context("Missing threshold parameter in DANORS!")?;
-        let threshold_expr = Expr::from_rule(threshold_pair)
-            .context("Failed to build threshold expression in DANORS")?
-            .ok_or_else(|| anyhow::anyhow!("Expected threshold expression in DANORS"))?;
-
-        Ok(Some(DanorsStatement {
-            da_expr,
-            threshold_expr,
+        let (args, cosy) = super::cosy_or_rosy_args(
+            pair,
+            "DANORS",
+            "DANORS da_var threshold",
+            "DANORS F i m C N",
+        )?;
+        if cosy {
+            return Ok(Some(DanorsStatement::Cosy(DanormCosyArgs::from_args(
+                args, "DANORS",
+            )?)));
+        }
+        let mut args = args.into_iter();
+        Ok(Some(DanorsStatement::Rosy {
+            da_expr: args.next().context("Missing da_var in DANORS")?,
+            threshold_expr: args.next().context("Missing threshold in DANORS")?,
         }))
     }
 }
@@ -77,25 +78,25 @@ impl Transpile for DanorsStatement {
         context: &mut TranspilationInputContext,
     ) -> Result<TranspilationOutput, Vec<Error>> {
         let mut requested_variables = BTreeSet::new();
-
-        let da_output = self.da_expr.transpile(context).map_err(|e| {
-            add_context_to_all(e, "...while transpiling da_var in DANORS".to_string())
-        })?;
-        requested_variables.extend(da_output.requested_variables.iter().cloned());
-
-        let threshold_output = self.threshold_expr.transpile(context).map_err(|e| {
-            add_context_to_all(e, "...while transpiling threshold in DANORS".to_string())
-        })?;
-        requested_variables.extend(threshold_output.requested_variables.iter().cloned());
-
-        let da_mut = da_output.as_mut_ref();
-
-        let serialization = format!(
-            "rosy_lib::core::da_ops::rosy_danors({}, rosy_as_f64(&({})))?;",
-            da_mut,
-            threshold_output.as_value(),
-        );
-
+        let r = &mut requested_variables;
+        let serialization = match self {
+            DanorsStatement::Rosy {
+                da_expr,
+                threshold_expr,
+            } => {
+                let da_output = super::transpile_arg(da_expr, "da_var", "DANORS", context, r)?;
+                let threshold_output =
+                    super::transpile_arg(threshold_expr, "threshold", "DANORS", context, r)?;
+                format!(
+                    "rosy_lib::core::da_ops::rosy_danors({}, rosy_as_f64(&({})))?;",
+                    da_output.as_mut_ref(),
+                    threshold_output.as_value(),
+                )
+            }
+            DanorsStatement::Cosy(args) => {
+                args.transpile("DANORS", "rosy_danors_cosy", context, r)?
+            }
+        };
         Ok(TranspilationOutput {
             serialization,
             requested_variables,

@@ -1,0 +1,134 @@
+{
+  Edges of COSY's DADER, DASCL, DASGN, DANORO and DANORS in a COSY-syntax
+  program (rosy-team/rosy#123 finding 36, round-2 mutation review).
+  Reference: Intel COSY 10.2 prints exactly this (probe
+  fx_daforms_c_edge.fox; this file is that program), reals in Rosy's
+  layout (finding 16).
+  PGDER .. PGNORS reach F, G, S, CN and N only as globals of a
+  procedure, each with nothing else in it (so the call alone must make
+  the procedure take them). By
+  hand, F = 1 - x1 + 2x2 + 3x1x2 - x2^2: d/dx2 = 2 + 3x1 - 2x2;
+  x2 -> 3x2: 1 - x1 + 6x2 + 9x1x2 - 9x2^2; linear coefficients (-1, 2, 0)
+  give S = (-1, 1, 1) and G = 1 + x1 + 2x2 - 3x1x2 - x2^2; x2 powers
+  0, 1, 2 have max norms 1, 3, 1; orders 0, 1, 2 have sums 1, 3, 4.
+  CDNV: i = nv on a CD, (2+i)x3^2 + (1+i)x1 gives (4+2i)x3. H also gets
+  a DA later (H := 1 + DA(3)); it must stay an untyped cell to take the
+  CD (Rosy first typed it DA and stopped: "a CD result cannot be stored
+  in a DA variable").
+  COPYATNOT: at DANOT 2 a copy (no flip) keeps the order-2 term x1x2 and
+  drops the order-3 term x1^2x3.
+  DAEPS boundaries (F and G made at the default DAEPS, the procedures
+  run at DAEPS 1E-10, the results printed at 1E-20 so that every stored
+  term shows; COSY's WRITE hides terms below the current DAEPS):
+  EPSFLIP: the linear coefficient -1E-10 is not below DAEPS, so x1 flips
+  (S(1) = -1); -1E-12 is below it and counts as 0 (S(2) = 1); a flipped
+  result keeps every term, -1E-12 x2 too. EPSCOPY: nothing flips; the
+  copy keeps 1E-10 x2^2 and drops 1E-12 x3^2. SCLEPS: x3 -> 1E-10 x3
+  is kept (exactly DAEPS); SCLBELOW: 5E-11 x3 is dropped.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE C 200; VARIABLE H 200;
+VARIABLE S 1 3; VARIABLE CN 1 4; VARIABLE N 1;
+PROCEDURE PGDER; DADER 2 F G; ENDPROCEDURE;
+PROCEDURE PGSCL; DASCL F 2 3 G; ENDPROCEDURE;
+PROCEDURE PGSGN; DASGN F 3 S G; ENDPROCEDURE;
+PROCEDURE PGNORO; DANORO F 2 4 CN N; ENDPROCEDURE;
+PROCEDURE PGNORS; DANORS F 0 4 CN N; ENDPROCEDURE;
+DAINI 3 3 0 NM;
+F := 1 - DA(1) + 2*DA(2) + 3*DA(1)*DA(2) - DA(2)*DA(2);
+PGDER; WRITE 6 'GDER' G;
+PGSCL; WRITE 6 'GSCL' G;
+PGSGN; WRITE 6 'GSGN' G S(1) S(2) S(3);
+PGNORO; WRITE 6 'GNORO' N CN(1) CN(2) CN(3);
+PGNORS; WRITE 6 'GNORS' N CN(1) CN(2) CN(3);
+C := CM(2&1)*CD(3)*CD(3) + CM(1&1)*CD(1);
+DADER 3 C H; WRITE 6 'CDNV' H;
+F := 1 + DA(1) + DA(1)*DA(2) + DA(1)*DA(1)*DA(3);
+DANOT 2;
+DASGN F 2 S G; WRITE 6 'COPYATNOT' G S(1) S(2);
+DANOT 3;
+F := 1 - 1E-10*DA(1) - 1E-12*DA(2) + DA(1)*DA(2);
+G := 1 + DA(1) + 1E-10*DA(2)*DA(2) + 1E-12*DA(3)*DA(3);
+DAEPS 1E-10; DASGN F 3 S H; DAEPS 1E-20; WRITE 6 'EPSFLIP' H S(1) S(2) S(3);
+DAEPS 1E-10; DASGN G 3 S H; DAEPS 1E-20; WRITE 6 'EPSCOPY' H S(1) S(2) S(3);
+H := 1 + DA(3);
+DAEPS 1E-10; DASCL H 3 1E-10 G; DAEPS 1E-20; WRITE 6 'SCLEPS' G;
+DAEPS 1E-10; DASCL H 3 5E-11 G; DAEPS 1E-20; WRITE 6 'SCLBELOW' G;
+END;
+
+======= expect
+GDER
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   2.000000000000000       0   0 0  0
+     2   3.000000000000000       1   1 0  0
+     3  -2.000000000000000       1   0 1  0
+     --------------------------------------
+GSCL
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2  -1.000000000000000       1   1 0  0
+     3   6.000000000000000       1   0 1  0
+     4   9.000000000000000       2   1 1  0
+     5  -9.000000000000000       2   0 2  0
+     --------------------------------------
+GSGN
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2   1.000000000000000       1   1 0  0
+     3   2.000000000000000       1   0 1  0
+     4  -3.000000000000000       2   1 1  0
+     5  -1.000000000000000       2   0 2  0
+     --------------------------------------
+-1.000000000000000
+ 1.000000000000000
+ 1.000000000000000
+GNORO
+ 2.000000000000000
+ 1.000000000000000
+ 3.000000000000000
+ 1.000000000000000
+GNORS
+ 2.000000000000000
+ 1.000000000000000
+ 3.000000000000000
+ 4.000000000000000
+CDNV
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  4.000000000000000      2.000000000000000       1   0 0  1
+
+COPYATNOT
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2   1.000000000000000       1   1 0  0
+     3   1.000000000000000       2   1 1  0
+     --------------------------------------
+ 1.000000000000000
+ 1.000000000000000
+EPSFLIP
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2  0.1000000000000000E-09   1   1 0  0
+     3  -.1000000000000000E-11   1   0 1  0
+     4  -1.000000000000000       2   1 1  0
+     --------------------------------------
+-1.000000000000000
+ 1.000000000000000
+ 1.000000000000000
+EPSCOPY
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2   1.000000000000000       1   1 0  0
+     3  0.1000000000000000E-09   2   0 2  0
+     --------------------------------------
+ 1.000000000000000
+ 1.000000000000000
+ 1.000000000000000
+SCLEPS
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2  0.1000000000000000E-09   1   0 0  1
+     --------------------------------------
+SCLBELOW
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     --------------------------------------
