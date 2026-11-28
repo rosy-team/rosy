@@ -274,12 +274,14 @@ endif = { ^"ENDIF" ~ semicolon }
   danot = { ^"DANOT" ~ arg ~ semicolon }
   daeps = { ^"DAEPS" ~ arg ~ semicolon }
   datrn  = { ^"DATRN"  ~ arg ~ arg ~ arg ~ arg ~ arg ~ arg ~ semicolon }
-  dascl  = { ^"DASCL"  ~ arg ~ arg ~ semicolon }
-  dasgn  = { ^"DASGN"  ~ arg ~ semicolon }
-  dader  = { ^"DADER"  ~ arg ~ arg ~ semicolon }
+  // DASCL, DASGN, DADER, DANORO, DANORS: COSY's argument list in a .fox
+  // file, Rosy's in a .rosy file; the AST builder checks the count.
+  dascl  = { ^"DASCL"  ~ arg+ ~ semicolon }
+  dasgn  = { ^"DASGN"  ~ arg+ ~ semicolon }
+  dader  = { ^"DADER"  ~ arg+ ~ semicolon }
   daint  = { ^"DAINT"  ~ arg ~ arg ~ arg? ~ semicolon }
-  danoro = { ^"DANORO" ~ arg ~ semicolon }
-  danors = { ^"DANORS" ~ arg ~ arg ~ semicolon }
+  danoro = { ^"DANORO" ~ arg+ ~ semicolon }
+  danors = { ^"DANORS" ~ arg+ ~ semicolon }
   daplu  = { ^"DAPLU"  ~ arg ~ arg ~ arg ~ arg ~ semicolon }
   dadiu  = { ^"DADIU"  ~ arg ~ arg ~ arg ~ semicolon }
   dadmu  = { ^"DADMU"  ~ arg ~ arg ~ arg ~ arg ~ semicolon }

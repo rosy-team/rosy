@@ -620,6 +620,138 @@ impl AsCdDst for Vec<f64> {
     fn store_cd_vec(&mut self, _v: Vec<CD>) {}
 }
 
+/// The DA (or CD, RE, CM) input of a COSY-form DA procedure (DADER,
+/// DASCL, DASGN, DANORO, DANORS in a `.fox` program). The procedure
+/// looks at the value's type at run time, as COSY does.
+pub trait DaCdSrc {
+    fn da_cd_value(&self) -> RosyValue;
+}
+impl DaCdSrc for f64 {
+    fn da_cd_value(&self) -> RosyValue {
+        RosyValue::RE(*self)
+    }
+}
+impl DaCdSrc for CM {
+    fn da_cd_value(&self) -> RosyValue {
+        RosyValue::CM(*self)
+    }
+}
+impl DaCdSrc for DA {
+    fn da_cd_value(&self) -> RosyValue {
+        RosyValue::DA(self.clone())
+    }
+}
+impl DaCdSrc for CD {
+    fn da_cd_value(&self) -> RosyValue {
+        RosyValue::CD(self.clone())
+    }
+}
+impl DaCdSrc for RosyValue {
+    fn da_cd_value(&self) -> RosyValue {
+        self.clone()
+    }
+}
+
+/// The DA or CD result of a COSY-form DA procedure: an untyped cell takes
+/// either; a DA variable takes a DA, a CD variable a DA or CD. There is no
+/// impl for a real, so a result is never silently dropped.
+pub trait DaCdDst {
+    fn store_da_cd(&mut self, v: RosyValue) -> anyhow::Result<()>;
+}
+impl DaCdDst for RosyValue {
+    fn store_da_cd(&mut self, v: RosyValue) -> anyhow::Result<()> {
+        *self = v;
+        Ok(())
+    }
+}
+impl DaCdDst for DA {
+    fn store_da_cd(&mut self, v: RosyValue) -> anyhow::Result<()> {
+        match v {
+            RosyValue::DA(d) => *self = d,
+            other => anyhow::bail!(
+                "a {} result cannot be stored in a DA variable",
+                other.kind_name()
+            ),
+        }
+        Ok(())
+    }
+}
+impl DaCdDst for CD {
+    fn store_da_cd(&mut self, v: RosyValue) -> anyhow::Result<()> {
+        match v {
+            RosyValue::DA(d) => *self = CD::from_da(&d),
+            RosyValue::CD(c) => *self = c,
+            other => anyhow::bail!(
+                "a {} result cannot be stored in a CD variable",
+                other.kind_name()
+            ),
+        }
+        Ok(())
+    }
+}
+
+/// An array whose first elements a COSY-form DA procedure sets to reals
+/// (the signs of DASGN, the norms of DANORO/DANORS). Elements past the
+/// written ones keep their values, as in COSY.
+pub trait ReCellsDst {
+    /// Whether this is an array (DANORO/DANORS stop otherwise).
+    fn is_re_array(&self) -> bool;
+    /// Set elements 1..=values.len(); an array that is too short stops
+    /// the program (COSY would write past its end).
+    fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()>;
+}
+fn re_cells_too_short(n: usize, len: usize) -> anyhow::Error {
+    anyhow::anyhow!("ARRAY INDEX OUT OF BOUND: index {n}, bound {len}")
+}
+/// A real where an array belongs: a run-time stop, like COSY's, rather
+/// than a compile error.
+impl ReCellsDst for f64 {
+    fn is_re_array(&self) -> bool {
+        false
+    }
+    fn set_re_cells(&mut self, _values: &[f64]) -> anyhow::Result<()> {
+        anyhow::bail!("a RE is not an array")
+    }
+}
+impl ReCellsDst for Vec<f64> {
+    fn is_re_array(&self) -> bool {
+        true
+    }
+    fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()> {
+        if values.len() > self.len() {
+            return Err(re_cells_too_short(values.len(), self.len()));
+        }
+        self[..values.len()].copy_from_slice(values);
+        Ok(())
+    }
+}
+impl ReCellsDst for Vec<RosyValue> {
+    fn is_re_array(&self) -> bool {
+        true
+    }
+    fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()> {
+        if values.len() > self.len() {
+            return Err(re_cells_too_short(values.len(), self.len()));
+        }
+        for (cell, &x) in self.iter_mut().zip(values) {
+            *cell = RosyValue::RE(x);
+        }
+        Ok(())
+    }
+}
+impl ReCellsDst for RosyValue {
+    fn is_re_array(&self) -> bool {
+        matches!(self, RosyValue::Arr(_) | RosyValue::VE(_))
+    }
+    fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()> {
+        match self {
+            RosyValue::Arr(cells) => cells.set_re_cells(values),
+            RosyValue::VE(v) => v.set_re_cells(values),
+            other => anyhow::bail!("a {} is not an array", other.kind_name()),
+        }
+    }
+}
+
 /// `SUBSTR S I1 I2 T`: the bytes I1..I2 of S, COSY's way (from probes of
 /// Intel COSY 10.2): both bounds are rounded to the nearest whole number,
 /// reversed bounds are swapped ('ABCDEF' 6 1 gives 'ABCDEF'), they are
