@@ -1,73 +1,65 @@
+{ DACODE with a typed 2-D RE array (rosy-team/rosy#123 finding 37): row
+  k receives the exponents of COSY's monomial number k, in COSY's
+  numbering, not Rosy's graded storage order (which this case used to
+  lock in: 00 01 10 02 11 20 ...). Row 11, past the last monomial, keeps
+  its -7. Expected values: Intel COSY 10.2 on Metis, the program in the
+  fox section (probe fx_monomial_typed.fox): (0,0) (1,0) (2,0) (3,0)
+  (0,1) (1,1) (2,1) (0,2) (1,2) (0,3), then -7. Layout is Rosy's (COSY
+  writes a component R(I)|J with one more leading blank and trailing
+  blanks); every value was checked line by line against COSY's output. }
 BEGIN;
     VARIABLE (VE) params;
-    VARIABLE (RE 10 2) result;
+    VARIABLE (RE 11 2) result;
+    VARIABLE (RE) I;
     DAINI 3 2 0 0;
+    LOOP I 1 11; result(I)(1) := -7; result(I)(2) := -7; ENDLOOP;
     params := 3&2;
     DACODE params 10 result;
-    { Print exponents for all 10 monomials (graded lex order) }
-    WRITE 6 'M1:' result(1)(1) result(1)(2);
-    WRITE 6 'M2:' result(2)(1) result(2)(2);
-    WRITE 6 'M3:' result(3)(1) result(3)(2);
-    WRITE 6 'M4:' result(4)(1) result(4)(2);
-    WRITE 6 'M5:' result(5)(1) result(5)(2);
-    WRITE 6 'M6:' result(6)(1) result(6)(2);
-    WRITE 6 'M7:' result(7)(1) result(7)(2);
-    WRITE 6 'M8:' result(8)(1) result(8)(2);
-    WRITE 6 'M9:' result(9)(1) result(9)(2);
-    WRITE 6 'M10:' result(10)(1) result(10)(2);
-    WRITE 6 'dacode ok';
+    LOOP I 1 10; WRITE 6 'M'&ST(I) result(I)(1) result(I)(2); ENDLOOP;
+    WRITE 6 'M11' result(11)(1);
 END;
 
 ======= expect
-M1:
+M 1.000000000000000
  0.000000000000000
  0.000000000000000
-M2:
- 0.000000000000000
- 1.000000000000000
-M3:
+M 2.000000000000000
  1.000000000000000
  0.000000000000000
-M4:
- 0.000000000000000
- 2.000000000000000
-M5:
- 1.000000000000000
- 1.000000000000000
-M6:
+M 3.000000000000000
  2.000000000000000
  0.000000000000000
-M7:
- 0.000000000000000
- 3.000000000000000
-M8:
- 1.000000000000000
- 2.000000000000000
-M9:
- 2.000000000000000
- 1.000000000000000
-M10:
+M 4.000000000000000
  3.000000000000000
  0.000000000000000
-dacode ok
+M 5.000000000000000
+ 0.000000000000000
+ 1.000000000000000
+M 6.000000000000000
+ 1.000000000000000
+ 1.000000000000000
+M 7.000000000000000
+ 2.000000000000000
+ 1.000000000000000
+M 8.000000000000000
+ 0.000000000000000
+ 2.000000000000000
+M 9.000000000000000
+ 1.000000000000000
+ 2.000000000000000
+M 10.00000000000000
+ 0.000000000000000
+ 3.000000000000000
+M11
+-7.000000000000000
 
 ======= fox
 BEGIN;
-PROCEDURE RUN;
-    VARIABLE NM 1;
-    VARIABLE X 2000 1;
-    VARIABLE VINFO 5;
-    VARIABLE LEN 1;
-    VARIABLE DVAL 1 10000;
-    VARIABLE IVAL 1 10000;
-    VARIABLE DAPAR 5;
-    DAINI 3 2 0 NM;
-    X(1) := DA(1);
-    LEN := 10000;
-    WRITEM X VINFO LEN DVAL IVAL DAPAR;
-    WRITE 6 'NM:' NM;
-    WRITE 6 'DAPAR:' DAPAR;
-    WRITE 6 'dacode ok';
-ENDPROCEDURE;
-RUN;
+VARIABLE NM 1; VARIABLE P 10; VARIABLE R 3 11; VARIABLE I 1;
+DAINI 3 2 0 NM;
+LOOP I 1 11; R(I) := -7; ENDLOOP;
+P := 3&2;
+DACODE P 10 R;
+LOOP I 1 10; WRITE 6 'M'&ST(I) R(I)|1 R(I)|2; ENDLOOP;
+WRITE 6 'M11' R(11);
 END;
