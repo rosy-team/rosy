@@ -1,0 +1,125 @@
+{ READM copies the cells of a DA or CD as they are, as COSY's READM does
+  (mpi_dafox.f SUBROUTINE READM: CC(IA) = CC(NBEG(IMCC+I)), NC(IA) =
+  NINT(CC(NBEG(IMNC+I))) for I = 1..LENA, no filter). Found by an earlier
+  fix agent of rosy-team/rosy#123: Rosy built the DA with from_coeffs,
+  which dropped every term above the momentary DANOT order or not above
+  DAEPS, so READM after DANOT 2 / DAEPS 1E-20 gave X = 1 (one cell).
+  X is read under DAINI 3 2, DANOT 2, DAEPS 1E-20 from six hand-made
+  cells (COSY numbers for DAINI 3 2: 1 = 1, 4 = x1^3, 5 = x2, 6 = x1x2,
+  8 = x2^2, 10 = x2^3): the constant; 2 x1^3 and -5 x2^3 (order 3, one
+  above DANOT); 1E-30 x2 (below DAEPS); 1E-20 x1x2 (exactly DAEPS, at the
+  DANOT order); 3E-20 x2^2 (above DAEPS, at the DANOT order). WRITEM
+  gives all six cells back, CONS is 1, and X*x1 at DANOT 2 keeps only x1
+  (products truncate and drop terms below DAEPS, in COSY and Rosy). C is
+  a CD with (1+2i) x1 and (3-4i) x1^2 x2 (order 3). After DAEPS 1E-40 and
+  DANOT 3 both print every term, X+0 keeps all six, and X*x1 has x1,
+  1E-30 x1x2, 1E-20 x1^2x2 and 3E-20 x1x2^2 (x1^4 is above DAINI 3).
+  Not checked here, because Rosy differs from COSY there for reasons
+  outside READM: X+0, X*2 and Y := X at DANOT 2 (COSY truncates the
+  stored order-3 terms, Rosy keeps them) and X+DA(2) at DAEPS 1E-20 (COSY
+  keeps a coefficient equal to DAEPS, Rosy drops it).
+  Reference: Intel COSY 10.2 prints exactly the expected lines (probe
+  fx_daio2_rm3.fox; this file is that program). }
+BEGIN;
+VARIABLE NM 1; VARIABLE X 100; VARIABLE Y 100; VARIABLE C 200;
+VARIABLE VI 10; VARIABLE DPAR 10; VARIABLE DP 1 20; VARIABLE IN 1 20;
+VARIABLE V2 10; VARIABLE DP2 1 20; VARIABLE IN2 1 20; VARIABLE P2 10; VARIABLE I 1;
+PROCEDURE DUMP LB Z; WRITEM Z V2 20 DP2 IN2 P2; WRITE 6 LB&' cells '&ST(V2|2);
+  LOOP I 1 V2|2; WRITE 6 ' '&ST(DP2(I))&ST(IN2(I)); ENDLOOP; ENDPROCEDURE;
+DAINI 3 2 0 NM;
+DANOT 2; DAEPS 1E-20;
+VI := 8&6&201309; DPAR := 3&2;
+DP(1) := 1;     IN(1) := 1;
+DP(2) := 2;     IN(2) := 4;
+DP(3) := 1E-30; IN(3) := 5;
+DP(4) := 1E-20; IN(4) := 6;
+DP(5) := 3E-20; IN(5) := 8;
+DP(6) := -5;    IN(6) := 10;
+READM X VI 20 DP IN DPAR;
+DUMP 'X' X;
+WRITE 6 'cons '&ST(CONS(X));
+Y := X*DA(1); DUMP 'X*x1' Y;
+VI := 9&4&201309;
+DP(1) := 1; IN(1) := 2; DP(2) := 2;  IN(2) := 0;
+DP(3) := 3; IN(3) := 7; DP(4) := -4; IN(4) := 0;
+READM C VI 20 DP IN DPAR;
+DUMP 'C' C;
+DAEPS 1E-40; DANOT 3;
+WRITE 6 'X' X 'C' C;
+Y := X+0; DUMP 'X+0 N3' Y;
+Y := X*DA(1); DUMP 'X*x1 N3' Y;
+END;
+
+======= expect
+X cells  6.000000000000000
+  1.000000000000000 1.000000000000000
+  2.000000000000000 4.000000000000000
+ 0.1000000000000000E-029 5.000000000000000
+ 0.9999999999999999E-020 6.000000000000000
+ 0.3000000000000000E-019 8.000000000000000
+ -5.000000000000000 10.00000000000000
+cons  1.000000000000000
+X*x1 cells  1.000000000000000
+  1.000000000000000 2.000000000000000
+C cells  4.000000000000000
+  1.000000000000000 2.000000000000000
+  2.000000000000000 0.000000000000000
+  3.000000000000000 7.000000000000000
+ -4.000000000000000 0.000000000000000
+X
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2  0.1000000000000000E-29   1   0 1
+     3  0.9999999999999999E-20   2   1 1
+     4  0.3000000000000000E-19   2   0 2
+     5   2.000000000000000       3   3 0
+     6  -5.000000000000000       3   0 3
+     -----------------------------------
+C
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      2.000000000000000       1   1 0
+     2  3.000000000000000     -4.000000000000000       3   2 1
+                                      
+X+0 N3 cells  6.000000000000000
+  1.000000000000000 1.000000000000000
+  2.000000000000000 4.000000000000000
+ 0.1000000000000000E-029 5.000000000000000
+ 0.9999999999999999E-020 6.000000000000000
+ 0.3000000000000000E-019 8.000000000000000
+ -5.000000000000000 10.00000000000000
+X*x1 N3 cells  4.000000000000000
+  1.000000000000000 2.000000000000000
+ 0.1000000000000000E-029 6.000000000000000
+ 0.9999999999999999E-020 7.000000000000000
+ 0.3000000000000000E-019 9.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE NM 1; VARIABLE X 100; VARIABLE Y 100; VARIABLE C 200;
+VARIABLE VI 10; VARIABLE DPAR 10; VARIABLE DP 1 20; VARIABLE IN 1 20;
+VARIABLE V2 10; VARIABLE DP2 1 20; VARIABLE IN2 1 20; VARIABLE P2 10; VARIABLE I 1;
+PROCEDURE DUMP LB Z; WRITEM Z V2 20 DP2 IN2 P2; WRITE 6 LB&' cells '&ST(V2|2);
+  LOOP I 1 V2|2; WRITE 6 ' '&ST(DP2(I))&ST(IN2(I)); ENDLOOP; ENDPROCEDURE;
+DAINI 3 2 0 NM;
+DANOT 2; DAEPS 1E-20;
+VI := 8&6&201309; DPAR := 3&2;
+DP(1) := 1;     IN(1) := 1;
+DP(2) := 2;     IN(2) := 4;
+DP(3) := 1E-30; IN(3) := 5;
+DP(4) := 1E-20; IN(4) := 6;
+DP(5) := 3E-20; IN(5) := 8;
+DP(6) := -5;    IN(6) := 10;
+READM X VI 20 DP IN DPAR;
+DUMP 'X' X;
+WRITE 6 'cons '&ST(CONS(X));
+Y := X*DA(1); DUMP 'X*x1' Y;
+VI := 9&4&201309;
+DP(1) := 1; IN(1) := 2; DP(2) := 2;  IN(2) := 0;
+DP(3) := 3; IN(3) := 7; DP(4) := -4; IN(4) := 0;
+READM C VI 20 DP IN DPAR;
+DUMP 'C' C;
+DAEPS 1E-40; DANOT 3;
+WRITE 6 'X' X 'C' C;
+Y := X+0; DUMP 'X+0 N3' Y;
+Y := X*DA(1); DUMP 'X*x1 N3' Y;
+END;
