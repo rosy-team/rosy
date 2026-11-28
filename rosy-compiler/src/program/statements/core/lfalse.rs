@@ -58,30 +58,11 @@ impl Transpile for LfalseStatement {
         })?;
         requested_variables.extend(output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
-        let dest_ty = context
-            .variables
-            .get(&self.identifier.name)
-            .map(|v| v.data.r#type)
-            .unwrap_or_else(rosy_lib::RosyType::LO);
+        // The element's type for an array element.
+        let dest_ty = self
+            .identifier
+            .type_of(context)
+            .unwrap_or_else(|_| rosy_lib::RosyType::LO());
         let rhs = if dest_ty.is_any() {
             "RosyValue::from(false)"
         } else if dest_ty == rosy_lib::RosyType::RE() {
@@ -89,7 +70,7 @@ impl Transpile for LfalseStatement {
         } else {
             "false"
         };
-        let serialization = format!("{}{} = {};", dereference, output.serialization, rhs);
+        let serialization = format!("{} = {};", output.as_place(), rhs);
 
         Ok(TranspilationOutput {
             serialization,

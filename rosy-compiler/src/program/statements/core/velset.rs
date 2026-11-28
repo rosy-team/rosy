@@ -90,8 +90,13 @@ impl Transpile for VelsetStatement {
             )
         })?;
         requested_variables.extend(vector_output.requested_variables.clone());
-        // vector_output.serialization is just the variable name (e.g. "v"), suitable as an l-value.
-        let vec_name = vector_output.serialization;
+        // vector_output.serialization is just the variable name (e.g. "v"),
+        // suitable as an l-value; an array element (`VELSET V(2) ...`) is a
+        // copy that COSY discards (ElementArg), named by its array.
+        let vec_name = match vector_output.element {
+            Some(_) => self.vector_ident.name.clone(),
+            None => vector_output.serialization.clone(),
+        };
 
         let component_output = self.component_expr.transpile(context).map_err(|e| {
             add_context_to_all(
@@ -118,6 +123,7 @@ impl Transpile for VelsetStatement {
             .map(|v| v.scope.clone())
             .unwrap_or(VariableScope::Local);
         let mut_ref = match var_scope {
+            _ if vector_output.element.is_some() => vector_output.as_mut_ref(),
             VariableScope::Local => format!("&mut {}", vec_name),
             VariableScope::Arg | VariableScope::Higher => vec_name.clone(),
         };

@@ -74,6 +74,7 @@ impl Transpile for f64 {
             serialization: format!("{}f64", self),
             requested_variables: BTreeSet::new(),
             value_kind: ValueKind::Owned,
+            element: None,
         })
     }
 }

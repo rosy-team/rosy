@@ -1,0 +1,52 @@
+{ An array element as the output argument of a DA procedure
+  (rosy-team/rosy#123 finding 61): DAPEE into the real elements Z(1),
+  Z(I), Z(I+1), DADIU and DAPLU into the DA elements D(1), D(I), D(3).
+  COSY passes an element as a copy, so every element keeps its value;
+  the plain variables W and Y (the controls) receive the results.
+  Expected values: Intel COSY 10.2 on Metis running this program, checked
+  line by line; written in Rosy's layout (COSY adds a leading blank to a
+  real and pads TRUE/FALSE and vector entries: finding 16). }
+BEGIN;
+VARIABLE X 100; VARIABLE D 100 3; VARIABLE Y 100; VARIABLE Z 1 3; VARIABLE W 1; VARIABLE I 1;
+DAINI 3 2 0 W;
+I := 2; W := 0;
+X := 2+3*DA(1)+DA(1)*DA(2);
+D(1) := 7+DA(2); D(2) := 8+DA(1); D(3) := 9+0*DA(1);
+Z(1) := 11; Z(2) := 12; Z(3) := 13;
+DAPEE X 1 W; WRITE 6 'dapee scalar' W;
+DAPEE X 1 Z(1); DAPEE X 1 Z(I); DAPEE X 1 Z(I+1);
+WRITE 6 'dapee elems' Z(1) Z(2) Z(3);
+DADIU 1 X Y; WRITE 6 'dadiu scalar' Y;
+DADIU 1 X D(1); DADIU 1 X D(I);
+WRITE 6 'dadiu elems' D(1) D(2);
+DAPLU X 1 5 Y; WRITE 6 'daplu scalar' Y;
+DAPLU X 1 5 D(3); WRITE 6 'daplu elem' D(3);
+END;
+
+======= expect
+dapee scalar
+ 3.000000000000000
+dapee elems
+ 11.00000000000000
+ 12.00000000000000
+ 13.00000000000000
+dadiu scalar
+ 0.000000000000000
+dadiu elems
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   7.000000000000000       0   0 0
+     2   1.000000000000000       1   0 1
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   8.000000000000000       0   0 0
+     2   1.000000000000000       1   1 0
+     -----------------------------------
+daplu scalar
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   17.00000000000000       0   0 0
+     2   5.000000000000000       1   0 1
+     -----------------------------------
+daplu elem
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   9.000000000000000       0   0 0
+     -----------------------------------

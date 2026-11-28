@@ -77,6 +77,7 @@ impl Transpile for IntrinsicCallExpr {
             serialization,
             requested_variables: requested,
             value_kind: ValueKind::Owned,
+            element: None,
         })
     }
 }

@@ -42,5 +42,6 @@ pub fn string_convert_transpile_helper(
         serialization,
         requested_variables: inner_output.requested_variables,
         value_kind: ValueKind::Owned,
+        element: None,
     })
 }

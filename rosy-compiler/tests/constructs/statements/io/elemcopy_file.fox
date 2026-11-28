@@ -1,0 +1,78 @@
+{ An array element as the destination of a file read and of WRITEM/READM
+  (rosy-team/rosy#123 finding 61): READS into S(I), READ into Z(2), READB
+  into ZB(I+2), WRITEM into CELLS(2) and PARS(1), READM into Y(3). COSY
+  passes an element as a copy: each element keeps its value, while the
+  read still uses up its record (the next read into a plain variable gets
+  the record after it). Plain destinations (the controls) receive the
+  values. WRITEM's VI and DPAR outputs as elements were already discarded
+  (finding 23); READ, READS and READB into an element did not compile.
+  Expected values: Intel COSY 10.2 on Metis running this program, checked
+  line by line; written in Rosy's layout (COSY adds a leading blank to a
+  real and pads TRUE/FALSE and vector entries: finding 16). }
+BEGIN;
+VARIABLE Z 1 4; VARIABLE S 80 2; VARIABLE W 1; VARIABLE T 80; VARIABLE B 100; VARIABLE ZB 100 4; VARIABLE C 100; VARIABLE I 1;
+VARIABLE X 1; VARIABLE CELLS 10 2; VARIABLE Y 10 3; VARIABLE VI 10; VARIABLE DPAR 10;
+VARIABLE DP 1 20; VARIABLE IN 1 20; VARIABLE PARS 10 2;
+I := 1; Z(1) := 11; Z(2) := 12; Z(3) := 13; Z(4) := 14; S(1) := 'AB'; S(2) := 'CD';
+OPENF 21 'test_elemcopy_file.txt' 'UNKNOWN';
+WRITE 21 '5.5'; WRITE 21 '6.5'; WRITE 21 '7.5'; WRITE 21 'WORLD';
+CLOSEF 21;
+OPENF 21 'test_elemcopy_file.txt' 'OLD';
+READS 21 T; WRITE 6 'reads scalar' T;
+READS 21 S(I); WRITE 6 'reads elem' S(1) S(2);
+READS 21 T; WRITE 6 'reads next record' T;
+CLOSEF 21;
+X := 2.5; CELLS(1) := 7; PARS(2) := 8; Y(1) := 9;
+WRITEM X CELLS(2) 20 DP IN PARS(1);
+WRITE 6 'writem elems' DP(1) CELLS(1) PARS(2) CELLS(2) PARS(1);
+WRITEM X VI 20 DP IN DPAR;
+READM W VI 20 DP IN DPAR; WRITE 6 'readm scalar' W;
+READM Y(3) VI 20 DP IN DPAR; WRITE 6 'readm elem' Y(1) Y(3);
+OPENF 21 'test_elemcopy_file.txt' 'OLD';
+READ 21 W; WRITE 6 'read scalar' W;
+READ 21 Z(2); WRITE 6 'read elem' Z(2);
+READ 21 W; WRITE 6 'read next record' W;
+CLOSEF 21;
+OPENFB 22 'test_elemcopy_file.bin' 'UNKNOWN';
+WRITEB 22 7.5; WRITEB 22 8.5; WRITEB 22 9.5;
+CLOSEF 22;
+OPENFB 22 'test_elemcopy_file.bin' 'OLD';
+ZB(3) := 13;
+READB 22 B; WRITE 6 'readb scalar' B;
+READB 22 ZB(I+2); WRITE 6 'readb elem' ZB(3);
+READB 22 C; WRITE 6 'readb next record' C;
+CLOSEF 22;
+OS 'rm -f test_elemcopy_file.txt test_elemcopy_file.bin';
+END;
+
+======= expect
+reads scalar
+5.5
+reads elem
+AB
+CD
+reads next record
+7.5
+writem elems
+ 2.500000000000000
+ 7.000000000000000
+ 8.000000000000000
+ 0.000000000000000
+ 0.000000000000000
+readm scalar
+ 2.500000000000000
+readm elem
+ 9.000000000000000
+ 0.000000000000000
+read scalar
+ 5.500000000000000
+read elem
+ 12.00000000000000
+read next record
+ 7.500000000000000
+readb scalar
+ 7.500000000000000
+readb elem
+ 13.00000000000000
+readb next record
+ 9.500000000000000

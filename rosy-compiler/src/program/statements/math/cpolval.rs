@@ -154,7 +154,7 @@ impl Transpile for CpolvalStatement {
         requested_variables.extend(nr_out.requested_variables.iter().cloned());
 
         // Build a mutable reference to the result variable.
-        let r_mut = r_out.as_ref().replacen('&', "&mut ", 1);
+        let r_mut = r_out.as_mut_ref();
 
         // CPOLVAL only supports CD-typed inputs. Unlike POLVAL (which dispatches
         // by A's base type), there's no need for routing — the generated call

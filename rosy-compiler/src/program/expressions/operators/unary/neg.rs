@@ -114,6 +114,7 @@ impl Transpile for NegExpr {
                 serialization,
                 requested_variables,
                 value_kind: ValueKind::Owned,
+                element: None,
             })
         } else {
             Err(errors)

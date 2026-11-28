@@ -85,25 +85,6 @@ impl Transpile for ArggetStatement {
         })?;
         requested_variables.extend(output_id_output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.output_var.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.output_var.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.output_var.name.clone());
-                "*"
-            }
-        };
-
         // An ANY cell (a COSY cell also used for other kinds) takes the
         // string as a RosyValue.
         let is_any = context
@@ -112,9 +93,8 @@ impl Transpile for ArggetStatement {
             .is_some_and(|v| v.data.r#type.is_any());
         let wrap = if is_any { ".into()" } else { "" };
         let serialization = format!(
-            "{deref}{dest} = std::env::args().nth(rosy_as_usize(&({src}))).unwrap_or_default(){wrap};",
-            deref = dereference,
-            dest = output_id_output.serialization,
+            "{dest} = std::env::args().nth(rosy_as_usize(&({src}))).unwrap_or_default(){wrap};",
+            dest = output_id_output.as_place(),
             src = index_output.as_value(),
         );
 

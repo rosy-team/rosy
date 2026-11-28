@@ -87,6 +87,7 @@ impl Transpile for String {
             serialization: rust_string_literal(self),
             requested_variables: BTreeSet::new(),
             value_kind: ValueKind::Owned,
+            element: None,
         })
     }
 }

@@ -122,26 +122,6 @@ impl Transpile for SubstrStatement {
         })?;
         requested_variables.extend(dest_output.requested_variables.iter().cloned());
 
-        // Determine if we need to dereference the destination (Arg or Higher scope)
-        let dereference = match context
-            .variables
-            .get(&self.dest.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.dest.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.dest.name.clone());
-                "*"
-            }
-        };
-
         // Rounding, swapping, clamping and byte counting are COSY's, in
         // rosy_lib::rosy_substr. An ANY destination takes a RosyValue.
         let dest_is_any = context
@@ -152,11 +132,10 @@ impl Transpile for SubstrStatement {
         let serialization = format!(
             r#"{{
     let __substr_src = RosyST::rosy_to_string({});
-    {}{} = {wrap}(rosy_substr(&__substr_src, rosy_as_f64(&({})), rosy_as_f64(&({}))));
+    {} = {wrap}(rosy_substr(&__substr_src, rosy_as_f64(&({})), rosy_as_f64(&({}))));
 }}"#,
             source_output.as_ref(),
-            dereference,
-            dest_output.serialization,
+            dest_output.as_place(),
             first_output.as_value(),
             last_output.as_value(),
         );

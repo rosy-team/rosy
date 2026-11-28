@@ -1,0 +1,53 @@
+{ Elements of a typed array argument, A (RE 4), as intrinsic procedures'
+  outputs (rosy-team/rosy#123 finding 61): STCRE into A(K) and A(K+1),
+  VELGET into the last element A(4). COSY passes each element as a copy,
+  so the caller's Z keeps 11..14 inside and after the procedure, while
+  the plain argument K (the control) gets 3 and passes it back to W.
+  Expected values: Intel COSY 10.2 on Metis running the fox section,
+  checked line by line; written in Rosy's layout (COSY adds a leading
+  blank to a real and pads TRUE/FALSE and vector entries: finding 16). }
+BEGIN;
+    VARIABLE (RE 4) Z;
+    VARIABLE (VE) V;
+    VARIABLE (RE) W;
+    PROCEDURE P A (RE 4) K (RE);
+        STCRE '6' A(K);
+        STCRE '6' A(K+1);
+        VELGET V 3 A(4);
+        STCRE '3' K;
+        WRITE 6 'inside' A(1) A(2) A(3) A(4) K;
+    ENDPROCEDURE;
+    V := 1&2&3;
+    Z(1) := 11; Z(2) := 12; Z(3) := 13; Z(4) := 14;
+    W := 1;
+    P Z W;
+    WRITE 6 'after' Z(1) Z(2) Z(3) Z(4) W;
+END;
+
+======= expect
+inside
+ 11.00000000000000
+ 12.00000000000000
+ 13.00000000000000
+ 14.00000000000000
+ 3.000000000000000
+after
+ 11.00000000000000
+ 12.00000000000000
+ 13.00000000000000
+ 14.00000000000000
+ 3.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE Z 1 4; VARIABLE V 10; VARIABLE W 1;
+PROCEDURE P A K;
+  STCRE '6' A(K); STCRE '6' A(K+1); VELGET V 3 A(4); STCRE '3' K;
+  WRITE 6 'inside' A(1) A(2) A(3) A(4) K;
+ENDPROCEDURE;
+V := 1&2&3;
+Z(1) := 11; Z(2) := 12; Z(3) := 13; Z(4) := 14;
+W := 1;
+P Z W;
+WRITE 6 'after' Z(1) Z(2) Z(3) Z(4) W;
+END;

@@ -101,6 +101,7 @@ impl Transpile for CDExpr {
             serialization,
             requested_variables: index_output.requested_variables,
             value_kind: ValueKind::Owned,
+            element: None,
         })
     }
 }

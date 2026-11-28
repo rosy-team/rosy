@@ -389,6 +389,16 @@ impl PolvalReDst for &mut Vec<RosyValue> {
         **self = v.into_iter().map(RosyValue::RE).collect();
     }
 }
+/// A single real: the copy of an array element given as POLVAL's result
+/// (`POLVAL 1 P 1 A 2 R(2) 1`), which COSY discards (finding 61).
+impl PolvalReDst for f64 {
+    fn load_re_vec(&self) -> Vec<f64> {
+        vec![*self]
+    }
+    fn store_re_vec(&mut self, v: Vec<f64>) {
+        *self = v.first().copied().unwrap_or(0.0);
+    }
+}
 impl PolvalReDst for RosyValue {
     fn load_re_vec(&self) -> Vec<f64> {
         self.to_re_vec()
