@@ -1,0 +1,79 @@
+{
+  COSY's DAEPS when the program never sets it (a follow-up to
+  rosy-team/rosy#123, found by fix/dacop). DAEPS is 1E-20 until the
+  program's first DAINI (COSY's DATA statement). DAINI calls INRNDO once,
+  which sets EPS = EPSM*1E-4, EPSM being the floating point error; Intel
+  COSY 10.2 finds EPSM = 2^-63 (an x87 extended-precision loop), so DAEPS
+  becomes exactly 1E-4/2^63 = 1.0842021724855045E-23: E*2^63-1E-4 is 0
+  (2^63 by doubling, exact). That value replaces a DAEPS given before the
+  first DAINI; a later DAINI keeps DAEPS. A copy drops a term only below
+  DAEPS: 1E-22 x and 2E-23 x and E x stay (also through a procedure
+  argument and into an array element), (1-2^-20)*E x and 1E-24 x go.
+  Rosy used 1E-20 all along, so it dropped every term between.
+  Expected: Intel COSY 10.2 running this program (probe fx_conv_eps3.fox),
+  line for line.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE E 1; VARIABLE E0 1; VARIABLE P 1; VARIABLE I 1; VARIABLE LO1 1;
+VARIABLE X 100; VARIABLE Y 100; VARIABLE A 100 2;
+PROCEDURE CPY Z; Y := Z; WRITE 6 Y; ENDPROCEDURE;
+DAEPSM E0; WRITE 6 'before DAINI' E0;
+DAEPS 1E-10;
+DAEPSM E; WRITE 6 'DAEPS 1E-10' E;
+DAINI 2 1 0 NM;
+DAEPSM E; WRITE 6 'after DAINI' E;
+P := 1; LOOP I 1 63; P := P*2; ENDLOOP;
+WRITE 6 'E*2^63-1E-4' E*P-1E-4;
+LO1 := 1; LOOP I 1 20; LO1 := LO1/2; ENDLOOP; LO1 := 1-LO1;
+X := 1E-22*DA(1); Y := X; WRITE 6 '1E-22 x' Y;
+X := 2E-23*DA(1); Y := X; WRITE 6 '2E-23 x' Y;
+X := E*DA(1); Y := X; WRITE 6 'E x' Y;
+A(2) := X; WRITE 6 'A(2)' A(2);
+X := (LO1*E)*DA(1); Y := X; WRITE 6 'lo*E x' Y;
+X := 1E-21*DA(1); CPY X;
+X := 1E-24*DA(1); CPY X;
+X := 1+5E-23*DA(1)*DA(1); WRITE 6 X;
+DAEPS 1E-12;
+DAINI 2 1 0 NM;
+DAEPSM E; WRITE 6 'second DAINI' E;
+END;
+
+======= expect
+before DAINI
+ 0.9999999999999999E-020
+DAEPS 1E-10
+ 0.1000000000000000E-009
+after DAINI
+ 0.1084202172485504E-022
+E*2^63-1E-4
+  0.000000000000000     
+1E-22 x
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.1000000000000000E-21   1   1
+     ---------------------------------
+2E-23 x
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.2000000000000000E-22   1   1
+     ---------------------------------
+E x
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.1084202172485504E-22   1   1
+     ---------------------------------
+A(2)
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.1084202172485504E-22   1   1
+     ---------------------------------
+lo*E x
+     ALL COMPONENTS ZERO 
+     ------------------- 
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.9999999999999999E-21   1   1
+     ---------------------------------
+     ALL COMPONENTS ZERO 
+     ------------------- 
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2  0.5000000000000000E-22   2   2
+     ---------------------------------
+second DAINI
+ 0.1000000000000000E-011

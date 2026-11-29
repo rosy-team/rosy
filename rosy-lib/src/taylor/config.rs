@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::RwLock;
 
-use super::{DEFAULT_EPSILON, MAX_VARS, Monomial, monomial::enumerate_monomials};
+use super::{DAINI_EPSILON, DEFAULT_EPSILON, MAX_VARS, Monomial, monomial::enumerate_monomials};
 
 /// Scalar configuration for Taylor series computations.
 #[derive(Debug, Clone, Copy)]
@@ -758,9 +758,16 @@ pub fn set_truncation_order(order: u32) -> Result<u32> {
 static DAINI_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Called by every DAINI statement: EPSMIN reports COSY's post-DAINI value
-/// from then on.
+/// from then on. The program's first DAINI also sets DAEPS to COSY's
+/// default, [`DAINI_EPSILON`], over any DAEPS given before it, as COSY's
+/// does; a later DAINI keeps DAEPS.
 pub fn note_daini() {
-    DAINI_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+    if !DAINI_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        CURRENT_EPSILON.store(
+            DAINI_EPSILON.to_bits(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
 }
 
 /// EPSMIN: the smallest number COSY reports as representable. Intel COSY
