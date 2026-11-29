@@ -47,6 +47,10 @@ impl TranspileableExpr for NegExpr {
     fn type_of(&self, context: &TranspilationInputContext) -> Result<RosyType> {
         // Negation has the same type as its operand (validated via subtraction from 0)
         let operand_type = self.operand.type_of(context)?;
+        // A whole array: COSY stops at run time (rosy_neg_array).
+        if operand_type.dimensions > 0 {
+            return Ok(operand_type);
+        }
         // Use the sub registry to check: RE - operand_type should work
         rosy_lib::UnaryOp::Neg
             .return_type(&operand_type)
@@ -97,7 +101,17 @@ impl Transpile for NegExpr {
         use rosy_lib::RosyBaseType;
         // Negation flips the sign of a zero (`-Z` of 0 is -0, as in COSY),
         // which `0 - x` doesn't: RosyNeg (rosy-team/rosy#123 finding 60).
-        let serialization = if operand_type.is_any() {
+        let serialization = if operand_type.dimensions > 0 {
+            // `-A` of a whole array stops, as in COSY (its `*` takes no
+            // array), whatever the element kind.
+            // The turbofish names the array type (`Vec<RosyValue>` for a
+            // cell array, so an assignment doesn't box it again).
+            format!(
+                "rosy_lib::operators::neg::rosy_neg_array::<{}>({})?",
+                operand_type.as_rust_type(),
+                operand_output.as_ref()
+            )
+        } else if operand_type.is_any() {
             crate::transpile::emit_unwrap_rosy_value(
                 format!(
                     "RosyNeg::rosy_neg({})?",

@@ -863,3 +863,64 @@ fn cd_div_complex_zero() {
         "BEGIN; VARIABLE N 1; VARIABLE X 100; DAINI 2 1 0 N; X := (3+DA(1))*CM(0&1); X := X/CM(0&0); WRITE 6 X; END;"
     );
 }
+
+// ---- -A of a whole array ------------------------------------------------
+// COSY negates as a product with -1, and its `*` takes no array: Intel COSY
+// 10.2 (probes fx_conv_neg_re/ve/cm/da.fox) prints `start`, then stops at
+// `B := -A` with `$$$ ERROR IN OPERATOR *, RIGHT ARGUMENT HAS WRONG TYPE:`
+// for arrays of reals, vectors, complex numbers and DAs alike. Rosy's code
+// didn't compile for CM, VE, DA or CD arrays.
+
+#[test]
+#[should_panic(expected = "ERROR IN OPERATOR *, RIGHT ARGUMENT HAS WRONG TYPE")]
+fn neg_of_cm_array() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE A 100 2; VARIABLE B 100 2; A(1) := CM(1&2); A(2) := CM(3&-4); B := -A; WRITE 6 B(1); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN OPERATOR *, RIGHT ARGUMENT HAS WRONG TYPE")]
+fn neg_of_da_array_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE A 100 2; VARIABLE B 100 2; DAINI 2 1 0 N; A(1) := 2+DA(1); A(2) := 3*DA(1); B := -A; WRITE 6 B(1); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN OPERATOR *, RIGHT ARGUMENT HAS WRONG TYPE")]
+fn neg_of_typed_ve_array() {
+    rosy_macros::rosy!(
+        "BEGIN; VARIABLE (VE 2) A; VARIABLE (VE 2) B; A(1) := 1&2; A(2) := 3&4; B := -A; WRITE 6 B(1); END;"
+    );
+}
+
+/// A rank-1 array of reals is not a vector: it stops too (Rosy negated it
+/// element by element).
+#[test]
+#[should_panic(expected = "ERROR IN OPERATOR *, RIGHT ARGUMENT HAS WRONG TYPE")]
+fn neg_of_typed_re_array() {
+    rosy_macros::rosy!(
+        "BEGIN; VARIABLE (RE 2) A; VARIABLE (RE 2) B; A(1) := 5; A(2) := 6; B := -A; WRITE 6 B(1); END;"
+    );
+}
+
+/// The control: negating one element is a product with -1 (COSY: -1-2i,
+/// -3+4i, and -(2+x) as a DA).
+#[test]
+fn neg_of_array_elements_runs() {
+    let out = rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE A 100 2; VARIABLE B 100 2; A(1) := CM(1&2); A(2) := CM(3&-4); B(1) := -A(1); B(2) := -A(2); WRITE 6 B(1) B(2); END;"
+    );
+    assert_eq!(
+        out.lines().collect::<Vec<_>>(),
+        [
+            " ( -1.00000000     , -2.00000000     )",
+            " ( -3.00000000     ,  4.00000000     )"
+        ]
+    );
+}
