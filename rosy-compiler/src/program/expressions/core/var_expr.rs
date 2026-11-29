@@ -428,6 +428,7 @@ impl Transpile for VarExpr {
                     serialization: format!("{}{}", reference, ident_output.serialization),
                     requested_variables: ident_output.requested_variables,
                     value_kind,
+                    element: ident_output.element,
                 })
             }
         }
@@ -753,6 +754,7 @@ pub fn function_call_transpile_helper(
             serialization,
             requested_variables,
             value_kind: ValueKind::Owned,
+            element: None,
         })
     } else {
         Err(errors)

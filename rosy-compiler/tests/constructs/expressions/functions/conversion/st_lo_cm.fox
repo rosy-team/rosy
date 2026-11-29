@@ -1,0 +1,34 @@
+{
+  ST of a logical and of a complex number (rosy-team/rosy#123 finding 16
+  and the ST checks of the fmt2 fixes): COSY's ST gives a logical 5
+  columns ("TRUE ", "FALSE"; Rosy gave "TRUE") and a CM its WRITE text
+  without the leading blank ("(  1.00000000     ,-0.250000000     )";
+  Rosy kept the blank and its old CM spacing). Through a variable, a
+  procedure argument and a comparison; reals and a string as controls.
+  ST of a VE, DA or CD stops COSY ("ARGUMENT HAS WRONG TYPE"): those are
+  checked in rosy-macros/tests/runtime_errors.rs.
+  Expected: Intel COSY 10.2 running this program (probe fx_fmt2_c_st,
+  Nov 28 2026), byte for byte (the `|` marks show the field edges).
+}
+BEGIN;
+VARIABLE L 1; VARIABLE S 80; VARIABLE C 2;
+PROCEDURE SHOW Q; WRITE 6 '|'&ST(Q)&'|'; ENDPROCEDURE;
+WRITE 6 '|'&ST(LO(1))&'|'&ST(LO(0))&'|';
+L := 1=1; S := ST(L); WRITE 6 '|'&S&'|';
+L := 1=2; SHOW L; SHOW 1<2;
+C := CM(-1&0.25); SHOW C; SHOW CM(2&-3);
+SHOW 1.5; SHOW -0.5; SHOW 'AB';
+WRITE 6 L;
+END;
+
+======= expect
+|TRUE |FALSE|
+|TRUE |
+|FALSE|
+|TRUE |
+|( -1.00000000     , 0.250000000     )|
+|(  2.00000000     , -3.00000000     )|
+| 1.500000000000000|
+|-.5000000000000000|
+|AB|
+ FALSE

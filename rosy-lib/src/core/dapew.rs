@@ -7,7 +7,7 @@
 //! - **DAPEP**: Extract parameter-dependent component of a DA.
 //! - **DAEST**: Estimate the size (summation norm) of j-th order terms.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use crate::core::display::RosyDisplay;
 use crate::taylor::Monomial;
@@ -380,46 +380,186 @@ pub fn rosy_dapep(
 // DAEST
 // ============================================================================
 
-/// Estimate the size of j-th order terms of a DA vector (summation norm).
+/// DAEST A I J R: estimate the size of the J-th order terms of A, COSY's
+/// way (COSY 10.2, mpi_dafox.f SUBROUTINE DAEST). The summation norms
+/// Y(k) of the terms of order k = 1, 2, ... (with I = 0, the total order;
+/// with I > 0, the power of x_I) are fitted by a least-squares line
+/// through (k, log Y(k)) over the orders with Y(k) > 0, and R = exp(a J +
+/// b). Under DANOTW a power is divided by the variable's weight (and the
+/// total order is the sum of those powers). Special cases, as in COSY:
+/// R = 0 when A has no term of order 1 or more (or after DANOT 0);
+/// R = Y(1) after DANOT 1, whatever J is; with a
+/// single nonzero order k, R = Y(k) when J rounds to k, else COSY's
+/// warning and 0. I outside 0..number of variables stops the program.
 ///
-/// - If `i > 0`: sums |coeff| for all terms where the exponent of variable i equals j.
-/// - If `i == 0`: sums |coeff| for all terms of total order j.
-///
-/// Arguments:
-/// - `da`: DA array — operates on element 0
-/// - `i`: variable index (1-based; 0 = aggregate over all variables at order j)
-/// - `j`: target order
-/// - `result`: written with the summation norm estimate
-/// DAEST with the DA and the result typed or untyped.
+/// (Rosy used to return the exact norm Y(J), so 0 for an order A lacks:
+/// rosy-team/rosy#123 finding 37.)
 pub fn rosy_daest(
     da: &impl crate::AsDaRef,
-    i: usize,
-    j: u32,
+    i: impl crate::IntoF64,
+    j: impl crate::IntoF64,
     result: &mut impl crate::SetF64,
 ) -> Result<()> {
-    let mut r = 0.0;
-    daest_vec(&da.as_da_vec(), i, j, &mut r)?;
+    let r = daest_vec(&da.as_da_vec(), i.into_f64(), j.into_f64())?;
     result.set_f64(r);
     Ok(())
 }
 
-fn daest_vec(da: &Vec<DA>, i: usize, j: u32, result: &mut f64) -> Result<()> {
-    *result = 0.0;
-    if da.is_empty() {
-        return Ok(());
-    }
-
-    for (monomial, coeff) in da[0].coeffs_iter() {
-        let matches = if i > 0 && i <= MAX_VARS {
-            monomial.exponents[i - 1] as u32 == j
+/// Fortran list-directed output of a positive REAL*8 by Intel Fortran, as
+/// COSY's PRINT* shows it (from Intel COSY 10.2's DAEST warning): F form
+/// with 15 significant digits right-justified in 19 columns and 6 blanks
+/// for 0.1 <= x < 1e15, else 1PE22.15E3 right-justified in 24 and a blank.
+fn ifort_list_real(x: f64) -> String {
+    if (0.1..1e15).contains(&x) {
+        let int_digits = if x < 1.0 {
+            0
         } else {
-            monomial.total_order as u32 == j
+            x.log10().floor() as i32 + 1
         };
+        let decimals = (15 - int_digits).max(0) as usize;
+        let mut f = format!("{x:.decimals$}");
+        if decimals == 0 {
+            f.push('.');
+        }
+        format!("{f:>19}      ")
+    } else {
+        let m = format!("{x:.15E}");
+        let (mant, exp) = m.split_once('E').unwrap_or((&m, "0"));
+        let exp: i32 = exp.parse().unwrap_or(0);
+        let sign = if exp < 0 { '-' } else { '+' };
+        format!("{:>24} ", format!("{mant}E{sign}{:03}", exp.abs()))
+    }
+}
 
-        if matches {
-            *result += coeff.abs();
+fn daest_vec(da: &[DA], i: f64, j: f64) -> Result<f64> {
+    let rt = get_runtime().context("DAEST requires DA to be initialized (call DAINI first)")?;
+    let num_vars = rt.config.num_vars;
+    let nocut = rt.config.max_order as i64;
+    let iv = i.round() as i64;
+    if iv < 0 || iv > num_vars as i64 {
+        bail!(
+            "$$$ ERROR IN DAEST, VARIABLE IS OUT OF RANGE\n    VARIABLE INDEX, BOUND = {iv}, {num_vars}"
+        );
+    }
+    // Summation norms by order (DANORS): norms[k] for k = 0..=nm. Under
+    // DANOTW a power is the stored exponent divided by the weight ("FOR
+    // WEIGHTED DA COMPUTATION, THE POWER IS DIVIDED BY THE WEIGHT"), and
+    // with I = 0 the order is the sum of those powers.
+    let n = rt.num_monomials;
+    let power_of = |k: usize| -> usize {
+        if iv == 0 {
+            (0..num_vars)
+                .map(|v| rt.deriv_exponent[v * n + k] as usize)
+                .sum()
+        } else {
+            rt.deriv_exponent[(iv as usize - 1) * n + k] as usize
+        }
+    };
+    let mut norms = vec![0.0_f64; 1];
+    if let Some(a) = da.first() {
+        for &i in &a.nonzero {
+            let k = power_of(i as usize);
+            if k >= norms.len() {
+                norms.resize(k + 1, 0.0);
+            }
+            norms[k] += a.coeffs[i as usize].abs();
         }
     }
+    let nm = norms.len() as i64 - 1;
+    if nocut.min(nm) <= 0 {
+        return Ok(0.0);
+    }
+    if nocut == 1 {
+        return Ok(norms[1]);
+    }
+    let points: Vec<(f64, f64)> = (1..norms.len())
+        .filter(|&k| norms[k] > 0.0)
+        .map(|k| (k as f64, norms[k].ln()))
+        .collect();
+    match points.len() {
+        0 => Ok(0.0),
+        1 => {
+            let k1 = points[0].0 as i64;
+            let y1 = norms[k1 as usize];
+            if k1 == j.round() as i64 {
+                Ok(y1)
+            } else {
+                crate::output::write_stdout(&format!(
+                    " $$$ WARNING IN DAEST, THERE IS ONLY ONE NON-ZERO TERM.\n     NORM {} AT ORDER{k1:>12}\n     TOO INACCURATE TO MAKE AN ESTIMATE, THUS RETURNING 0.D0.\n",
+                    ifort_list_real(y1)
+                ));
+                Ok(0.0)
+            }
+        }
+        n => {
+            // LSLINE: least-squares line y = a x + b, in its operation order.
+            let (mut sx, mut sx2, mut sy, mut sxy) = (0.0, 0.0, 0.0, 0.0);
+            for &(x, y) in &points {
+                sx += x;
+                sx2 += x * x;
+                sy += y;
+                sxy += x * y;
+            }
+            let n = n as f64;
+            let den = n * sx2 - sx * sx;
+            let a = (n * sxy - sx * sy) / den;
+            let b = (sx2 * sy - sx * sxy) / den;
+            Ok((a * j + b).exp())
+        }
+    }
+}
 
-    Ok(())
+#[cfg(test)]
+mod daest_tests {
+    use super::*;
+    use crate::taylor::{cleanup_taylor, init_taylor};
+    use serial_test::serial;
+
+    // COSY 10.2 (probe fx_normal_daest2.fox): DAEST G 3 1 R with two
+    // variables stops with "$$$ ERROR IN DAEST, VARIABLE IS OUT OF RANGE"
+    // and "VARIABLE INDEX, BOUND = 3 , 2". I is rounded (NINT): 2.4 is
+    // variable 2, 2.5 is 3; -0.5 rounds to -1. rosy-team/rosy#123
+    // finding 37.
+    #[test]
+    #[serial]
+    fn daest_variable_out_of_range_is_an_error() {
+        cleanup_taylor();
+        init_taylor(3, 2).unwrap();
+        let g = vec![(&DA::variable(1).unwrap() + 5.0).unwrap()];
+        let r: Vec<_> = [3.0, 2.5, -0.5, 2.4, 0.0, -0.4]
+            .iter()
+            .map(|&i| daest_vec(&g, i, 1.0).map_err(|e| e.to_string()))
+            .collect();
+        cleanup_taylor();
+        for k in 0..3 {
+            let e = r[k].clone().unwrap_err();
+            assert!(
+                e.starts_with("$$$ ERROR IN DAEST, VARIABLE IS OUT OF RANGE"),
+                "{e}"
+            );
+        }
+        assert!(r[0].clone().unwrap_err().contains("BOUND = 3, 2"));
+        // x2 has no power in G: 0. I = 0 and -0.4 (rounds to 0): Y(1) = 1.
+        assert_eq!(r[3].clone().unwrap(), 0.0);
+        assert_eq!(r[4].clone().unwrap(), 1.0);
+        assert_eq!(r[5].clone().unwrap(), 1.0);
+    }
+
+    // Intel COSY 10.2's list-directed numbers in the DAEST warning (probe
+    // fx_normal_daest2.fox), field by field.
+    #[test]
+    fn ifort_list_real_matches_cosy() {
+        assert_eq!(ifort_list_real(3.0), "   3.00000000000000      ");
+        assert_eq!(ifort_list_real(0.05), "  5.000000000000000E-002 ");
+        assert_eq!(ifort_list_real(12345.678), "   12345.6780000000      ");
+        assert_eq!(ifort_list_real(1e20), "  1.000000000000000E+020 ");
+        assert_eq!(ifort_list_real(0.75), "  0.750000000000000      ");
+        assert_eq!(ifort_list_real(0.1), "  0.100000000000000      ");
+        assert_eq!(ifort_list_real(0.09999999), "  9.999999000000000E-002 ");
+        assert_eq!(
+            ifort_list_real(999999999999999.9),
+            "  1000000000000000.      "
+        );
+        assert_eq!(ifort_list_real(1e15), "  1.000000000000000E+015 ");
+    }
 }

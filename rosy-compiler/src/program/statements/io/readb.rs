@@ -21,7 +21,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, VariableScope, add_context_to_all,
+        TranspileableStatement, add_context_to_all,
     },
 };
 
@@ -71,8 +71,9 @@ impl Transpile for ReadbStatement {
         // Serialize the identifier
         let serialized_variable_identifier = match self.identifier.transpile(context) {
             Ok(output) => {
+                let place = output.as_place();
                 requested_variables.extend(output.requested_variables);
-                output.serialization
+                place
             }
             Err(vec_err) => {
                 for err in vec_err {
@@ -114,23 +115,9 @@ impl Transpile for ReadbStatement {
         })?;
         requested_variables.extend(unit_output.requested_variables.iter().cloned());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .map(|v| v.scope.clone())
-        {
-            Some(VariableScope::Arg) => "*".to_string(),
-            Some(VariableScope::Higher) => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*".to_string()
-            }
-            _ => String::new(),
-        };
-
         let serialization = format!(
-            "{{\n\tlet __rosy_unit = ({}).round() as u64;\n\tlet _readb_data = rosy_lib::core::file_io::rosy_readb_from_unit(__rosy_unit)?;\n\t{deref}{dest} = <{typ} as rosy_lib::core::file_io::RosyFromBinary>::from_binary(&_readb_data)?;\n}}",
+            "{{\n\tlet __rosy_unit = ({}).round() as u64;\n\tlet _readb_data = rosy_lib::core::file_io::rosy_readb_from_unit(__rosy_unit)?;\n\t{dest} = <{typ} as rosy_lib::core::file_io::RosyFromBinary>::from_binary(&_readb_data)?;\n}}",
             unit_output.as_value(),
-            deref = dereference,
             dest = serialized_variable_identifier,
             typ = serialized_variable_type,
         );
@@ -147,4 +134,32 @@ impl Transpile for ReadbStatement {
     }
 }
 
-impl TranspileableStatement for ReadbStatement {}
+impl TranspileableStatement for ReadbStatement {
+    /// `READB unit X` stores whatever kind the record holds (each COSY
+    /// record carries its type), so a cell that only READB writes is ANY,
+    /// as for `READ`: without this edge it defaulted to RE and a vector,
+    /// string or DA record failed to decode (rosy-team/rosy#123 finding 2).
+    /// The same exceptions as `READ` keep number cells typed (a `VARIABLE X
+    /// 1` cell, or one used in arithmetic: PHAD's READB parameters).
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        if let Err(e) = resolver.discover_expr_function_calls(&self.unit, ctx) {
+            return Some(Err(e.context(
+                "...while discovering function call dependencies in READB unit expression",
+            )));
+        }
+        resolver.note_dest_store(
+            &self.identifier.name,
+            self.identifier.num_index_dimensions(),
+            rosy_lib::RosyType::ANY(),
+            "READB dest: the kind of the record read (COSY cell)",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

@@ -1,0 +1,40 @@
+{
+  EPSMIN in COSY syntax, in the main program and in a procedure, before
+  DAINI, after it and after a second DAINI. rosy-team/rosy#123 finding
+  37 (Rosy: always 2^-1022). Intel COSY 10.2: 1e-99 before the first
+  DAINI, 2^-1013 after; the procedure checks the exact value: EPSMIN
+  doubled 1013 times minus 1 is exactly 0 after DAINI, and EPSMIN times
+  10 99 times minus 1 is 6.7e-16 before (1e-99, rounded on the way) and
+  -1 after. Reference: Intel COSY 10.2 prints exactly these lines (probe
+  fx_normal_epsmin1.fox; this file is that program).
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE E 1; VARIABLE Y 1; VARIABLE I 1;
+PROCEDURE SHOW L;
+  VARIABLE Z 1;
+  EPSMIN Z;
+  Y := Z; LOOP I 1 1013; Y := Y*2; ENDLOOP;
+  WRITE 6 L&' '&ST(Z)&' '&ST(Y-1);
+  Y := Z; LOOP I 1 99; Y := Y*10; ENDLOOP;
+  WRITE 6 L&' x1e99-1 '&ST(Y-1);
+ENDPROCEDURE;
+EPSMIN E; WRITE 6 'BEFORE' E;
+SHOW 'BEFOREP';
+DAINI 3 2 0 NM;
+EPSMIN E; WRITE 6 'AFTER' E;
+SHOW 'AFTERP';
+DAINI 5 3 0 NM;
+SHOW 'AGAIN';
+END;
+
+======= expect
+BEFORE
+ 0.1000000000000000E-098
+BEFOREP 0.1000000000000000E-098 0.8777798510069902E+206
+BEFOREP x1e99-1 0.6661338147750939E-015
+AFTER
+ 0.1139237815555687E-304
+AFTERP 0.1139237815555687E-304  0.000000000000000
+AFTERP x1e99-1 -1.000000000000000
+AGAIN 0.1139237815555687E-304  0.000000000000000
+AGAIN x1e99-1 -1.000000000000000

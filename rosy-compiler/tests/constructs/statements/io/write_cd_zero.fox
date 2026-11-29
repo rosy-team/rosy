@@ -1,0 +1,82 @@
+{
+  WRITE of a zero CD (rosy-team/rosy#123, found by the fix agents of
+  finding 36): COSY's CDPRI writes "   ALL COMPONENTS ZERO " and the
+  38-blank line that ends every CD listing; Rosy wrote the zero-DA text
+  ("     ALL COMPONENTS ZERO" and a dash line). Covers a CD that is zero
+  from the start, one that becomes zero by multiplying by 0 and by
+  subtracting (with a non-zero control), a zero CD as an array element
+  next to a non-zero one, through a procedure argument and a global, two
+  zero CDs in one WRITE, the zero DA (which keeps its dash line), and CDs
+  whose real or imaginary part is 0 in some terms (still listed).
+  Expected: Intel COSY 10.2 running this program (probe fx_fmt2_c_cdz,
+  Nov 28 2026), byte for byte including trailing blanks; the harness
+  ignores trailing blanks, so rosy-macros/tests/write_bytes.rs checks
+  the exact bytes on screen and in a file.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE C 200; VARIABLE D 200; VARIABLE A 200 2; VARIABLE Z 100; VARIABLE G 200;
+PROCEDURE SHOW X; WRITE 6 'PROC' X TYPE(X); ENDPROCEDURE;
+PROCEDURE SHOWG; WRITE 6 'GLOBAL' G TYPE(G); ENDPROCEDURE;
+DAINI 3 2 0 NM;
+C := CD(1) - CD(1); WRITE 6 'CZ' C 'NEXT';
+Z := DA(1) - DA(1); WRITE 6 'DZ' Z 'NEXT';
+D := CM(2&3)*CD(1); D := D*0; WRITE 6 'TIMES0' D TYPE(D);
+D := CM(2&3)*CD(1) + CM(1&-1); D := D - CM(2&3)*CD(1) - CM(1&-1); WRITE 6 'SUB' D;
+D := CM(2&3)*CD(1) + CM(1&-1); D := D - CM(1&-1); WRITE 6 'SUBCTRL' D;
+A(1) := CD(2) - CD(2); A(2) := CM(1&2)*CD(2); WRITE 6 'ARR' A(1) A(2) 'NEXT';
+SHOW C; G := C; SHOWG;
+D := CM(0&3)*CD(1); WRITE 6 'IMONLY' D;
+D := CM(2&0)*CD(2) + CM(0&-1); WRITE 6 'REONLY' D;
+WRITE 6 'TWICE' C C 'END';
+END;
+
+======= expect
+CZ
+   ALL COMPONENTS ZERO
+
+NEXT
+DZ
+     ALL COMPONENTS ZERO
+     -------------------
+NEXT
+TIMES0
+   ALL COMPONENTS ZERO
+
+  9.000000000000000
+SUB
+   ALL COMPONENTS ZERO
+
+SUBCTRL
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  2.000000000000000      3.000000000000000       1   1 0
+
+ARR
+   ALL COMPONENTS ZERO
+
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      2.000000000000000       1   0 1
+
+NEXT
+PROC
+   ALL COMPONENTS ZERO
+
+  9.000000000000000
+GLOBAL
+   ALL COMPONENTS ZERO
+
+  9.000000000000000
+IMONLY
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  0.000000000000000      3.000000000000000       1   1 0
+
+REONLY
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  0.000000000000000     -1.000000000000000       0   0 0
+     2  2.000000000000000      0.000000000000000       1   0 1
+
+TWICE
+   ALL COMPONENTS ZERO
+
+   ALL COMPONENTS ZERO
+
+END

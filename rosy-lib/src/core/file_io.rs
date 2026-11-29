@@ -688,9 +688,13 @@ pub fn rosy_reads_string_from_unit(unit: u64) -> Result<String> {
 //   record 2:  int4 type, int4 n
 //   n records: int4 i, real8 x              (12 bytes each)
 //   DA and CD only, two more records:
-//              int4 order, int4 nvars, int4 0   (the DAINI order and
-//                                                variable count)
-//              int4 w(1..nvars)              (all 1)
+//              int4 order, int4 nvars, int4 lew (the DAINI order and
+//                                                variable count; lew 1
+//                                                when DANOTW gave a
+//                                                weight other than 1)
+//              int4 w(1..nvars)              (the DANOTW weights, all 1
+//                                             when lew is 0)
+// (COSY 10.2 mpi_dafox.f WRITEB: NOMAX, NVMAX, LEW, then IEW(1..NVMAX).)
 //
 // Per type, the n (i, x) records hold:
 //   RE (1):  one record (0, value)
@@ -699,7 +703,8 @@ pub fn rosy_reads_string_from_unit(unit: u64) -> Result<String> {
 //   CM (4):  (0, real part), (0, imaginary part)
 //   VE (5):  one record (0, component) per component
 //   DA (8):  one record (monomial number, coefficient) per nonzero term, by
-//            increasing number in COSY's numbering (see `cosy_monomials`)
+//            increasing number in COSY's numbering (`taylor::cosy_numbering`,
+//            which with weights numbers the weighted monomials)
 //   CD (9):  two records per nonzero term: (number, real part), (0, imag.)
 // A real is therefore 48 bytes, the same bytes as fmmcpp's `binaryOutput`.
 
@@ -738,6 +743,9 @@ pub struct CosyRecord {
     /// DA and CD: the writer's DAINI order and number of variables.
     pub da_order: i32,
     pub da_vars: i32,
+    /// DA and CD: the writer's DANOTW weights (COSY's LEW is 1 when one is
+    /// not 1). Empty means all 1.
+    pub da_weights: Vec<i32>,
 }
 
 fn push_frecord(out: &mut Vec<u8>, payload: &[u8]) {
@@ -758,7 +766,18 @@ impl CosyRecord {
             items,
             da_order: 0,
             da_vars: 0,
+            da_weights: Vec::new(),
         }
+    }
+
+    /// The weight of variable `v` (0-based) on the file.
+    fn weight(&self, v: usize) -> i32 {
+        self.da_weights.get(v).copied().unwrap_or(1)
+    }
+
+    /// COSY's LEW: 1 when a weight is not 1.
+    fn lew(&self) -> i32 {
+        (0..self.da_vars.max(0) as usize).any(|v| self.weight(v) != 1) as i32
     }
 
     fn has_da_trailer(kind: i32) -> bool {
@@ -780,9 +799,11 @@ impl CosyRecord {
         if Self::has_da_trailer(self.kind) {
             let mut rec = self.da_order.to_le_bytes().to_vec();
             rec.extend_from_slice(&self.da_vars.to_le_bytes());
-            rec.extend_from_slice(&0i32.to_le_bytes());
+            rec.extend_from_slice(&self.lew().to_le_bytes());
             push_frecord(&mut out, &rec);
-            let weights: Vec<u8> = (0..self.da_vars).flat_map(|_| 1i32.to_le_bytes()).collect();
+            let weights: Vec<u8> = (0..self.da_vars.max(0) as usize)
+                .flat_map(|v| self.weight(v).to_le_bytes())
+                .collect();
             push_frecord(&mut out, &weights);
         }
         out
@@ -825,10 +846,17 @@ impl CosyRecord {
             let b = next(12)?;
             rec.da_order = i4(b, 0);
             rec.da_vars = i4(b, 1);
-            if rec.da_order < 0 || rec.da_vars < 1 {
+            let lew = i4(b, 2);
+            if rec.da_order < 0 || rec.da_vars < 1 || !(0..=1).contains(&lew) {
                 return Err(incompatible());
             }
-            next(4 * rec.da_vars as usize)?;
+            let w = next(4 * rec.da_vars as usize)?;
+            rec.da_weights = (0..rec.da_vars as usize).map(|v| i4(w, v)).collect();
+            // A weight other than 1 with LEW 0 (or none with LEW 1) is not
+            // what COSY writes.
+            if rec.lew() != lew {
+                return Err(incompatible());
+            }
         }
         Ok(rec)
     }
@@ -1019,135 +1047,94 @@ impl RosyFromBinary for num_complex::Complex64 {
     }
 }
 
-/// The exponent vectors of all monomials of order `<= order` in `nvars`
-/// variables, in COSY's numbering (monomial number k is entry k-1).
-///
-/// Decoded from DAs written by Intel COSY 10.2 with every coefficient
-/// distinct (DAINI (2,5), (3,4), (3,6), (3,8), (4,2), (4,3), (4,7)): the
-/// variables are split into a first half of (nvars+1)/2 and a second half.
-/// The outer loop runs over the second half's monomials, the inner one over
-/// the first half's monomials with order <= order - (outer order); within
-/// a half, monomials go by increasing order, and within one order by
-/// increasing exponent of the half's last variable, then the one before it,
-/// and so on. (Rosy's own order is graded over all variables, finding 37.)
-pub fn cosy_monomials(order: u32, nvars: usize) -> Vec<Vec<u8>> {
-    /// Exponent vectors of length `v` with sum `d`, last exponent slowest.
-    fn of_degree(v: usize, d: u32, out: &mut Vec<Vec<u8>>) {
-        if v == 0 {
-            if d == 0 {
-                out.push(Vec::new());
-            }
-            return;
-        }
-        for last in 0..=d {
-            let mut heads = Vec::new();
-            of_degree(v - 1, d - last, &mut heads);
-            for mut h in heads {
-                h.push(last as u8);
-                out.push(h);
-            }
-        }
-    }
-    fn half(v: usize, max: u32) -> Vec<Vec<u8>> {
-        let mut out = Vec::new();
-        for d in 0..=max {
-            of_degree(v, d, &mut out);
-        }
-        out
-    }
-    let first = nvars.div_ceil(2);
-    let mut out = Vec::new();
-    for outer in half(nvars - first, order) {
-        let used: u32 = outer.iter().map(|&e| e as u32).sum();
-        for mut inner in half(first, order - used) {
-            inner.extend_from_slice(&outer);
-            out.push(inner);
-        }
-    }
-    out
-}
-
-thread_local! {
-    /// (order, nvars) -> exponents -> COSY monomial number (from 1).
-    static COSY_NUMBERS: std::cell::RefCell<HashMap<(u32, usize), std::rc::Rc<HashMap<Vec<u8>, i32>>>> =
-        std::cell::RefCell::new(HashMap::new());
-}
-
-fn cosy_numbers(order: u32, nvars: usize) -> std::rc::Rc<HashMap<Vec<u8>, i32>> {
-    COSY_NUMBERS.with(|c| {
-        c.borrow_mut()
-            .entry((order, nvars))
-            .or_insert_with(|| {
-                std::rc::Rc::new(
-                    cosy_monomials(order, nvars)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(k, e)| (e, k as i32 + 1))
-                        .collect(),
-                )
-            })
-            .clone()
-    })
-}
-
-/// The DAINI order and variable count, refusing DANOTW weights (their
-/// binary layout is not known).
-fn da_shape(rt: &crate::taylor::TaylorRuntime) -> Result<(u32, usize)> {
-    let nv = rt.config.num_vars;
-    for v in 0..nv {
-        let m = &rt.monomial_list[rt.variable_indices[v] as usize];
-        if m.exponents[v] != 1 {
-            bail!("Binary I/O of a DA with DANOTW weights is not supported");
-        }
-    }
-    Ok((rt.init_order, nv))
-}
+/// COSY's monomial numbering (shared with DACODE and WRITEM/READM).
+pub use crate::taylor::cosy_numbering::cosy_monomials;
 
 /// A DA or CD as COSY records: (number, coefficient) per nonzero term by
-/// increasing COSY number; `split` turns a coefficient into its records.
+/// increasing COSY number (with DANOTW weights, the weighted numbering);
+/// `split` turns a coefficient into its records. The trailer holds the
+/// DAINI order, the number of variables and the weights.
 fn da_record<T: crate::taylor::DACoefficient>(
     da: &crate::taylor::da::DA<T>,
     kind: i32,
     split: impl Fn(i32, T) -> Vec<(i32, f64)>,
     is_zero: impl Fn(&T) -> bool,
 ) -> Result<Vec<u8>> {
+    use crate::taylor::cosy_numbering::{cosy_numbering, runtime_weights};
     let rt = crate::taylor::get_runtime()?;
-    let (order, nv) = da_shape(&rt)?;
-    let numbers = cosy_numbers(order, nv);
+    let numbering = cosy_numbering(&rt)?;
     let mut terms: Vec<(i32, T)> = Vec::with_capacity(da.nonzero.len());
-    for (mono, c) in da.coeffs_entries(&rt) {
-        if is_zero(&c) {
-            continue;
+    for &i in &da.nonzero {
+        let c = da.coeffs[i as usize];
+        if !is_zero(&c) {
+            terms.push((numbering.cosy_number[i as usize] as i32, c));
         }
-        let k = *numbers
-            .get(&mono.exponents[..nv])
-            .context("DA term outside DAINI's order")?;
-        terms.push((k, c));
     }
     terms.sort_by_key(|&(k, _)| k);
     let mut rec = CosyRecord::new(
         kind,
         terms.into_iter().flat_map(|(k, c)| split(k, c)).collect(),
     );
-    rec.da_order = order as i32;
-    rec.da_vars = nv as i32;
+    rec.da_order = rt.init_order as i32;
+    rec.da_vars = rt.config.num_vars as i32;
+    rec.da_weights = runtime_weights(&rt).iter().map(|&w| w as i32).collect();
     Ok(rec.to_bytes())
 }
 
-/// Terms of a COSY DA/CD record as (exponents, coefficient records). A term
-/// of order above the current DAINI order is dropped (truncated, as DANOT
-/// would); one in a variable this program doesn't have is an error.
-fn da_terms<'a>(
-    rec: &'a CosyRecord,
-    per_term: usize,
-) -> Result<Vec<(crate::taylor::Monomial, &'a [(i32, f64)])>> {
+/// Terms of a COSY DA/CD record as (Rosy monomial index, coefficient
+/// records).
+///
+/// With DANOTW weights on either side, the file must have this program's
+/// DAINI order, number of variables and weights, and COSY's READB checks
+/// are made with its messages; the numbers are then the current setup's.
+/// Without weights, a file from another DAINI setup is translated (COSY
+/// stops there): a term of order above the current DAINI order is dropped
+/// (truncated, as DANOT would); one in a variable this program doesn't
+/// have is an error.
+fn da_terms<'a>(rec: &'a CosyRecord, per_term: usize) -> Result<Vec<(u32, &'a [(i32, f64)])>> {
+    use crate::taylor::cosy_numbering::{cosy_numbering, runtime_weights};
     let rt = crate::taylor::get_runtime()?;
-    let (order, nv) = da_shape(&rt)?;
-    let list = cosy_monomials(rec.da_order as u32, rec.da_vars as usize);
+    let (order, nv) = (rt.init_order, rt.config.num_vars);
+    let weights = runtime_weights(&rt);
+    let lew = weights.iter().any(|&w| w != 1) as i32;
     if rec.items.len() % per_term != 0 {
         return Err(incompatible());
     }
     let mut out = Vec::with_capacity(rec.items.len() / per_term);
+    if lew == 1 || rec.lew() == 1 {
+        if rec.da_order != order as i32 || rec.da_vars != nv as i32 {
+            bail!(
+                "$$$ ERROR IN READB, DAINI SETUP IS INCOMPATIBLE.\n    DAINI: ORDER, DIMENSION = {order} {nv}\n    BINARY DATA: {} {}",
+                rec.da_order,
+                rec.da_vars
+            );
+        }
+        if rec.lew() != lew {
+            bail!(
+                "$$$ ERROR IN READB, DA WEIGHT IS INCOMPATIBLE.\n    DA WEIGHT: (0: OFF, 1: ON) = {lew}\n    BINARY DATA: {}",
+                rec.lew()
+            );
+        }
+        for (v, &w) in weights.iter().enumerate() {
+            if rec.weight(v) != w as i32 {
+                bail!(
+                    "$$$ ERROR IN READB, DA WEIGHT MISMATCHES.\n    DA WEIGHT ({}) = {w}\n    WEIGHT IN BINARY DATA: {}",
+                    v + 1,
+                    rec.weight(v)
+                );
+            }
+        }
+        let numbering = cosy_numbering(&rt)?;
+        for chunk in rec.items.chunks(per_term) {
+            let idx = usize::try_from(chunk[0].0 - 1)
+                .ok()
+                .and_then(|k| numbering.rosy_index.get(k))
+                .ok_or_else(incompatible)?;
+            out.push((*idx, chunk));
+        }
+        return Ok(out);
+    }
+    let list = cosy_monomials(rec.da_order as u32, rec.da_vars as usize);
     for chunk in rec.items.chunks(per_term) {
         let k = chunk[0].0;
         let exps = usize::try_from(k - 1)
@@ -1167,7 +1154,8 @@ fn da_terms<'a>(
         }
         let m = crate::taylor::Monomial::new(e);
         if m.total_order as u32 <= order {
-            out.push((m, chunk));
+            let idx = *rt.monomial_index.get(&m).ok_or_else(incompatible)?;
+            out.push((idx, chunk));
         }
     }
     Ok(out)
@@ -1183,11 +1171,12 @@ impl RosyFromBinary for crate::taylor::DA {
     fn from_binary(data: &[u8]) -> Result<Self> {
         let rec = CosyRecord::from_bytes(data)?;
         rec.expect(COSY_DA)?;
-        let mut map = rustc_hash::FxHashMap::default();
-        for (m, c) in da_terms(&rec, 1)? {
-            map.insert(m, c[0].1);
-        }
-        Ok(Self::from_coeffs(map))
+        // COSY's READB copies the cells: nothing is truncated at DANOT or
+        // dropped below DAEPS.
+        let cells = da_terms(&rec, 1)?;
+        Ok(Self::from_cells(
+            cells.into_iter().map(|(i, c)| (i, c[0].1)),
+        ))
     }
 }
 
@@ -1206,11 +1195,10 @@ impl RosyFromBinary for crate::taylor::CD {
     fn from_binary(data: &[u8]) -> Result<Self> {
         let rec = CosyRecord::from_bytes(data)?;
         rec.expect(COSY_CD)?;
-        let mut map = rustc_hash::FxHashMap::default();
-        for (m, c) in da_terms(&rec, 2)? {
-            map.insert(m, num_complex::Complex64::new(c[0].1, c[1].1));
-        }
-        Ok(Self::from_coeffs(map))
+        let cells = da_terms(&rec, 2)?;
+        Ok(Self::from_cells(cells.into_iter().map(|(i, c)| {
+            (i, num_complex::Complex64::new(c[0].1, c[1].1))
+        })))
     }
 }
 
@@ -1525,58 +1513,6 @@ mod tests {
         assert!(format!("{err:#}").contains("holds a RE value"), "{err:#}");
         assert!(bool::from_binary(&COSY_RE_1_5).is_err());
         let _ = std::fs::remove_file(&path);
-    }
-
-    /// COSY's monomial numbers, from DAs COSY wrote with every coefficient
-    /// distinct (see `cosy_monomials`).
-    #[test]
-    fn cosy_monomial_numbering() {
-        let m33 = cosy_monomials(3, 3);
-        assert_eq!(m33.len(), 20);
-        for (k, e) in [
-            (1, [0, 0, 0]),
-            (2, [1, 0, 0]),
-            (5, [1, 1, 0]),
-            (13, [0, 1, 1]),
-            (20, [0, 0, 3]),
-        ] {
-            assert_eq!(m33[k - 1], e, "DAINI 3 3, number {k}");
-        }
-        // DAINI 3 2 (finding 37's DACODE order): (0,0) (1,0) (2,0) (3,0) (0,1) ...
-        let m32: Vec<Vec<u8>> = cosy_monomials(3, 2);
-        let want: Vec<Vec<u8>> = [
-            [0, 0],
-            [1, 0],
-            [2, 0],
-            [3, 0],
-            [0, 1],
-            [1, 1],
-            [2, 1],
-            [0, 2],
-            [1, 2],
-            [0, 3],
-        ]
-        .iter()
-        .map(|e| e.to_vec())
-        .collect();
-        assert_eq!(m32, want);
-        // DAINI 3 8: number 11 is x3^2, 12 is x1 x4, 36 is x5.
-        let m38 = cosy_monomials(3, 8);
-        assert_eq!(m38.len(), 165);
-        assert_eq!(m38[10], [0, 0, 2, 0, 0, 0, 0, 0]);
-        assert_eq!(m38[11], [1, 0, 0, 1, 0, 0, 0, 0]);
-        assert_eq!(m38[35], [0, 0, 0, 0, 1, 0, 0, 0]);
-        // DAINI 2 5: number 8 is x1 x3, 19 is x4^2.
-        let m25 = cosy_monomials(2, 5);
-        assert_eq!(m25.len(), 21);
-        assert_eq!(m25[7], [1, 0, 1, 0, 0]);
-        assert_eq!(m25[18], [0, 0, 0, 2, 0]);
-        // Every monomial exactly once.
-        let mut sorted = cosy_monomials(4, 7);
-        assert_eq!(sorted.len(), 330);
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(sorted.len(), 330);
     }
 
     // ---- Checks added after a mutation review of this file -------------
@@ -1937,5 +1873,96 @@ mod tests {
             let out_of_range = da_record(COSY_DA, vec![(21, 1.0)], 3, 3);
             assert!(crate::taylor::DA::from_binary(&out_of_range).is_err());
         });
+    }
+
+    /// Run `f` under DANOTW `weights` and DAINI order/nvars on this thread.
+    fn with_weighted_daini(weights: Vec<u32>, order: u32, nvars: usize, f: impl FnOnce()) {
+        if crate::taylor::config::is_initialized() {
+            crate::taylor::cleanup_taylor();
+        }
+        crate::taylor::set_weight_vector(weights).unwrap();
+        crate::taylor::init_taylor(order, nvars).unwrap();
+        f();
+        crate::taylor::cleanup_taylor();
+    }
+
+    const COSY_W121: &[u8] =
+        include_bytes!("../../../rosy-compiler/tests/constructs/statements/io/cosy_bin/w121.bin");
+
+    /// A DA and a CD that Intel COSY 10.2 wrote under DANOTW (1,2,1),
+    /// DAINI 4 3 (cosy_bin/w121.bin, fx_daio2_wb1.fox): trailer (4, 3, 1)
+    /// and weights 1 2 1. Decoded and encoded again to the same bytes.
+    #[test]
+    #[serial_test::serial]
+    fn cosy_weighted_file_round_trip() {
+        let x_len = 12 + 16 + 8 * 20 + 20 + 20;
+        let (x_bytes, c_bytes) = COSY_W121.split_at(x_len);
+        let rec = CosyRecord::from_bytes(x_bytes).unwrap();
+        assert_eq!((rec.da_order, rec.da_vars, rec.lew()), (4, 3, 1));
+        assert_eq!(rec.da_weights, vec![1, 2, 1]);
+        with_weighted_daini(vec![1, 2, 1], 4, 3, || {
+            let x = crate::taylor::DA::from_binary(x_bytes).unwrap();
+            assert_eq!(x.num_terms(), 8);
+            // x2 has weight 2: one power is stored as exponent 2.
+            assert_eq!(x.get_coeff(&mono(&[0, 2, 0])), 3.0);
+            assert_eq!(x.get_coeff(&mono(&[2, 2, 0])), 11.0);
+            assert_eq!(x.get_coeff(&mono(&[0, 0, 4])), 17.0);
+            assert_eq!(x.to_binary().unwrap(), x_bytes);
+            let c = crate::taylor::CD::from_binary(c_bytes).unwrap();
+            assert_eq!(c.num_terms(), 4);
+            assert_eq!(c.to_binary().unwrap(), c_bytes);
+        });
+        // Explicit weights all 1 are no weights (COSY's LEW 0).
+        with_weighted_daini(vec![1, 1], 2, 2, || {
+            let one = crate::taylor::DA::constant(1.0).to_binary().unwrap();
+            assert_eq!(one, da_record(COSY_DA, vec![(1, 1.0)], 2, 2));
+        });
+    }
+
+    /// COSY's READB checks under weights, with its messages (Intel COSY
+    /// 10.2, probes fx_daio2_we1..we4.fox): the file has weights and the
+    /// program none, or the reverse ("DA WEIGHT IS INCOMPATIBLE"); a weight
+    /// differs ("DA WEIGHT MISMATCHES", DA WEIGHT (2) = 1, in the file 2);
+    /// another DAINI order ("DAINI SETUP IS INCOMPATIBLE", 3 3 against
+    /// 4 3). A trailer with LEW out of 0..1, or LEW disagreeing with the
+    /// weights, is not COSY data.
+    #[test]
+    #[serial_test::serial]
+    fn readb_weight_checks() {
+        let x = &COSY_W121[..12 + 16 + 8 * 20 + 20 + 20];
+        let err = |r: Result<crate::taylor::DA>| format!("{:#}", r.unwrap_err());
+        with_daini(4, 3, || {
+            let e = err(crate::taylor::DA::from_binary(x));
+            assert!(e.contains("DA WEIGHT IS INCOMPATIBLE"), "{e}");
+            assert!(e.contains("= 0\n    BINARY DATA: 1"), "{e}");
+        });
+        with_weighted_daini(vec![1, 1, 2], 4, 3, || {
+            let e = err(crate::taylor::DA::from_binary(x));
+            assert!(e.contains("DA WEIGHT MISMATCHES"), "{e}");
+            assert!(
+                e.contains("DA WEIGHT (2) = 1\n    WEIGHT IN BINARY DATA: 2"),
+                "{e}"
+            );
+        });
+        with_weighted_daini(vec![1, 2, 1], 3, 3, || {
+            let e = err(crate::taylor::DA::from_binary(x));
+            assert!(e.contains("DAINI SETUP IS INCOMPATIBLE"), "{e}");
+            assert!(e.contains("= 3 3\n    BINARY DATA: 4 3"), "{e}");
+        });
+        with_weighted_daini(vec![1, 2, 1], 4, 3, || {
+            let plain = da_record(COSY_DA, vec![(1, 1.0)], 4, 3);
+            let e = err(crate::taylor::DA::from_binary(&plain));
+            assert!(e.contains("DA WEIGHT IS INCOMPATIBLE"), "{e}");
+            assert!(e.contains("= 1\n    BINARY DATA: 0"), "{e}");
+            // The control: the same setup reads.
+            assert!(crate::taylor::DA::from_binary(x).is_ok());
+        });
+        // The LEW word is at byte 8 of the trailer's payload.
+        let lew_at = x.len() - 20 - 12 - 4 + 8;
+        let mut bad = x.to_vec();
+        bad[lew_at] = 2;
+        assert!(CosyRecord::from_bytes(&bad).is_err());
+        bad[lew_at] = 0;
+        assert!(CosyRecord::from_bytes(&bad).is_err());
     }
 }

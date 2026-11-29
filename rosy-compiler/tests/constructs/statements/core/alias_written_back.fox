@@ -16,9 +16,8 @@
   in YO and calls it back), so the resolver must go over the handed-on
   chain more than once (YO 1 G2 G2: H2 = 1+x1, G2 stays 1).
   Expected values: Intel COSY 10.2 run of this program, unchanged (probe
-  fx_aliascap_wb4, Metis, Nov 27 2026), line by line; Rosy prints one
-  leading blank before a real where COSY prints two plus trailing blanks
-  (finding 16), so the layout of the reals is Rosy's. }
+  fx_aliascap_wb4, Metis, Nov 27 2026), line by line (trailing blanks
+  are not compared). }
 BEGIN;
 VARIABLE N 1; VARIABLE D 100; VARIABLE E 100; VARIABLE F 100;
 VARIABLE H 100; VARIABLE K 100; VARIABLE L 100; VARIABLE M 100;
@@ -59,24 +58,24 @@ PD_DE
      1   1.000000000000000       0   0
      2   1.000000000000000       1   1
      ---------------------------------
- 1.000000000000000
+  1.000000000000000
 PD_DD
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       0   0
      2   1.000000000000000       1   1
      ---------------------------------
- 1.000000000000000
+  1.000000000000000
 COPY_AFTER
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       0   0
      2   1.000000000000000       1   1
      ---------------------------------
 PR_FF
- 3.000000000000000
+  3.000000000000000
 P0_TT
- 5.000000000000000
+  5.000000000000000
 H_BEFORE
- 1.000000000000000
+  1.000000000000000
 PN_HH
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       0   0
@@ -107,13 +106,13 @@ FW_J
      1   1.000000000000000       0   0
      2   1.000000000000000       1   1
      ---------------------------------
- 2.000000000000000
+  2.000000000000000
 PD_RR_REAL
- 2.000000000000000
+  2.000000000000000
 YO_H2
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       0   0
      2   1.000000000000000       1   1
      ---------------------------------
 YO_G2
- 1.000000000000000
+  1.000000000000000

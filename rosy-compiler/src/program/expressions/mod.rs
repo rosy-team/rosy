@@ -90,6 +90,7 @@ fn dispatch_builtin_function(
                     name: spelled,
                     paren_groups: vec![args],
                     bracket_indices: Vec::new(),
+                    source: loc.snippet.clone(),
                 },
             }
             .into(),

@@ -64,6 +64,7 @@ impl Transpile for bool {
             serialization: format!("{}", self),
             requested_variables: BTreeSet::new(),
             value_kind: ValueKind::Owned,
+            element: None,
         })
     }
 }

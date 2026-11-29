@@ -42,7 +42,11 @@ impl RosySub<&VE> for &RE {
 impl RosySub<&DA> for &RE {
     type Output = DA;
     fn rosy_sub(self, other: &DA) -> Result<Self::Output> {
-        &DA::constant(*self) - other
+        // COSY's RESDA: the DA plus -r, negated. The constant follows the
+        // DA + real rule (kept above DAEPS), the other terms are copied.
+        let mut result = -other;
+        result.add_constant_in_place(*self);
+        Ok(result)
     }
 }
 

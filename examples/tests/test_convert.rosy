@@ -17,7 +17,7 @@ test_complex := CM(3 & 4);
 WRITE 6 "Real to string: " ST(test_real);
 WRITE 6 "String to string: " ST(test_string);
 WRITE 6 "Boolean to string: " ST(test_bool);
-WRITE 6 "Vector to string: " ST(test_vector);
+WRITE 6 "Vector to string: " test_vector;
 WRITE 6 "Complex to string: " ST(test_complex);
 
 {Test with literals}

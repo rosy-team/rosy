@@ -17,8 +17,8 @@ END;
 
 ======= expect
 TRUE
-FALSE
+ FALSE
 SHOW
-FALSE
-TRUE
-FALSE
+ FALSE
+ TRUE
+ FALSE

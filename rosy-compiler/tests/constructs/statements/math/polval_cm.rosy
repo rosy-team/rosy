@@ -1,0 +1,41 @@
+{
+  POLVAL with complex-number (CM) arguments returns complex numbers, as in
+  COSY (COSY 10.2 POLVAL: the results take the arguments' type, CMCOP for
+  CM). rosy-team/rosy#123 finding 37: Rosy returned CDs (TYPE 9, the value
+  printed as a CD listing), and a typed CM argument array did not compile
+  (E0277). By hand: P1 = 1 + x1 + x1 x2 at (1+2i, 0.5-i) is 2+2i + (0.5+2)
+  = 4.5+2i; P2 = 2x2 - x1^2 is 1-2i - (-3+4i) = 4-6i. Intel COSY 10.2
+  prints these lines for the fox section (probe fx_normal_polcm2.fox, the
+  start of fx_normal_polcm1.fox).
+}
+BEGIN;
+VARIABLE (RE) NM; VARIABLE (DA 2) P; VARIABLE (CM 2) A; VARIABLE (CM 2) R;
+DAINI 3 2 0 NM;
+P(1) := 1 + DA(1) + DA(1)*DA(2);
+P(2) := 2*DA(2) - DA(1)*DA(1);
+A(1) := CM(1&2); A(2) := CM(0.5&(-1));
+POLVAL 1 P 2 A 2 R 2;
+WRITE 6 'R1' R(1) 'R2' R(2);
+WRITE 6 'TYPES' TYPE(R(1)) TYPE(R(2));
+END;
+
+======= expect
+R1
+ (  4.50000000     ,  2.00000000     )
+R2
+ (  4.00000000     , -6.00000000     )
+TYPES
+  4.000000000000000
+  4.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE NM 1; VARIABLE P 400 2; VARIABLE A 100 2; VARIABLE R 100 2; VARIABLE Q 400 2; VARIABLE B 400 2;
+DAINI 3 2 0 NM;
+P(1) := 1 + DA(1) + DA(1)*DA(2);
+P(2) := 2*DA(2) - DA(1)*DA(1);
+A(1) := CM(1&2); A(2) := CM(0.5&(-1));
+POLVAL 1 P 2 A 2 R 2;
+WRITE 6 'R1' R(1) 'R2' R(2);
+WRITE 6 'TYPES' TYPE(R(1)) TYPE(R(2));
+END;

@@ -12,9 +12,9 @@ END;
 
 ======= expect
 TRUE
-FALSE
-FALSE
-FALSE
+ FALSE
+ FALSE
+ FALSE
 
 ======= fox
 BEGIN;

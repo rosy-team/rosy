@@ -1,0 +1,25 @@
+{ ENDPLOOP communication option 1, for every way of splitting the ranks: for each divisor D
+  of NP, D groups of NP/D ranks, all from the same PLOOP statement (so the split must follow
+  the current D). Every rank prefills X(k) = 1000*IP + k (IP = its world rank, 1-based); the
+  body sets X(I) = 100*I + IP, so after the exchange each slot shows where it came from.
+  Slot D+1 is printed too: only a whole-array broadcast (options 1 and 3) may change it.
+  Expected output (*.np<N>.expect): Intel COSY 10.2's output for this program at N ranks
+  (Metis job 270860, Nov 27 2026), identical to Rosy's at every N from 1 to 8. }
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NP 1; VARIABLE IP 1; VARIABLE I 1; VARIABLE K 1; VARIABLE D 1;
+    VARIABLE X 1 64; VARIABLE S 2000;
+    PNPRO NP;
+    PLOOP I 1 NP; IP := I; ENDPLOOP;
+    LOOP D 1 NP;
+        IF NP-D*INT(NP/D)=0;
+            LOOP K 1 64; X(K) := 1000*IP+K; ENDLOOP;
+            PLOOP I 1 D; X(I) := 100*I+IP; ENDPLOOP 1 X;
+            S := 'R'&ST(IP)&' D'&ST(D)&' O1:';
+            LOOP K 1 D+1; S := S&' '&ST(X(K)); ENDLOOP;
+            WRITE 6 S;
+        ENDIF;
+    ENDLOOP;
+ENDPROCEDURE;
+RUN;
+END;

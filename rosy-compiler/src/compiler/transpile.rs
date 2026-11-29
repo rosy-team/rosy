@@ -306,6 +306,38 @@ mod alias_tests {
         assert!(!alias_type_ok(&re, &arr(any, 1)));
     }
 
+    /// An array element as an output is a temporary copy; everything else
+    /// is the variable itself, as before (rosy-team/rosy#123 finding 61).
+    #[test]
+    fn output_places_copy_only_elements() {
+        let out = |ser: &str, value_kind, element: Option<&str>| TranspilationOutput {
+            serialization: ser.to_string(),
+            value_kind,
+            element: element.map(|source| ElementArg {
+                statement: "STCRE".to_string(),
+                source: source.to_string(),
+            }),
+            ..Default::default()
+        };
+        let local = out("X", ValueKind::Owned, None);
+        let shared = out("&X", ValueKind::Ref, None);
+        let arg = out("X", ValueKind::Ref, None);
+        let elem = out("rosy_get(&(Z), I, \"Z\")", ValueKind::Owned, Some("Z(I)"));
+        assert_eq!(local.as_place(), "X");
+        assert_eq!(shared.as_place(), "X");
+        assert_eq!(arg.as_place(), "*X");
+        assert_eq!(local.as_mut_ref(), "&mut X");
+        assert_eq!(arg.as_mut_ref(), "&mut *X");
+        let copy = "rosy_lib::strict::element_copy(rosy_get(&(Z), I, \"Z\"), \"STCRE\", \"Z(I)\")";
+        assert_eq!(elem.as_place(), format!("(*&mut {copy})"));
+        assert_eq!(elem.as_mut_ref(), format!("&mut {copy}"));
+        assert_eq!(elem.as_mut_array_ref(), format!("&mut vec![{copy}]"));
+        assert_eq!(local.as_mut_array_ref(), "&mut X");
+        assert_eq!(arg.as_mut_array_ref(), "&mut *X");
+        // Reading an element is unchanged.
+        assert_eq!(elem.as_value(), "rosy_get(&(Z), I, \"Z\")");
+    }
+
     fn ctx_with(vars: &[(&str, RosyType)]) -> TranspilationInputContext {
         let mut ctx = TranspilationInputContext::default();
         for (name, ty) in vars {
@@ -584,6 +616,9 @@ pub struct TranspilationInputContext {
     /// were known; it checks this set and transpiles its body again (see
     /// [`Self::note_call`]).
     pub called_decls: Rc<RefCell<BTreeSet<String>>>,
+    /// Keyword of the statement being transpiled (`STCRE`, `DAPEE`, ...),
+    /// named in the strict-mode report of [`ElementArg`].
+    pub statement: String,
 }
 
 /// Rust keywords (strict, reserved, and edition-2024 `gen`) plus the
@@ -866,6 +901,35 @@ pub struct TranspilationOutput {
     pub serialization: String,
     pub requested_variables: BTreeSet<String>,
     pub value_kind: ValueKind,
+    /// Set when this is an array element (`Z(2)`): see [`ElementArg`].
+    pub element: Option<ElementArg>,
+}
+
+/// An array element in a statement's argument list.
+///
+/// COSY passes an array element to any procedure as a copy: `STCRE '5' Z(2)`,
+/// `VELGET V 3 Z(I)`, `DAPEE X 1 Z(2)` all leave the element as it was
+/// (rosy-team/rosy#123 finding 61). So when an intrinsic procedure writes
+/// into an element, [`TranspilationOutput::as_mut_ref`] and
+/// [`TranspilationOutput::as_place`] hand it a temporary holding the
+/// element's value, which is dropped afterwards; with `ROSY_STRICT=1` the
+/// program stops there, naming the procedure and the element.
+#[derive(Debug, Clone)]
+pub struct ElementArg {
+    /// The statement's keyword ([`TranspilationInputContext::statement`]).
+    pub statement: String,
+    /// The element as written in the source, e.g. `Z(I+1)`.
+    pub source: String,
+}
+
+impl ElementArg {
+    /// `read` (the element's value) wrapped as the temporary copy.
+    fn copy_of(&self, read: &str) -> String {
+        format!(
+            "rosy_lib::strict::element_copy({read}, {:?}, {:?})",
+            self.statement, self.source
+        )
+    }
 }
 
 impl TranspilationOutput {
@@ -922,14 +986,52 @@ impl TranspilationOutput {
     /// - Owned → &mut expr
     /// - Ref(&X) → &mut X (strip & and add &mut)
     /// - Ref(X) → &mut *X (deref &mut T to get &mut T)
+    /// - An array element → `&mut` a temporary copy of it ([`ElementArg`])
     pub fn as_mut_ref(&self) -> String {
         match self.value_kind {
-            ValueKind::Owned => format!("&mut {}", self.serialization),
+            ValueKind::Owned => match &self.element {
+                Some(element) => format!("&mut {}", element.copy_of(&self.serialization)),
+                None => format!("&mut {}", self.serialization),
+            },
             ValueKind::Ref => {
                 if let Some(inner) = self.serialization.strip_prefix('&') {
                     format!("&mut {}", inner)
                 } else {
                     format!("&mut *{}", self.serialization)
+                }
+            }
+        }
+    }
+
+    /// [`Self::as_mut_ref`] for an argument the procedure fills as an array
+    /// (POLVAL's and CPOLVAL's results): the copy of an element goes in as a
+    /// one-entry array, `&mut vec![copy]`, and is dropped with it.
+    pub fn as_mut_array_ref(&self) -> String {
+        match (&self.element, self.value_kind) {
+            (Some(element), ValueKind::Owned) => {
+                format!("&mut vec![{}]", element.copy_of(&self.serialization))
+            }
+            _ => self.as_mut_ref(),
+        }
+    }
+
+    /// Get this expression as a place a statement assigns to (`P = value;`).
+    /// - Owned → expr (a local variable)
+    /// - Ref(&X) → X
+    /// - Ref(X) → *X (X is `&mut T`)
+    /// - An array element → a temporary copy of it ([`ElementArg`]), so
+    ///   the assignment leaves the element unchanged, as in COSY
+    pub fn as_place(&self) -> String {
+        match self.value_kind {
+            ValueKind::Owned => match &self.element {
+                Some(element) => format!("(*&mut {})", element.copy_of(&self.serialization)),
+                None => self.serialization.clone(),
+            },
+            ValueKind::Ref => {
+                if let Some(inner) = self.serialization.strip_prefix('&') {
+                    inner.to_string()
+                } else {
+                    format!("*{}", self.serialization)
                 }
             }
         }

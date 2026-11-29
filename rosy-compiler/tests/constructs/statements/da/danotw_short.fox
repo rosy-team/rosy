@@ -4,7 +4,7 @@
   "index out of bounds" (monomial.rs:192).
   DANOTW W 1 with W = (2,5) uses only W(1): x1 has weight 2, x2 weight 1.
   Reference: Intel COSY 10.2 prints exactly this (probe fx_da_danotw2.fox;
-  this file is that program, the real in Rosy's layout). By hand:
+  this file is that program). By hand:
   monomials with 2a + b <= 4: 5 + 3 + 1 = 9. F = x1 + x2 + x1x2 + x2^2 +
   x2^3 + x1^3 keeps x2 (order 1), x1 and x2^2 (2), x1x2 and x2^3 (3); x1^3
   has order 6. dF/dx2 = 1 + 2x2 + x1 + 3x2^2, dF/dx1 = 1 + x2.
@@ -23,7 +23,7 @@ END;
 
 ======= expect
 NM
- 9.000000000000000
+  9.000000000000000
 F
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       1   0 1

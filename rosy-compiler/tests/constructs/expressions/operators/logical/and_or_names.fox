@@ -3,8 +3,8 @@
   arguments, and AND/OR work as variables, procedure arguments and in IF.
   Rosy syntax keeps them as operators (and_or_args.rosy).
   Expected values: Intel COSY 10.2 on Metis, this program (fox section).
-  Layout is Rosy's (COSY adds a leading blank); values checked line by
-  line. }
+  The expect section is COSY's output line for line (trailing blanks
+  aside). }
 BEGIN;
 VARIABLE OR 1; VARIABLE AND 1; VARIABLE P 1; VARIABLE Q 1; VARIABLE ORX 1;
 VARIABLE ANDV 1 3; VARIABLE I 1;
@@ -23,25 +23,25 @@ END;
 
 ======= expect
 TRUE
-FALSE
-TRUE
+ FALSE
+ TRUE
 and
- 5.000000000000000
- 6.000000000000000
- 10.00000000000000
+  5.000000000000000
+  6.000000000000000
+  10.00000000000000
 SHOW
-TRUE
-FALSE
-TRUE
+ TRUE
+ FALSE
+ TRUE
 SHOW
- 5.000000000000000
- 3.000000000000000
- 5.000000000000000
+  5.000000000000000
+  3.000000000000000
+  5.000000000000000
 OR2
- 15.00000000000000
+  15.00000000000000
 no
- 15.00000000000000
- 7.000000000000000
+  15.00000000000000
+  7.000000000000000
 
 ======= fox
 BEGIN;

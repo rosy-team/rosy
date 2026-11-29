@@ -5,10 +5,10 @@ BEGIN;
     VARIABLE (DA) dar;
     da := 4.0 + DA(1);
     dar := ISRT(da);
-    WRITE 6 ST(dar);
+    WRITE 6 dar;
 
     { ISRT3 of DA: (4 + x1)^(-3/2) }
     dar := ISRT3(da);
-    WRITE 6 ST(dar);
+    WRITE 6 dar;
 
 END;

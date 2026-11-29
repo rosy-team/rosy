@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
 
-use super::config::{MULT_INVALID, TaylorRuntime, get_runtime};
+use super::config::{CopyParams, MULT_INVALID, TaylorRuntime, copy_hot, copy_params, get_runtime};
 use super::{MAX_VARS, Monomial};
 
 /// Was a SCRLEN reservation for each operator result, released before the
@@ -46,6 +46,45 @@ pub trait DACoefficient:
     fn from_usize(n: usize) -> Self;
     fn abs(&self) -> f64;
 
+    /// The size COSY compares with DAEPS: `|c|` for a DA coefficient,
+    /// `|re| + |im|` for a CD one (mpi_dafox.f CDPAC, CDACD, CDMCM).
+    fn cosy_size(&self) -> f64;
+
+    /// Whether an operation's result keeps this coefficient. COSY skips a
+    /// term only when its size is below DAEPS (`IF(ABS(C).LT.EPS)` in DAPAC,
+    /// DAADA, DAMRE, DADRE, DACOP...), so a coefficient exactly at DAEPS
+    /// stays. An exact zero is never stored (COSY stores it only under
+    /// `DAEPS 0`).
+    #[inline(always)]
+    fn kept(&self, eps: f64) -> bool {
+        let a = self.cosy_size();
+        !(a < eps) && a != 0.0
+    }
+
+    /// True for DA coefficients, false for CD ones. COSY's copy of a DA
+    /// (DACOP, on every assignment and array lookup) drops terms below
+    /// DAEPS; its copy of a CD (CDCOP) only cuts the order.
+    const REAL: bool;
+
+    /// Whether COSY's copy leaves the coefficient array `c` (all `n` of a
+    /// series, zero outside its term list) unchanged: zero from `limit` on
+    /// (no term above DANOT) and, for a DA, no nonzero entry below `eps`.
+    /// One branch-free pass ([`DA::cosy_clean`]).
+    #[inline]
+    fn copy_clean_dense(c: &[Self], limit: usize, eps: f64) -> bool {
+        let (head, tail) = c.split_at(limit);
+        let mut bad = false;
+        for x in tail {
+            bad |= x.cosy_size() != 0.0;
+        }
+        if Self::REAL {
+            for x in head {
+                let a = x.cosy_size();
+                bad |= (a < eps) & (a != 0.0);
+            }
+        }
+        !bad
+    }
     /// Get a zeroed Vec from the thread-local free list, or allocate fresh.
     fn pool_alloc(n: usize) -> Vec<Self>;
     /// Return a Vec to the thread-local free list for reuse.
@@ -222,6 +261,33 @@ impl DACoefficient for f64 {
     fn abs(&self) -> f64 {
         f64::abs(*self)
     }
+    #[inline(always)]
+    fn cosy_size(&self) -> f64 {
+        f64::abs(*self)
+    }
+    const REAL: bool = true;
+    #[inline]
+    fn copy_clean_dense(c: &[Self], limit: usize, eps: f64) -> bool {
+        // On the bits: |x| is the bits without the sign, and for |x| and a
+        // positive eps (not NaN) the integer order is the size order. A
+        // NaN coefficient is kept, as COSY's `.LT.` test keeps it.
+        let (head, tail) = c.split_at(limit);
+        const MAG: u64 = !(1u64 << 63);
+        let mut nz = 0u64;
+        for x in tail {
+            nz |= x.to_bits() & MAG;
+        }
+        if !(eps > 0.0) {
+            return nz == 0;
+        }
+        let e = eps.to_bits();
+        let mut bad = 0u64;
+        for x in head {
+            let a = x.to_bits() & MAG;
+            bad |= ((a != 0) & (a < e)) as u64;
+        }
+        nz == 0 && bad == 0
+    }
 
     #[inline]
     fn pool_alloc(n: usize) -> Vec<Self> {
@@ -276,6 +342,11 @@ impl DACoefficient for Complex64 {
     fn abs(&self) -> f64 {
         self.norm()
     }
+    #[inline(always)]
+    fn cosy_size(&self) -> f64 {
+        self.re.abs() + self.im.abs()
+    }
+    const REAL: bool = false;
 
     fn pool_alloc(n: usize) -> Vec<Self> {
         C64_POOL.with(|pool| {
@@ -431,7 +502,7 @@ impl<T: DACoefficient> DA<T> {
         let rt = get_runtime().expect("Taylor system not initialized");
         let epsilon = rt.config.epsilon;
         let (mut coeffs, mut nonzero) = T::pool_alloc_da(rt.num_monomials, 1);
-        if value.abs() > epsilon {
+        if value.cosy_size() > epsilon {
             coeffs[0] = value;
             nonzero.push(0);
         }
@@ -534,6 +605,30 @@ impl<T: DACoefficient> DA<T> {
         Self { coeffs, nonzero }
     }
 
+    /// A DA holding exactly the given terms (Rosy monomial index,
+    /// coefficient), as COSY's READM and READB copy memory cells: no
+    /// truncation at the DANOT order and no DAEPS filter. A zero
+    /// coefficient stores nothing (a Rosy DA keeps only nonzero terms);
+    /// a repeated index adds up.
+    pub fn from_cells(cells: impl IntoIterator<Item = (u32, T)>) -> Self {
+        // May hold terms above DANOT or below DAEPS: COSY's copy checks
+        // every series from now on ([`DA::cosy_clean`]).
+        super::config::note_raw_series();
+        let n = get_runtime()
+            .expect("Taylor system not initialized")
+            .num_monomials;
+        let mut coeffs = T::pool_alloc(n);
+        let mut nonzero = Vec::new();
+        for (i, c) in cells {
+            coeffs[i as usize] = coeffs[i as usize] + c;
+            nonzero.push(i);
+        }
+        nonzero.sort_unstable();
+        nonzero.dedup();
+        nonzero.retain(|&i| coeffs[i as usize].abs() != 0.0);
+        Self { coeffs, nonzero }
+    }
+
     pub fn coeffs_entries<'a>(
         &'a self,
         rt: &'a TaylorRuntime,
@@ -554,9 +649,12 @@ impl<T: DACoefficient> DA<T> {
     /// O(1) amortized. Used by Horner's method.
     pub fn add_constant_in_place(&mut self, value: T) {
         let epsilon = get_runtime().map(|rt| rt.config.epsilon).unwrap_or(1e-15);
-        let was_nz = self.coeffs[0].abs() > epsilon;
+        // COSY's DAARE / CDACM keep the new constant only when its size is
+        // above DAEPS (`.GT.EPS`, unlike the other terms' `.LT.EPS` test):
+        // a constant exactly at DAEPS goes. The other terms stay as they are.
+        let was_nz = self.coeffs[0].cosy_size() > epsilon;
         self.coeffs[0] = self.coeffs[0] + value;
-        let is_nz = self.coeffs[0].abs() > epsilon;
+        let is_nz = self.coeffs[0].cosy_size() > epsilon;
 
         if is_nz {
             let mut seen_constant = false;
@@ -601,114 +699,301 @@ impl<T: DACoefficient> DA<T> {
 }
 
 // ============================================================================
+// COSY's copy (DACOP / CDCOP)
+// ============================================================================
+
+impl<T: DACoefficient> DA<T> {
+    /// COSY's copy of a DA or CD: DACOP / CDCOP in mpi_dafox.f. Every
+    /// assignment (`Y := X`, `A(I) := X`), every array lookup (`A(I)` read
+    /// anywhere) and every expression passed to a procedure goes through
+    /// it. It drops the terms above the momentary DANOT order and, for a
+    /// DA (not a CD), the coefficients below DAEPS (`IF(ABS(C).LT.EPS)`;
+    /// one exactly at DAEPS stays). So a series computed before DANOT was
+    /// lowered or DAEPS raised loses those terms when it is copied. The
+    /// arithmetic in between does not copy: `(X+0)%1` still sees X's terms
+    /// above DANOT (rosy-team/rosy#123, the DACOP finding).
+    #[inline(always)]
+    pub fn cosy_cut(&mut self) {
+        if !self.cosy_clean() {
+            self.cosy_cut_slow();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn cosy_cut_slow(&mut self) {
+        let Ok(rt) = get_runtime() else { return };
+        let max_order = rt.config.max_order;
+        let orders = &rt.monomial_orders[..];
+        let eps = rt.config.epsilon;
+        let coeffs = &mut self.coeffs;
+        self.nonzero.retain(|&i| {
+            let iu = i as usize;
+            if orders[iu] as u32 <= max_order && (!T::REAL || coeffs[iu].kept(eps)) {
+                true
+            } else {
+                coeffs[iu] = T::zero();
+                false
+            }
+        });
+    }
+
+    /// Whether [`DA::cosy_cut`] would leave `self` unchanged. This runs on
+    /// every assignment and array read of a series, so it costs one
+    /// thread-local read ([`copy_params`]) when no series can be unclean:
+    /// a term above DANOT needs DANOT lowered since DAINI, a coefficient
+    /// below DAEPS needs DAEPS raised, and otherwise only a series read
+    /// from memory or a file can have either ([`super::config::note_raw_series`]).
+    /// When one can, the check is one branch-free pass over the
+    /// coefficients (the order as an index bound: the monomials are graded).
+    #[inline(always)]
+    pub fn cosy_clean(&self) -> bool {
+        let hot = copy_hot();
+        let check_eps = T::REAL && hot & 2 != 0;
+        if hot & 1 == 0 && !check_eps {
+            return true;
+        }
+        let n = self.coeffs.len();
+        if n as u64 != (hot >> 2) & ((1 << 31) - 1) {
+            // Not this runtime's size (or too large to pack): full check.
+            return self.cosy_clean_slow();
+        }
+        let limit = (hot >> 33) as usize;
+        if !check_eps && limit <= n {
+            // Only the order can be off (the common case after DANOT was
+            // lowered): every entry from `limit` on must be zero.
+            return self.coeffs[limit..]
+                .iter()
+                .fold(true, |ok, c| ok & (c.cosy_size() == 0.0));
+        }
+        self.cosy_clean_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn cosy_clean_slow(&self) -> bool {
+        let Some(p) = copy_params() else {
+            return true;
+        };
+        if self.coeffs.len() != p.num_monomials {
+            return true;
+        }
+        self.cosy_clean_scan(&p, T::REAL && p.check_eps)
+    }
+
+    #[inline(never)]
+    fn cosy_clean_scan(&self, p: &CopyParams, check_eps: bool) -> bool {
+        if p.order_limit == usize::MAX {
+            return self.cosy_clean_by_table();
+        }
+        let n = self.coeffs.len();
+        let limit = if p.check_order {
+            p.order_limit.min(n)
+        } else {
+            n
+        };
+        let k = self.nonzero.len();
+        if n <= 64 || n <= 4 * k {
+            // Small or dense: one branch-free pass over the coefficients.
+            let eps = if check_eps { p.epsilon } else { 0.0 };
+            return T::copy_clean_dense(&self.coeffs, limit, eps);
+        }
+        if check_eps {
+            let eps = p.epsilon;
+            self.nonzero
+                .iter()
+                .all(|&i| (i as usize) < limit && self.coeffs[i as usize].kept(eps))
+        } else {
+            self.nonzero.iter().all(|&i| (i as usize) < limit)
+        }
+    }
+
+    /// [`DA::cosy_clean`] looking up each term's order (an ungraded list).
+    #[cold]
+    fn cosy_clean_by_table(&self) -> bool {
+        let Ok(rt) = get_runtime() else { return true };
+        let max_order = rt.config.max_order;
+        let orders = &rt.monomial_orders[..];
+        let eps = rt.config.epsilon;
+        self.nonzero.iter().all(|&i| {
+            let iu = i as usize;
+            orders[iu] as u32 <= max_order && (!T::REAL || self.coeffs[iu].kept(eps))
+        })
+    }
+
+    /// `self` after [`DA::cosy_cut`], by value.
+    #[inline]
+    pub fn cosy_cut_owned(mut self) -> Self {
+        self.cosy_cut();
+        self
+    }
+
+    /// COSY's copy of `self` ([`DA::cosy_cut`]) as a new value.
+    #[inline(never)]
+    pub fn cosy_copied(&self) -> Self {
+        let Ok(rt) = get_runtime() else {
+            return self.clone();
+        };
+        let n = self.coeffs.len();
+        if n != rt.num_monomials {
+            return self.clone();
+        }
+        let max_order = rt.config.max_order;
+        let orders = &rt.monomial_orders[..];
+        let eps = rt.config.epsilon;
+        let (mut coeffs, mut nonzero) = T::pool_alloc_da(n, self.nonzero.len());
+        for &i in &self.nonzero {
+            let iu = i as usize;
+            if orders[iu] as u32 <= max_order && (!T::REAL || self.coeffs[iu].kept(eps)) {
+                coeffs[i as usize] = self.coeffs[i as usize];
+                nonzero.push(i);
+            }
+        }
+        Self { coeffs, nonzero }
+    }
+}
+
+// ============================================================================
 // Addition: O(K_self + K_rhs), pool-allocated result
 // ============================================================================
+
+/// `a + b` (or `a - b` with `SUB`) as COSY's DAADA / DASDA (and CDACD /
+/// CDSCD) do it: where both sides have a term, the sum is kept unless it is
+/// below DAEPS (one exactly at DAEPS stays); a term only one side has is
+/// copied as it is. There is no DANOT cut here: a term above the momentary
+/// order (from a series computed before DANOT was lowered) survives until
+/// the result is copied ([`DA::cosy_cut`]), so `(X+T-T)%1` still sees it.
+/// Terms come out in the order of `a`'s, then `b`'s new ones.
+fn cosy_add_sub<T: DACoefficient, const SUB: bool>(a: &DA<T>, b: &DA<T>) -> Result<DA<T>> {
+    let rt = get_runtime()?;
+    let n = rt.num_monomials;
+    let epsilon = rt.config.epsilon;
+    let combine = |x: T, y: T| if SUB { x - y } else { x + y };
+    let other = |y: T| if SUB { -y } else { y };
+
+    let _scratch = account_result_temp(n);
+    // Same term list on both sides (full series meeting full series, as in
+    // PHAD's Simo loop): every term is matched, so skip the bitsets.
+    if a.nonzero == b.nonzero && a.coeffs.len() == n && b.coeffs.len() == n {
+        let (mut coeffs, mut nonzero) = T::pool_alloc_da(n, a.nonzero.len());
+        for &i in &a.nonzero {
+            let iu = i as usize;
+            let c = combine(a.coeffs[iu], b.coeffs[iu]);
+            if c.kept(epsilon) {
+                coeffs[iu] = c;
+                nonzero.push(i);
+            }
+        }
+        return Ok(DA { coeffs, nonzero });
+    }
+    let words = n.div_ceil(64);
+    let mut a_set = bitset_pool_alloc(words);
+    let mut both = bitset_pool_alloc(words);
+
+    let (mut coeffs, mut nonzero) = T::pool_alloc_da(n, (a.nonzero.len() + b.nonzero.len()).min(n));
+    for &i in &a.nonzero {
+        let iu = i as usize;
+        coeffs[iu] = a.coeffs[iu];
+        a_set[iu / 64] |= 1u64 << (iu % 64);
+    }
+    for &j in &b.nonzero {
+        let ju = j as usize;
+        let bit = 1u64 << (ju % 64);
+        if a_set[ju / 64] & bit != 0 {
+            coeffs[ju] = combine(coeffs[ju], b.coeffs[ju]);
+            both[ju / 64] |= bit;
+        } else {
+            coeffs[ju] = other(b.coeffs[ju]);
+        }
+    }
+
+    let mut listed = bitset_pool_alloc(words);
+    for &i in &a.nonzero {
+        let iu = i as usize;
+        let bit = 1u64 << (iu % 64);
+        if listed[iu / 64] & bit != 0 {
+            continue;
+        }
+        listed[iu / 64] |= bit;
+        if both[iu / 64] & bit != 0 && !coeffs[iu].kept(epsilon) {
+            coeffs[iu] = T::zero();
+        } else {
+            nonzero.push(i);
+        }
+    }
+    for &j in &b.nonzero {
+        let ju = j as usize;
+        let bit = 1u64 << (ju % 64);
+        if (a_set[ju / 64] | listed[ju / 64]) & bit == 0 {
+            listed[ju / 64] |= bit;
+            nonzero.push(j);
+        }
+    }
+
+    bitset_pool_return(listed);
+    bitset_pool_return(a_set);
+    bitset_pool_return(both);
+    Ok(DA { coeffs, nonzero })
+}
 
 impl<T: DACoefficient> Add<&DA<T>> for &DA<T> {
     type Output = Result<DA<T>>;
 
+    #[inline]
     fn add(self, rhs: &DA<T>) -> Self::Output {
-        let rt = get_runtime()?;
-        let n = rt.num_monomials;
-        let epsilon = rt.config.epsilon;
-        let max_order = rt.config.max_order as u8;
-        let orders = &rt.monomial_orders;
-
-        let _scratch = account_result_temp(n);
-        // Same term list on both sides (full series meeting full series, as in
-        // PHAD's Simo loop): the general path's result is exactly these terms
-        // in this order, so skip the bitsets and the merge.
-        if self.nonzero == rhs.nonzero && self.coeffs.len() == n && rhs.coeffs.len() == n {
-            let (mut coeffs, mut nonzero) = T::pool_alloc_da(n, self.nonzero.len());
-            for &i in &self.nonzero {
-                let iu = i as usize;
-                if orders[iu] <= max_order {
-                    let c = self.coeffs[iu] + rhs.coeffs[iu];
-                    if c.abs() > epsilon {
-                        coeffs[iu] = c;
-                        nonzero.push(i);
-                    }
-                }
-            }
-            return Ok(DA { coeffs, nonzero });
-        }
-        let words = (n + 63) / 64;
-        let mut self_set = bitset_pool_alloc(words);
-
-        let (mut coeffs, mut nonzero) =
-            T::pool_alloc_da(n, (self.nonzero.len() + rhs.nonzero.len()).min(n));
-        for &i in &self.nonzero {
-            let iu = i as usize;
-            if orders[iu] <= max_order {
-                coeffs[iu] = self.coeffs[iu];
-                self_set[iu / 64] |= 1u64 << (iu % 64);
-            }
-        }
-
-        for &j in &rhs.nonzero {
-            let ju = j as usize;
-            if orders[ju] <= max_order {
-                coeffs[ju] = coeffs[ju] + rhs.coeffs[ju];
-            }
-        }
-
-        let mut result_set = bitset_pool_alloc(words);
-        for &i in &self.nonzero {
-            let iu = i as usize;
-            if orders[iu] <= max_order && coeffs[iu].abs() > epsilon {
-                if result_set[iu / 64] & (1u64 << (iu % 64)) == 0 {
-                    nonzero.push(i);
-                    result_set[iu / 64] |= 1u64 << (iu % 64);
-                }
-            } else {
-                coeffs[iu] = T::zero();
-            }
-        }
-        for &j in &rhs.nonzero {
-            let ju = j as usize;
-            if self_set[ju / 64] & (1u64 << (ju % 64)) == 0 {
-                if orders[ju] <= max_order && coeffs[ju].abs() > epsilon {
-                    if result_set[ju / 64] & (1u64 << (ju % 64)) == 0 {
-                        nonzero.push(j);
-                        result_set[ju / 64] |= 1u64 << (ju % 64);
-                    }
-                } else {
-                    coeffs[ju] = T::zero();
-                }
-            }
-        }
-
-        bitset_pool_return(self_set);
-        bitset_pool_return(result_set);
-        Ok(DA { coeffs, nonzero })
+        cosy_add_sub::<T, false>(self, rhs)
     }
 }
 
 impl<T: DACoefficient> DA<T> {
-    /// `self := self + rhs` in place. Same truncation, cutoff, and term
-    /// order as `&self + rhs` (self's terms first, then rhs's new ones), so
-    /// the result is bit-identical; it skips the new result buffer, the copy
-    /// of self, and dropping the old value. PHAD's SIMO loop runs
-    /// `PHI(I) := PHI(I) + ...` and `OUTPUT(1) := OUTPUT(1) + ...` per pair.
+    /// `self := self + rhs` in place, for `X := X + Y`: COSY's sum
+    /// ([`cosy_add_sub`]) followed by the copy into X ([`DA::cosy_cut`]),
+    /// with the same result and term order as `&self + rhs` copied; it skips
+    /// the new result buffer, the copy of self, and dropping the old value.
+    /// PHAD's SIMO loop runs `PHI(I) := PHI(I) + ...` and
+    /// `OUTPUT(1) := OUTPUT(1) + ...` per pair.
     pub fn add_assign_exact(&mut self, rhs: &DA<T>) -> Result<()> {
+        self.add_assign_cosy(rhs, false)
+    }
+
+    /// [`DA::add_assign_exact`] for an array element, `A(I) := A(I) + Y`:
+    /// COSY reads `A(I)` through its copy first, so a DA coefficient of
+    /// `A(I)` below DAEPS takes no part in the sum.
+    pub fn add_assign_element(&mut self, rhs: &DA<T>) -> Result<()> {
+        self.add_assign_cosy(rhs, true)
+    }
+
+    fn add_assign_cosy(&mut self, rhs: &DA<T>, lookup: bool) -> Result<()> {
         let rt = get_runtime()?;
         let n = rt.num_monomials;
         if self.coeffs.len() != n || rhs.coeffs.len() != n {
-            *self = (&*self + rhs)?;
+            let lhs = if lookup {
+                self.cosy_copied()
+            } else {
+                self.clone()
+            };
+            *self = (&lhs + rhs)?.cosy_cut_owned();
             return Ok(());
         }
         let epsilon = rt.config.epsilon;
-        let max_order = rt.config.max_order as u8;
-        let orders = &rt.monomial_orders;
+        let max_order = rt.config.max_order;
+        let orders = &rt.monomial_orders[..];
+        let lookup = lookup && T::REAL;
         // Same term list on both sides: update those terms in place, keeping
-        // their order and dropping the ones that fall to the cutoff.
+        // their order and dropping the ones the copy drops.
         if self.nonzero == rhs.nonzero {
             let coeffs = &mut self.coeffs;
             self.nonzero.retain(|&i| {
                 let iu = i as usize;
-                if orders[iu] <= max_order {
-                    let c = coeffs[iu] + rhs.coeffs[iu];
-                    if c.abs() > epsilon {
+                if orders[iu] as u32 <= max_order {
+                    let s = coeffs[iu];
+                    let s = if lookup && !s.kept(epsilon) {
+                        T::zero()
+                    } else {
+                        s
+                    };
+                    let c = s + rhs.coeffs[iu];
+                    if c.kept(epsilon) {
                         coeffs[iu] = c;
                         return true;
                     }
@@ -720,44 +1005,64 @@ impl<T: DACoefficient> DA<T> {
         }
         let words = n.div_ceil(64);
 
+        // Drop self's terms above DANOT (and, for an element, below DAEPS)
+        // now; mark the rest.
         let mut self_set = bitset_pool_alloc(words);
         for &i in &self.nonzero {
             let iu = i as usize;
-            if orders[iu] <= max_order {
+            if orders[iu] as u32 <= max_order && !(lookup && !self.coeffs[iu].kept(epsilon)) {
                 self_set[iu / 64] |= 1u64 << (iu % 64);
             } else {
                 self.coeffs[iu] = T::zero();
             }
         }
+        let mut both = bitset_pool_alloc(words);
         for &j in &rhs.nonzero {
             let ju = j as usize;
-            if orders[ju] <= max_order {
+            if orders[ju] as u32 <= max_order {
+                let bit = 1u64 << (ju % 64);
+                if self_set[ju / 64] & bit != 0 {
+                    both[ju / 64] |= bit;
+                }
                 self.coeffs[ju] = self.coeffs[ju] + rhs.coeffs[ju];
             }
         }
 
+        // A matched sum is kept unless below DAEPS (DAADA); an unmatched DA
+        // term unless below DAEPS (the copy; a CD's copy keeps it).
+        let keep = |c: T, matched: bool| {
+            if matched || T::REAL {
+                c.kept(epsilon)
+            } else {
+                c != T::zero()
+            }
+        };
         let old = std::mem::take(&mut self.nonzero);
         let mut nonzero = nz_alloc((old.len() + rhs.nonzero.len()).min(n));
-        let mut result_set = bitset_pool_alloc(words);
+        let mut listed = bitset_pool_alloc(words);
         for &i in &old {
             let iu = i as usize;
-            if orders[iu] <= max_order && self.coeffs[iu].abs() > epsilon {
-                if result_set[iu / 64] & (1u64 << (iu % 64)) == 0 {
-                    nonzero.push(i);
-                    result_set[iu / 64] |= 1u64 << (iu % 64);
-                }
-            } else {
+            let bit = 1u64 << (iu % 64);
+            if self_set[iu / 64] & bit == 0 {
+                continue;
+            }
+            if listed[iu / 64] & bit == 0 && keep(self.coeffs[iu], both[iu / 64] & bit != 0) {
+                nonzero.push(i);
+                listed[iu / 64] |= bit;
+            } else if listed[iu / 64] & bit == 0 {
                 self.coeffs[iu] = T::zero();
             }
         }
         for &j in &rhs.nonzero {
             let ju = j as usize;
-            if self_set[ju / 64] & (1u64 << (ju % 64)) == 0 {
-                if orders[ju] <= max_order && self.coeffs[ju].abs() > epsilon {
-                    if result_set[ju / 64] & (1u64 << (ju % 64)) == 0 {
-                        nonzero.push(j);
-                        result_set[ju / 64] |= 1u64 << (ju % 64);
-                    }
+            let bit = 1u64 << (ju % 64);
+            if self_set[ju / 64] & bit != 0 || orders[ju] as u32 > max_order {
+                continue;
+            }
+            if listed[ju / 64] & bit == 0 {
+                if keep(self.coeffs[ju], false) {
+                    nonzero.push(j);
+                    listed[ju / 64] |= bit;
                 } else {
                     self.coeffs[ju] = T::zero();
                 }
@@ -765,7 +1070,8 @@ impl<T: DACoefficient> DA<T> {
         }
         nz_return(old);
         bitset_pool_return(self_set);
-        bitset_pool_return(result_set);
+        bitset_pool_return(both);
+        bitset_pool_return(listed);
         self.nonzero = nonzero;
         Ok(())
     }
@@ -838,80 +1144,9 @@ impl<T: DACoefficient> Neg for &DA<T> {
 impl<T: DACoefficient> Sub<&DA<T>> for &DA<T> {
     type Output = Result<DA<T>>;
 
+    #[inline]
     fn sub(self, rhs: &DA<T>) -> Self::Output {
-        let rt = get_runtime()?;
-        let n = rt.num_monomials;
-        let epsilon = rt.config.epsilon;
-        let max_order = rt.config.max_order as u8;
-        let orders = &rt.monomial_orders;
-
-        let _scratch = account_result_temp(n);
-        // Same term list on both sides (full series meeting full series, as in
-        // PHAD's Simo loop): the general path's result is exactly these terms
-        // in this order, so skip the bitsets and the merge.
-        if self.nonzero == rhs.nonzero && self.coeffs.len() == n && rhs.coeffs.len() == n {
-            let (mut coeffs, mut nonzero) = T::pool_alloc_da(n, self.nonzero.len());
-            for &i in &self.nonzero {
-                let iu = i as usize;
-                if orders[iu] <= max_order {
-                    let c = self.coeffs[iu] - rhs.coeffs[iu];
-                    if c.abs() > epsilon {
-                        coeffs[iu] = c;
-                        nonzero.push(i);
-                    }
-                }
-            }
-            return Ok(DA { coeffs, nonzero });
-        }
-        let words = (n + 63) / 64;
-        let mut self_set = bitset_pool_alloc(words);
-
-        let (mut coeffs, mut nonzero) =
-            T::pool_alloc_da(n, (self.nonzero.len() + rhs.nonzero.len()).min(n));
-        for &i in &self.nonzero {
-            let iu = i as usize;
-            if orders[iu] <= max_order {
-                coeffs[iu] = self.coeffs[iu];
-                self_set[iu / 64] |= 1u64 << (iu % 64);
-            }
-        }
-
-        for &j in &rhs.nonzero {
-            let ju = j as usize;
-            if orders[ju] <= max_order {
-                coeffs[ju] = coeffs[ju] - rhs.coeffs[ju];
-            }
-        }
-
-        let mut result_set = bitset_pool_alloc(words);
-        for &i in &self.nonzero {
-            let iu = i as usize;
-            if orders[iu] <= max_order && coeffs[iu].abs() > epsilon {
-                if result_set[iu / 64] & (1u64 << (iu % 64)) == 0 {
-                    nonzero.push(i);
-                    result_set[iu / 64] |= 1u64 << (iu % 64);
-                }
-            } else {
-                coeffs[iu] = T::zero();
-            }
-        }
-        for &j in &rhs.nonzero {
-            let ju = j as usize;
-            if self_set[ju / 64] & (1u64 << (ju % 64)) == 0 {
-                if orders[ju] <= max_order && coeffs[ju].abs() > epsilon {
-                    if result_set[ju / 64] & (1u64 << (ju % 64)) == 0 {
-                        nonzero.push(j);
-                        result_set[ju / 64] |= 1u64 << (ju % 64);
-                    }
-                } else {
-                    coeffs[ju] = T::zero();
-                }
-            }
-        }
-
-        bitset_pool_return(self_set);
-        bitset_pool_return(result_set);
-        Ok(DA { coeffs, nonzero })
+        cosy_add_sub::<T, true>(self, rhs)
     }
 }
 
@@ -1075,7 +1310,7 @@ pub(crate) fn multiply_truncated_into<T: DACoefficient>(
             let bit = word.trailing_zeros() as usize;
             let idx = word_idx * 64 + bit;
             if idx < n {
-                if out[idx].abs() > epsilon {
+                if out[idx].kept(epsilon) {
                     out_nz.push(idx as u32);
                 } else {
                     out[idx] = T::zero();
@@ -1176,7 +1411,7 @@ impl<T: DACoefficient> Mul<&DA<T>> for &DA<T> {
                 g += 1;
             }
             for (idx, c) in result.iter_mut().enumerate() {
-                if c.abs() > epsilon {
+                if c.kept(epsilon) {
                     nonzero.push(idx as u32);
                 } else {
                     *c = T::zero();
@@ -1232,7 +1467,7 @@ impl<T: DACoefficient> Mul<&DA<T>> for &DA<T> {
                 let bit = word.trailing_zeros() as usize;
                 let idx = word_idx * 64 + bit;
                 if idx < n {
-                    if result[idx].abs() > epsilon {
+                    if result[idx].kept(epsilon) {
                         nonzero.push(idx as u32);
                     } else {
                         result[idx] = T::zero();
@@ -1284,16 +1519,16 @@ impl<T: DACoefficient> Mul<T> for DA<T> {
 impl<T: DACoefficient> Mul<T> for &DA<T> {
     type Output = Result<DA<T>>;
     fn mul(self, rhs: T) -> Self::Output {
+        // COSY's DAMRE / CDMCM: each product is kept unless below DAEPS, and
+        // nothing is cut by order (a series computed before DANOT was
+        // lowered keeps its higher terms until it is copied).
         let rt = get_runtime()?;
         let epsilon = rt.config.epsilon;
-        if rhs.abs() <= epsilon {
-            return Ok(DA::zero());
-        }
         let _scratch = account_result_temp(rt.num_monomials);
         let (mut coeffs, mut nonzero) = T::pool_alloc_da(rt.num_monomials, self.nonzero.len());
         for &i in &self.nonzero {
             let scaled = self.coeffs[i as usize] * rhs;
-            if scaled.abs() > epsilon {
+            if scaled.kept(epsilon) {
                 coeffs[i as usize] = scaled;
                 nonzero.push(i);
             }
@@ -1369,7 +1604,7 @@ impl<T: DACoefficient> Div<&DA<T>> for &DA<T> {
                     }
                 }
                 let q_m = (self.coeffs[k] - sum) * g0_inv;
-                if q_m.abs() > epsilon {
+                if q_m.kept(epsilon) {
                     result[k] = q_m;
                     nonzero.push(k as u32);
                 }
@@ -1394,7 +1629,7 @@ impl<T: DACoefficient> Div<&DA<T>> for &DA<T> {
                     }
                 }
                 let q_m = (self.coeffs[m_idx] - sum) * g0_inv;
-                if q_m.abs() > epsilon {
+                if q_m.kept(epsilon) {
                     result[m_idx] = q_m;
                     nonzero.push(m_idx as u32);
                 }
@@ -1434,7 +1669,7 @@ impl<T: DACoefficient> Div<&DA<T>> for &DA<T> {
             }
 
             let q_m = (f_m - sum) * g0_inv;
-            if q_m.abs() > epsilon {
+            if q_m.kept(epsilon) {
                 result[m_idx] = q_m;
                 nonzero.push(m_idx as u32);
             }
@@ -1479,16 +1714,22 @@ impl<T: DACoefficient> Div<T> for &DA<T> {
         if da_divisor_vanishes(rhs) {
             anyhow::bail!("Division by zero");
         }
+        // COSY's DADRE keeps each quotient unless below DAEPS; its CD form
+        // (CDDRE, CDDCM: a product with the reciprocal, CDMCM) cuts the same
+        // way. No order cut, as for DAMRE.
         let n = self.coeffs.len();
         let _scratch = account_result_temp(n);
-        let mut coeffs = T::pool_alloc(n);
+        let rt = get_runtime()?;
+        let epsilon = rt.config.epsilon;
+        let (mut coeffs, mut nonzero) = T::pool_alloc_da(n, self.nonzero.len());
         for &i in &self.nonzero {
-            coeffs[i as usize] = self.coeffs[i as usize] / rhs;
+            let q = self.coeffs[i as usize] / rhs;
+            if q.kept(epsilon) {
+                coeffs[i as usize] = q;
+                nonzero.push(i);
+            }
         }
-        Ok(DA {
-            coeffs,
-            nonzero: nz_copy(&self.nonzero),
-        })
+        Ok(DA { coeffs, nonzero })
     }
 }
 
@@ -1645,6 +1886,138 @@ mod tests {
     use serial_test::serial;
 
     use crate::taylor::config::{cleanup_taylor, get_runtime, init_taylor, set_epsilon};
+
+    /// COSY drops a coefficient only when its size is below DAEPS
+    /// (`IF(ABS(C).LT.EPS)`): one exactly at DAEPS stays, a NaN stays, an
+    /// exact zero is never stored. A CD coefficient's size is |re| + |im|.
+    #[test]
+    fn kept_is_cosy_lt_test() {
+        let eps = 2f64.powi(-30);
+        let below = f64::from_bits(eps.to_bits() - 1);
+        let above = f64::from_bits(eps.to_bits() + 1);
+        assert!(eps.kept(eps) && (-eps).kept(eps) && above.kept(eps));
+        assert!(!below.kept(eps) && !(-below).kept(eps));
+        assert!(f64::NAN.kept(eps));
+        assert!(!0.0f64.kept(eps) && !0.0f64.kept(0.0));
+        assert!(1e-300f64.kept(0.0));
+        let half = Complex64::new(eps / 2.0, -eps / 2.0);
+        assert!(
+            half.kept(eps),
+            "|re|+|im| = eps, though the modulus is below"
+        );
+        let less = Complex64::new(below / 2.0, below / 2.0);
+        assert!(!less.kept(eps));
+        assert!(!Complex64::new(0.0, 0.0).kept(0.0));
+    }
+
+    fn series_1_to_3() -> DA<f64> {
+        // 1 + x + x^2 + x^3
+        let x = DA::<f64>::variable(1).unwrap();
+        let x2 = (&x * &x).unwrap();
+        let x3 = (&x2 * &x).unwrap();
+        let s = (&(&x + &x2).unwrap() + &x3).unwrap();
+        (&s + 1.0).unwrap()
+    }
+
+    /// COSY's copy (DACOP) drops the terms above DANOT. Rosy checks a
+    /// series only once DANOT is below the highest order used since DAINI
+    /// (or DAEPS above the lowest value, or a series was read raw).
+    #[test]
+    #[serial]
+    fn copy_cuts_after_danot_is_lowered_and_not_before() {
+        use crate::taylor::config::{copy_params, note_raw_series, set_truncation_order};
+        cleanup_taylor();
+        init_taylor(3, 1).unwrap();
+        set_epsilon(1e-20).unwrap();
+        let s = series_1_to_3();
+        let p = copy_params().unwrap();
+        assert!(!p.check_order && !p.check_eps);
+        assert!(s.cosy_clean());
+        set_truncation_order(2).unwrap();
+        assert!(copy_params().unwrap().check_order);
+        assert!(!s.cosy_clean());
+        let cut = s.cosy_copied();
+        assert_eq!(cut.num_terms(), 3, "x^3 is above DANOT 2, x^2 at it stays");
+        assert!(cut.cosy_clean());
+        let mut owned = s.clone();
+        owned.cosy_cut();
+        assert_eq!(owned, cut);
+        set_truncation_order(1).unwrap();
+        assert_eq!(s.cosy_copied().num_terms(), 2);
+        set_truncation_order(0).unwrap();
+        assert_eq!(s.cosy_copied().num_terms(), 1);
+        // Back at the highest order: nothing can be above it.
+        set_truncation_order(3).unwrap();
+        assert!(!copy_params().unwrap().check_order);
+        assert!(s.cosy_clean());
+        assert_eq!(s.cosy_copied().num_terms(), 4);
+        // A series read from stored cells may hold anything until DAINI.
+        note_raw_series();
+        let p = copy_params().unwrap();
+        assert!(p.check_order && p.check_eps);
+        cleanup_taylor();
+        init_taylor(3, 1).unwrap();
+        let p = copy_params().unwrap();
+        assert!(!p.check_order && !p.check_eps);
+        cleanup_taylor();
+        assert!(copy_params().is_none());
+    }
+
+    /// DACOP drops a DA coefficient below DAEPS (exactly DAEPS stays); CDCOP
+    /// keeps every CD coefficient. Checked only once DAEPS was raised.
+    #[test]
+    #[serial]
+    fn copy_cuts_below_daeps_for_da_only() {
+        use crate::taylor::config::copy_params;
+        cleanup_taylor();
+        init_taylor(2, 1).unwrap();
+        let eps = 2f64.powi(-30);
+        set_epsilon(1e-30).unwrap();
+        let x = DA::<f64>::variable(1).unwrap();
+        let below = f64::from_bits(eps.to_bits() - 1);
+        let s = (&(&(&x * &x).unwrap() * below).unwrap() + &(&x * eps).unwrap()).unwrap();
+        let s = (&s + eps).unwrap();
+        assert_eq!(s.num_terms(), 3);
+        let c = DA::<Complex64>::from_da(&s);
+        set_epsilon(eps).unwrap();
+        assert!(copy_params().unwrap().check_eps);
+        let cut = s.cosy_copied();
+        assert_eq!(cut.num_terms(), 2, "eps and eps*x stay, below*x^2 goes");
+        assert!(c.cosy_clean(), "a CD's copy keeps small coefficients");
+        assert_eq!(c.cosy_copied().num_terms(), 3);
+        // Lowered again to (or below) the lowest value: nothing to check.
+        set_epsilon(1e-30).unwrap();
+        assert!(!copy_params().unwrap().check_eps);
+        assert!(s.cosy_clean());
+        cleanup_taylor();
+    }
+
+    /// `A(I) := A(I) + Y` reads A(I) through COSY's copy, `X := X + Y` does
+    /// not: a coefficient of the left side below DAEPS joins the sum only
+    /// for a variable.
+    #[test]
+    #[serial]
+    fn add_assign_element_drops_left_coefficients_below_daeps() {
+        cleanup_taylor();
+        init_taylor(2, 1).unwrap();
+        let eps = 2f64.powi(-30);
+        set_epsilon(1e-30).unwrap();
+        let x = DA::<f64>::variable(1).unwrap();
+        let half = (&x * (eps / 2.0)).unwrap();
+        let left = (&(&x * &x).unwrap() + &half).unwrap();
+        set_epsilon(eps).unwrap();
+        let mut var = left.clone();
+        var.add_assign_exact(&half).unwrap();
+        assert_eq!(var.num_terms(), 2, "eps/2 + eps/2 = eps is kept");
+        let mut elem = left.clone();
+        elem.add_assign_element(&half).unwrap();
+        assert_eq!(
+            elem.num_terms(),
+            1,
+            "only x^2: the element's eps/2 x is cut first"
+        );
+        cleanup_taylor();
+    }
 
     #[test]
     #[serial]

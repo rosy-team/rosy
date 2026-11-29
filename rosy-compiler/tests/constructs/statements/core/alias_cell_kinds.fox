@@ -4,8 +4,8 @@
   matters, and a non-aliased control after each. An array ELEMENT passed
   twice (PE AR(2) AR(2)) must stay unchanged: COSY passes an element by
   value, so the procedure's writes go to copies.
-  Expected values: Intel COSY 10.2 run of this program (Metis, Nov 27 2026);
-  layout is Rosy's (one leading blank before a real, no trailing blanks).
+  Expected values: Intel COSY 10.2 run of this program (Metis, Nov 27 2026),
+  line for line (trailing blanks aside).
   By hand: D:=x; PD D D: A:=x+x -> 2x, B:=B*2 -> 4x. PD2: B:=2x, A:=2x+x
   -> 3x. PV V V on (1,2): (2,3) then (20,30). PT S S on 'a': 'ax', 'axy';
   PT2: 'ay', 'ayx'. PA AR AR: AR(1)=1 -> 2 -> 20. Vector components are
@@ -52,13 +52,13 @@ PD_DE
      1   2.000000000000000       1   1
      ---------------------------------
 PV_VV
- 20.00000000000000
- 30.00000000000000
+  20.00000000000000
+  30.00000000000000
 PV_VU
- 2.000000000000000
- 3.000000000000000
- 10.00000000000000
- 20.00000000000000
+  2.000000000000000
+  3.000000000000000
+  10.00000000000000
+  20.00000000000000
 PT_SS
 axy
 PT2_SS
@@ -67,9 +67,9 @@ PT_ST
 ax
 by
 PA_ARAR
- 20.00000000000000
+  20.00000000000000
 PA_ARAR2
- 2.000000000000000
- 10.00000000000000
+  2.000000000000000
+  10.00000000000000
 PE_AR2AR2
- 1.000000000000000
+  1.000000000000000

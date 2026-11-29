@@ -1,0 +1,149 @@
+{ Typed arrays as intrinsic procedures' outputs in Rosy syntax
+  (rosy-team/rosy#123 finding 61): RE, 2-D RE, ST, VE, DA, LO and CM array
+  elements written by STCRE, VELGET, RECST, SUBSTR, VELSET, VEUNIT, DAPEE,
+  DAPLU, LTRUE and IMUNIT, indexed by literals, variables and
+  expressions, and the global Z(K), Z(4) written inside a procedure.
+  Every element keeps its value, as in COSY; the plain variables (the
+  controls) receive the results. The fox section is the same program on
+  untyped COSY arrays.
+  Expected values: Intel COSY 10.2 on Metis running the fox section,
+  the same output line for line (up to trailing blanks). }
+BEGIN;
+    VARIABLE (RE 4) Z;
+    VARIABLE (RE 2 3) M;
+    VARIABLE (ST 2) S;
+    VARIABLE (VE 2) U;
+    VARIABLE (DA 2) D;
+    VARIABLE (LO 2) G;
+    VARIABLE (CM 2) C;
+    VARIABLE (VE) V;
+    VARIABLE (RE) W;
+    VARIABLE (RE) I;
+    VARIABLE (RE) J;
+    VARIABLE (ST) T;
+    VARIABLE (LO) L;
+    VARIABLE (CM) Q;
+    VARIABLE (DA) X;
+    VARIABLE (DA) Y;
+    PROCEDURE P K;
+        STCRE '6' Z(K);
+        STCRE '6' Z(4);
+        STCRE '3' K;
+    ENDPROCEDURE;
+    DAINI 3 2 0 0;
+    I := 2; J := 3; V := 1&2&3;
+    Z(1) := 11; Z(2) := 12; Z(3) := 13; Z(4) := 14;
+    M(1, 1) := 1; M(2, 3) := 23;
+    S(1) := 'AB'; S(2) := 'CD';
+    U(1) := 4&5; U(2) := 7&8;
+    X := 2 + 3*DA(1) + DA(1)*DA(2);
+    D(1) := 7 + DA(2); D(2) := 8 + DA(1);
+    G(1) := FALSE; G(2) := FALSE;
+    C(1) := CM(1&1); C(2) := CM(2&2);
+    STCRE '5' W; STCRE '5' Z(1); STCRE '7' Z(I); STCRE '9' Z(I+1);
+    WRITE 6 'stcre' W Z(1) Z(2) Z(3);
+    VELGET V 3 W; VELGET V 1 M(2, 3); VELGET V 1 M(I-1, J-2);
+    WRITE 6 'velget' W M(2, 3) M(1, 1);
+    RECST 3.5 '(F5.1)' T; RECST 4.5 '(F5.1)' S(1);
+    SUBSTR 'HELLO' 2 3 S(I);
+    WRITE 6 'strings' T S(1) S(2);
+    VELSET V 2 20; VELSET U(1) 2 50;
+    VEUNIT V U(2);
+    WRITE 6 'vectors' V U(1) U(2);
+    DAPEE X 1 W; DAPEE X 1 Z(4);
+    WRITE 6 'dapee' W Z(4);
+    DAPLU X 1 5 Y; DAPLU X 1 5 D(2);
+    WRITE 6 'daplu' Y D(2);
+    LTRUE L; LTRUE G(1);
+    WRITE 6 'ltrue' L G(1);
+    IMUNIT Q; IMUNIT C(2);
+    WRITE 6 'imunit' Q C(2);
+    W := 1;
+    P W;
+    WRITE 6 'procedure' Z(1) Z(2) Z(3) Z(4) W;
+END;
+
+======= expect
+stcre
+  5.000000000000000
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+velget
+  3.000000000000000
+  23.00000000000000
+  1.000000000000000
+strings
+  3.5
+AB
+CD
+vectors
+   1.000000       20.00000       3.000000
+   4.000000       5.000000
+   7.000000       8.000000
+dapee
+  3.000000000000000
+  14.00000000000000
+daplu
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   17.00000000000000       0   0 0
+     2   5.000000000000000       1   0 1
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   8.000000000000000       0   0 0
+     2   1.000000000000000       1   1 0
+     -----------------------------------
+ltrue
+ TRUE
+ FALSE
+imunit
+ (  0.00000000     ,  1.00000000     )
+ (  2.00000000     ,  2.00000000     )
+procedure
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+  14.00000000000000
+  3.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE Z 1 4; VARIABLE M 1 2 3; VARIABLE S 80 2; VARIABLE U 10 2;
+VARIABLE D 100 2; VARIABLE G 1 2; VARIABLE C 2 2; VARIABLE V 10;
+VARIABLE W 1; VARIABLE I 1; VARIABLE J 1; VARIABLE T 80; VARIABLE L 1;
+VARIABLE Q 2; VARIABLE X 100; VARIABLE Y 100; VARIABLE NM 1;
+PROCEDURE P K;
+  STCRE '6' Z(K); STCRE '6' Z(4); STCRE '3' K;
+ENDPROCEDURE;
+DAINI 3 2 0 NM;
+I := 2; J := 3; V := 1&2&3;
+Z(1) := 11; Z(2) := 12; Z(3) := 13; Z(4) := 14;
+M(1,1) := 1; M(2,3) := 23;
+S(1) := 'AB'; S(2) := 'CD';
+U(1) := 4&5; U(2) := 7&8;
+X := 2+3*DA(1)+DA(1)*DA(2);
+D(1) := 7+DA(2); D(2) := 8+DA(1);
+G(1) := LO(0); G(2) := LO(0);
+C(1) := CM(1&1); C(2) := CM(2&2);
+STCRE '5' W; STCRE '5' Z(1); STCRE '7' Z(I); STCRE '9' Z(I+1);
+WRITE 6 'stcre' W Z(1) Z(2) Z(3);
+VELGET V 3 W; VELGET V 1 M(2,3); VELGET V 1 M(I-1,J-2);
+WRITE 6 'velget' W M(2,3) M(1,1);
+RECST 3.5 '(F5.1)' T; RECST 4.5 '(F5.1)' S(1);
+SUBSTR 'HELLO' 2 3 S(I);
+WRITE 6 'strings' T S(1) S(2);
+VELSET V 2 20; VELSET U(1) 2 50;
+VEUNIT V U(2);
+WRITE 6 'vectors' V U(1) U(2);
+DAPEE X 1 W; DAPEE X 1 Z(4);
+WRITE 6 'dapee' W Z(4);
+DAPLU X 1 5 Y; DAPLU X 1 5 D(2);
+WRITE 6 'daplu' Y D(2);
+LTRUE L; LTRUE G(1);
+WRITE 6 'ltrue' L G(1);
+IMUNIT Q; IMUNIT C(2);
+WRITE 6 'imunit' Q C(2);
+W := 1;
+P W;
+WRITE 6 'procedure' Z(1) Z(2) Z(3) Z(4) W;
+END;

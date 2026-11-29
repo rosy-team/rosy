@@ -788,8 +788,9 @@ impl FromRule for Statement {
                         source_location: loc.clone(),
                     })
                 }),
+            // No extra context: `with_location` keeps only the outermost
+            // message, and the argument-count error must reach the user.
             Rule::dascl => DasclStatement::from_rule(pair)
-                .context("...while building DASCL statement!")
                 .with_location(&loc)
                 .map(|opt| {
                     opt.map(|stmt| Statement {
@@ -797,8 +798,9 @@ impl FromRule for Statement {
                         source_location: loc.clone(),
                     })
                 }),
+            // No extra context: `with_location` keeps only the outermost
+            // message, and the argument-count error must reach the user.
             Rule::dasgn => DasgnStatement::from_rule(pair)
-                .context("...while building DASGN statement!")
                 .with_location(&loc)
                 .map(|opt| {
                     opt.map(|stmt| Statement {
@@ -806,8 +808,9 @@ impl FromRule for Statement {
                         source_location: loc.clone(),
                     })
                 }),
+            // No extra context: `with_location` keeps only the outermost
+            // message, and the argument-count error must reach the user.
             Rule::dader => DaderStatement::from_rule(pair)
-                .context("...while building DADER statement!")
                 .with_location(&loc)
                 .map(|opt| {
                     opt.map(|stmt| Statement {
@@ -824,8 +827,9 @@ impl FromRule for Statement {
                         source_location: loc.clone(),
                     })
                 }),
+            // No extra context: `with_location` keeps only the outermost
+            // message, and the argument-count error must reach the user.
             Rule::danoro => DanoroStatement::from_rule(pair)
-                .context("...while building DANORO statement!")
                 .with_location(&loc)
                 .map(|opt| {
                     opt.map(|stmt| Statement {
@@ -833,8 +837,9 @@ impl FromRule for Statement {
                         source_location: loc.clone(),
                     })
                 }),
+            // No extra context: `with_location` keeps only the outermost
+            // message, and the argument-count error must reach the user.
             Rule::danors => DanorsStatement::from_rule(pair)
-                .context("...while building DANORS statement!")
                 .with_location(&loc)
                 .map(|opt| {
                     opt.map(|stmt| Statement {
@@ -1184,7 +1189,16 @@ impl Transpile for Statement {
         &self,
         context: &mut TranspilationInputContext,
     ) -> Result<TranspilationOutput, Vec<Error>> {
-        crate::syntax_config::with_path(self.source_location.file.as_deref(), || {
+        // The keyword, for the report of an element output (ElementArg).
+        let keyword: String = self
+            .source_location
+            .snippet
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect::<String>()
+            .to_ascii_uppercase();
+        let outer_statement = std::mem::replace(&mut context.statement, keyword);
+        let result = crate::syntax_config::with_path(self.source_location.file.as_deref(), || {
             self.inner.transpile(context).map_err(|err_vec| {
                 let loc = self.source_location.clone();
                 err_vec
@@ -1211,6 +1225,8 @@ impl Transpile for Statement {
                     })
                     .collect()
             })
-        })
+        });
+        context.statement = outer_statement;
+        result
     }
 }

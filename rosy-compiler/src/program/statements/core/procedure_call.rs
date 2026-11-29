@@ -472,7 +472,10 @@ impl Transpile for ProcedureCallStatement {
                                 prelude_decls.push(format!(
                                     "let mut {} = {};",
                                     temp_name,
-                                    arg_output.as_owned(&provided_type)
+                                    cosy_arg_copy(
+                                        arg_output.as_owned(&provided_type),
+                                        &provided_type
+                                    )
                                 ));
                                 serialized_args.push(format!("&mut {}", temp_name));
                                 requested_variables.extend(arg_output.requested_variables);
@@ -485,7 +488,10 @@ impl Transpile for ProcedureCallStatement {
                         }
                     } else if needs_box_as_any(&provided_type, &expected_type) {
                         let temp_name = format!("__rosy_any_arg_{}", i);
-                        let owned = arg_output.as_owned(&provided_type);
+                        let mut owned = arg_output.as_owned(&provided_type);
+                        if arg_expr.as_bare_variable_name().is_none() {
+                            owned = cosy_arg_copy(owned, &provided_type);
+                        }
                         prelude_decls.push(format!(
                             "let mut {} = RosyValue::from({});",
                             temp_name, owned
@@ -505,7 +511,10 @@ impl Transpile for ProcedureCallStatement {
                         }
                     } else if provided_type.is_any() && !expected_type.is_any() {
                         let temp_name = format!("__rosy_unany_arg_{}", i);
-                        let owned = arg_output.as_owned(&provided_type);
+                        let mut owned = arg_output.as_owned(&provided_type);
+                        if arg_expr.as_bare_variable_name().is_none() {
+                            owned = cosy_arg_copy(owned, &provided_type);
+                        }
                         prelude_decls.push(format!(
                             "let mut {} = {};",
                             temp_name,
@@ -528,7 +537,12 @@ impl Transpile for ProcedureCallStatement {
                         // (b) Non-bare arg: pre-evaluate so any borrows the
                         // expression takes are released before the call.
                         let temp_name = format!("__rosy_arg_tmp_{}", i);
-                        let value_serial = arg_output.as_owned(&expected_type);
+                        let owned = arg_output.as_owned(&expected_type);
+                        let value_serial = if super::assign::expr_is_copy_clean(arg_expr, context) {
+                            owned
+                        } else {
+                            cosy_arg_copy(owned, &expected_type)
+                        };
                         prelude_decls.push(format!("let mut {} = {};", temp_name, value_serial));
                         serialized_args.push(format!("&mut {}", temp_name));
                         requested_variables.extend(arg_output.requested_variables);
@@ -592,6 +606,23 @@ impl Transpile for ProcedureCallStatement {
         } else {
             Err(errors)
         }
+    }
+}
+
+/// COSY hands a procedure an argument that is not a bare variable (`P X+0`,
+/// `P A(I)`) as a copy (foxy's COPY): a DA loses its terms above the
+/// momentary DANOT order and its coefficients below DAEPS, a CD its terms
+/// above DANOT. A bare variable is passed as itself.
+fn cosy_arg_copy(value: String, ty: &RosyType) -> String {
+    if ty.dimensions == 0
+        && matches!(
+            ty.base_type,
+            RosyBaseType::DA | RosyBaseType::CD | RosyBaseType::ANY
+        )
+    {
+        format!("rosy_lib::rosy_cosy_copy({value})")
+    } else {
+        value
     }
 }
 

@@ -1,0 +1,51 @@
+{ An array element as the output of DAINI (the number of monomials),
+  DAEST, DADMU, DANOW and DAFILT (rosy-team/rosy#123 finding 61): COSY
+  passes the element as a copy, so Z(1) stays 0 after DAINI, Z(2) keeps
+  12 and D(1), D(5), D(6) keep the constants 1, 5, 6 (D(2)..D(4), not
+  written, are the neighbours). The plain W and Y (the controls) receive
+  the values.
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
+BEGIN;
+VARIABLE Z 1 6; VARIABLE D 100 6; VARIABLE X 100; VARIABLE Y 100; VARIABLE W 1; VARIABLE I 1;
+DAINI 3 2 0 Z(1); WRITE 6 'daini nm elem' Z(1);
+DAINI 3 2 0 W; WRITE 6 'daini nm scalar' W;
+LOOP I 1 6; Z(I) := 10+I; D(I) := I+0*DA(1); ENDLOOP;
+X := 2+3*DA(1)+4*DA(1)*DA(2);
+DAEST X 1 1 W; WRITE 6 'daest scalar' W;
+DAEST X 1 1 Z(2);
+DADMU 1 2 X D(1);
+DANOW X 1.5 D(5); DAFILT X D(6);
+DANOW X 1.5 Y; WRITE 6 'danow scalar' Y;
+WRITE 6 'elems' Z(2) D(1) D(2) D(3) D(4) D(5) D(6);
+END;
+
+======= expect
+daini nm elem
+  0.000000000000000
+daini nm scalar
+  10.00000000000000
+daest scalar
+  7.000000000000000
+danow scalar
+  9.000000000000000
+elems
+  12.00000000000000
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   2.000000000000000       0   0 0
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       0   0 0
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   4.000000000000000       0   0 0
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   5.000000000000000       0   0 0
+     -----------------------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   6.000000000000000       0   0 0
+     -----------------------------------

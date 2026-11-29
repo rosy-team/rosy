@@ -147,10 +147,9 @@ impl Transpile for PolvalStatement {
             .map_err(|e| add_context_to_all(e, "...while transpiling NR in POLVAL".to_string()))?;
         requested_variables.extend(nr_out.requested_variables.iter().cloned());
 
-        // Build a mutable reference to the result variable.
-        // as_ref() gives either `&expr` (Owned) or the Ref serialization which
-        // already starts with `&`. Replace the leading `&` with `&mut `.
-        let r_mut = r_out.as_ref().replacen('&', "&mut ", 1);
+        // Build a mutable reference to the result variable (for an array
+        // element, a one-entry copy: COSY discards what POLVAL writes there).
+        let r_mut = r_out.as_mut_array_ref();
 
         // Dispatch based on A's element type:
         //   DA-array  → DA→DA polynomial composition (map-composition path)
@@ -169,7 +168,9 @@ impl Transpile for PolvalStatement {
             .type_of(context)
             .map_err(|e| vec![e.context("...while determining type of P in POLVAL")])?;
 
-        let polval_fn = if a_type.is_any() || r_type.is_any() || p_type.is_any() {
+        let complex_args = matches!(a_type.base_type, RosyBaseType::CM | RosyBaseType::CD)
+            && a_type.dimensions > 0;
+        let polval_fn = if a_type.is_any() || r_type.is_any() || p_type.is_any() || complex_args {
             "rosy_polval_any"
         } else if a_type.base_type == RosyBaseType::DA && a_type.dimensions > 0 {
             "rosy_polval_da"

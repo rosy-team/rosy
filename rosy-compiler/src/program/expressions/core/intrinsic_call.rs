@@ -19,16 +19,6 @@ pub struct IntrinsicCallExpr {
     pub args: Vec<Expr>,
 }
 
-/// The conversions `ST`, `LO`, `CM` and `VE` return their own kind
-/// (`String`, `bool`, `Complex64`, `Vec<f64>`) even for an untyped
-/// argument, so there is no `RosyValue` to unwrap: `CM(-1&Z)` with Z untyped
-/// called `.expect_cm()` on a `Complex64` and did not compile
-/// (rosy-team/rosy#123 finding 60). `RE` returns an `f64` too, whose
-/// `expect_re` is the identity (`ExpectReExt`), so it keeps that call.
-fn returns_own_type(name: &str) -> bool {
-    matches!(name, "ST" | "LO" | "CM" | "VE")
-}
-
 impl Transpile for IntrinsicCallExpr {
     fn transpile(
         &self,
@@ -79,10 +69,7 @@ impl Transpile for IntrinsicCallExpr {
         };
         if result_ty.is_any() {
             serialization = format!("RosyValue::from({serialization})");
-        } else if !result_ty.is_any()
-            && arg_types.iter().any(|t| t.is_any())
-            && !returns_own_type(spec.name)
-        {
+        } else if !result_ty.is_any() && arg_types.iter().any(|t| t.is_any()) && spec.name != "ST" {
             serialization = crate::transpile::emit_unwrap_rosy_value(serialization, &result_ty);
         }
 
@@ -90,6 +77,7 @@ impl Transpile for IntrinsicCallExpr {
             serialization,
             requested_variables: requested,
             value_kind: ValueKind::Owned,
+            element: None,
         })
     }
 }

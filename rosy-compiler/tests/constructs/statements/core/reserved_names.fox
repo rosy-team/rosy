@@ -4,7 +4,7 @@
   procedure that calls PNPRO (PP); they used to shadow the generated
   program's bindings (PWTIME: reserved_names_pwtime.fox).
   Expected values: Intel COSY 10.2 on Metis, this program (fox section),
-  written in Rosy's layout (COSY adds a leading blank). }
+  line for line (trailing blanks aside). }
 BEGIN;
 VARIABLE TRUEX 1; VARIABLE FALSEPOS 1;
 VARIABLE rosy_mpi_context 1; VARIABLE rosy_elapsed_seconds 1; VARIABLE N 1;
@@ -19,16 +19,16 @@ END;
 
 ======= expect
 tf
- 2.000000000000000
- 6.000000000000000
- 10.00000000000000
+  2.000000000000000
+  6.000000000000000
+  10.00000000000000
 gen
- 7.000000000000000
- 1.000000000000000
- 3.000000000000000
+  7.000000000000000
+  1.000000000000000
+  3.000000000000000
 PP
- 1.000000000000000
- 8.000000000000000
+  1.000000000000000
+  8.000000000000000
 
 ======= fox
 BEGIN;

@@ -29,7 +29,7 @@ use crate::{
     program::expressions::core::variable_identifier::VariableIdentifier,
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        ValueKind, add_context_to_all,
+        add_context_to_all,
     },
 };
 use rosy_lib::RosyType;
@@ -126,23 +126,14 @@ impl Transpile for RkcoStatement {
             .map_err(|e| add_context_to_all(e, "...while transpiling a2 in RKCO".to_string()))?;
         requested_variables.extend(a2_output.requested_variables.clone());
 
-        fn make_lvalue(ser: &str, value_kind: ValueKind, rhs: &str) -> String {
-            if value_kind == ValueKind::Owned {
-                format!("{ser} = {rhs}")
-            } else if let Some(bare) = ser.strip_prefix('&') {
-                format!("{bare} = {rhs}")
-            } else {
-                format!("*{ser} = {rhs}")
-            }
+        fn make_lvalue(out: &TranspilationOutput, rhs: &str) -> String {
+            format!("{} = {rhs}", out.as_place())
         }
 
         let ty_of =
             |ident: &crate::program::expressions::core::variable_identifier::VariableIdentifier| {
-                context
-                    .variables
-                    .get(&ident.name)
-                    .map(|v| v.data.r#type)
-                    .unwrap_or_else(RosyType::VE)
+                crate::transpile::TranspileableExpr::type_of(ident, context)
+                    .unwrap_or_else(|_| RosyType::VE())
             };
         let wrap1 = |name: &str, ty: RosyType| {
             if ty.is_any() && ty.dimensions > 0 {
@@ -167,31 +158,11 @@ impl Transpile for RkcoStatement {
         let c_ty = ty_of(&self.c_var);
         let cosy_layout = c_ty == RosyType::RE() || (c_ty.is_any() && c_ty.dimensions == 0);
         let serialization = if cosy_layout {
-            let c_assign = make_lvalue(
-                &c_output.serialization,
-                c_output.value_kind,
-                &wrap1("rosy_rkco_hsqr", c_ty),
-            );
-            let b_assign = make_lvalue(
-                &b_output.serialization,
-                b_output.value_kind,
-                &wrap1("rosy_rkco_a", ty_of(&self.b_var)),
-            );
-            let e_assign = make_lvalue(
-                &e_output.serialization,
-                e_output.value_kind,
-                &wrap2("rosy_rkco_b", ty_of(&self.e_var)),
-            );
-            let a1_assign = make_lvalue(
-                &a1_output.serialization,
-                a1_output.value_kind,
-                &wrap1("rosy_rkco_c", ty_of(&self.a1_var)),
-            );
-            let a2_assign = make_lvalue(
-                &a2_output.serialization,
-                a2_output.value_kind,
-                &wrap1("rosy_rkco_d", ty_of(&self.a2_var)),
-            );
+            let c_assign = make_lvalue(&c_output, &wrap1("rosy_rkco_hsqr", c_ty));
+            let b_assign = make_lvalue(&b_output, &wrap1("rosy_rkco_a", ty_of(&self.b_var)));
+            let e_assign = make_lvalue(&e_output, &wrap2("rosy_rkco_b", ty_of(&self.e_var)));
+            let a1_assign = make_lvalue(&a1_output, &wrap1("rosy_rkco_c", ty_of(&self.a1_var)));
+            let a2_assign = make_lvalue(&a2_output, &wrap1("rosy_rkco_d", ty_of(&self.a2_var)));
             format!(
                 "{{ let (rosy_rkco_hsqr, rosy_rkco_a, rosy_rkco_b, rosy_rkco_c, rosy_rkco_d) = rosy_lib::core::rkco::rosy_rkco_cosy()?; {c_assign}; {b_assign}; {e_assign}; {a1_assign}; {a2_assign}; }}"
             )
@@ -199,31 +170,11 @@ impl Transpile for RkcoStatement {
             let wrap = |name: &str, ident: &crate::program::expressions::core::variable_identifier::VariableIdentifier| {
                 wrap1(name, ty_of(ident))
             };
-            let c_assign = make_lvalue(
-                &c_output.serialization,
-                c_output.value_kind,
-                &wrap("rosy_rkco_c", &self.c_var),
-            );
-            let b_assign = make_lvalue(
-                &b_output.serialization,
-                b_output.value_kind,
-                &wrap("rosy_rkco_b", &self.b_var),
-            );
-            let e_assign = make_lvalue(
-                &e_output.serialization,
-                e_output.value_kind,
-                &wrap("rosy_rkco_e", &self.e_var),
-            );
-            let a1_assign = make_lvalue(
-                &a1_output.serialization,
-                a1_output.value_kind,
-                &wrap("rosy_rkco_a1", &self.a1_var),
-            );
-            let a2_assign = make_lvalue(
-                &a2_output.serialization,
-                a2_output.value_kind,
-                &wrap("rosy_rkco_a2", &self.a2_var),
-            );
+            let c_assign = make_lvalue(&c_output, &wrap("rosy_rkco_c", &self.c_var));
+            let b_assign = make_lvalue(&b_output, &wrap("rosy_rkco_b", &self.b_var));
+            let e_assign = make_lvalue(&e_output, &wrap("rosy_rkco_e", &self.e_var));
+            let a1_assign = make_lvalue(&a1_output, &wrap("rosy_rkco_a1", &self.a1_var));
+            let a2_assign = make_lvalue(&a2_output, &wrap("rosy_rkco_a2", &self.a2_var));
             format!(
                 "{{ let (rosy_rkco_c, rosy_rkco_b, rosy_rkco_e, rosy_rkco_a1, rosy_rkco_a2) = rosy_lib::core::rkco::rosy_rkco()?; {c_assign}; {b_assign}; {e_assign}; {a1_assign}; {a2_assign}; }}"
             )

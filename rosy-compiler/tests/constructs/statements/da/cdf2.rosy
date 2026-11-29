@@ -19,6 +19,17 @@ BEGIN;
 END;
 
 ======= expect
-  0.7071068     100000
+  0.7071067811865     1000
  ------------------------------------------------------------------------------
 cdf2 ok
+
+======= fox
+BEGIN;
+VARIABLE NM 1; VARIABLE A 2000; VARIABLE R 2000; VARIABLE RP 2000 1;
+DAINI 3 4 0 NM;
+A := CD(1);
+CDF2 A 0.7853981633974483 0.0 0.0 R;
+RP(1) := REAL(R);
+DAPRV RP 1 4 4 6;
+WRITE 6 'cdf2 ok';
+END;

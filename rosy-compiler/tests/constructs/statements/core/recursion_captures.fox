@@ -10,9 +10,8 @@
   recursive procedure two levels down that uses an outer global (IN1 in
   MID1 in OUT1: Y = 3+2+1+0 = 6).
   Expected values: Intel COSY 10.2 run of this program, unchanged (probe
-  fx_aliascap_rec, Metis, Nov 27 2026), and the hand counts above; Rosy
-  prints one leading blank before a real where COSY prints two plus
-  trailing blanks (finding 16), so the layout is Rosy's. COSY keeps one
+  fx_aliascap_rec, Metis, Nov 27 2026), line by line (trailing blanks
+  are not compared), and the hand counts above. COSY keeps one
   copy of a routine's arguments and result, so nothing here reads an
   argument or a function result after a recursive call returns. }
 BEGIN;
@@ -38,18 +37,18 @@ END;
 
 ======= expect
 G
- 4.000000000000000
+  4.000000000000000
 X
- 3.000000000000000
+  3.000000000000000
 G
- 1.000000000000000
+  1.000000000000000
 X
- 0.000000000000000
+  0.000000000000000
 C
- 33.00000000000000
+  33.00000000000000
 G
- 400.0000000000000
+  400.0000000000000
 C
- 4.000000000000000
+  4.000000000000000
 Y
- 6.000000000000000
+  6.000000000000000

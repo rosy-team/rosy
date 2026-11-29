@@ -1,7 +1,10 @@
 //! # ST() — String Conversion
 //!
-//! Converts any value to its string representation.
-//! Commonly used in `WRITE` statements for output formatting.
+//! Converts a real, string, logical or complex number to its string
+//! representation, as COSY does. Commonly used in `WRITE` statements for
+//! output formatting. COSY's ST takes no vector, DA or CD: those stop the
+//! program with `$$$ ERROR IN FUNCTION ST, ARGUMENT HAS WRONG TYPE: <type>`
+//! (`WRITE` itself prints them).
 //!
 //! ## Syntax
 //!
@@ -20,7 +23,8 @@ use crate::transpile::{
 };
 use anyhow::{Error, Result, anyhow};
 
-/// Shared emit path for `ST(expr)` — used by the intrinsic and by `WRITE`.
+/// `WRITE`'s text of one argument: `RosyST::rosy_write_text`, which is
+/// `ST`-like text except that a real gets COSY's 24-column WRITE field.
 pub fn string_convert_transpile_helper(
     expr: &Expr,
     context: &mut TranspilationInputContext,
@@ -37,10 +41,11 @@ pub fn string_convert_transpile_helper(
             .collect::<Vec<Error>>()
     })?;
 
-    let serialization = format!("RosyST::rosy_to_string({})", inner_output.as_ref());
+    let serialization = format!("RosyST::rosy_write_text({})", inner_output.as_ref());
     Ok(TranspilationOutput {
         serialization,
         requested_variables: inner_output.requested_variables,
         value_kind: ValueKind::Owned,
+        element: None,
     })
 }

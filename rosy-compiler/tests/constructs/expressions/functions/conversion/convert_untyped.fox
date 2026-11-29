@@ -6,10 +6,8 @@
   zero part), of a real (1.25 gives (1.25, 0)), and of a vector held in the
   cell; RE, ST and LO (0 gives FALSE, 1 gives TRUE).
   Expected values: Intel COSY 10.2 run of this program, unchanged (probe
-  fx_aliascap_cv, Metis, Nov 27 2026), line by line; Rosy prints a real
-  with one leading blank where COSY prints two plus trailing blanks, and a
-  logical without COSY's surrounding blanks (finding 16), so the layout of
-  those is Rosy's. }
+  fx_aliascap_cv, Metis, Nov 27 2026), line by line (trailing blanks
+  are not compared). }
 BEGIN;
 VARIABLE Z 100; VARIABLE P 100; VARIABLE V 100;
 Z := 'S'; WRITE 6 Z;
@@ -34,10 +32,10 @@ P
 P
  (  4.00000000     ,  5.00000000     )
 P
- 2.000000000000000
+  2.000000000000000
 P
  7.000000000000000
 P
-FALSE
+ FALSE
 P
-TRUE
+ TRUE

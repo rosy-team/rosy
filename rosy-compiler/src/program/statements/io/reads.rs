@@ -21,7 +21,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        VariableScope, add_context_to_all,
+        add_context_to_all,
     },
 };
 
@@ -90,8 +90,9 @@ impl Transpile for ReadsStatement {
         // Serialize the identifier (assignment target)
         let serialized_variable_identifier = match self.identifier.transpile(context) {
             Ok(output) => {
+                let place = output.as_place();
                 requested_variables.extend(output.requested_variables);
-                output.serialization
+                place
             }
             Err(vec_err) => {
                 for err in vec_err {
@@ -108,31 +109,9 @@ impl Transpile for ReadsStatement {
             return Err(errors);
         }
 
-        // Determine dereference prefix based on variable scope
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
-        let dest_ty = context
-            .variables
-            .get(&self.identifier.name)
-            .map(|v| v.data.r#type)
-            .unwrap_or_else(rosy_lib::RosyType::ST);
+        // The element's type for an array element.
+        let dest_ty = crate::transpile::TranspileableExpr::type_of(&self.identifier, context)
+            .unwrap_or_else(|_| rosy_lib::RosyType::ST());
         let coerce = if dest_ty.is_any() {
             "RosyValue::from(__raw)"
         } else if dest_ty == rosy_lib::RosyType::ST() {
@@ -142,7 +121,7 @@ impl Transpile for ReadsStatement {
         };
         // Emit runtime dispatch: unit 5 = stdin, otherwise file unit
         let serialization = format!(
-            "{deref}{dest} = {{\n\
+            "{dest} = {{\n\
                 let __unit = rosy_as_u64(&({unit}));\n\
                 let __raw = if __unit == 5 {{\n\
                     let mut __line = String::new();\n\
@@ -153,7 +132,6 @@ impl Transpile for ReadsStatement {
                 }};\n\
                 {coerce}\n\
             }};",
-            deref = dereference,
             dest = serialized_variable_identifier,
             unit = unit_serialization,
             coerce = coerce,

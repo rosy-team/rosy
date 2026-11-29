@@ -24,7 +24,7 @@ use crate::{
     syntax_config,
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, ValueKind,
+        TranspileableStatement,
     },
 };
 
@@ -144,7 +144,7 @@ impl Transpile for DAInitStatement {
 
         // Base: init DA and capture monomial count
         let mut serialization = format!(
-            "taylor::cleanup_taylor();\n\t\tlet __daini_nm = taylor::init_taylor(rosy_as_u32(&({})), rosy_as_usize(&({})))?;",
+            "taylor::cleanup_taylor();\n\t\trosy_lib::taylor::config::note_daini();\n\t\tlet __daini_nm = taylor::init_taylor(rosy_as_u32(&({})), rosy_as_usize(&({})))?;",
             order_output.as_value(),
             num_vars_output.as_value()
         );
@@ -171,16 +171,7 @@ impl Transpile for DAInitStatement {
                     .collect::<Vec<_>>()
             })?;
             requested_variables.extend(nm_o.requested_variables.iter().cloned());
-            let dest = match nm_o.value_kind {
-                ValueKind::Owned => nm_o.serialization.clone(),
-                ValueKind::Ref => {
-                    if let Some(inner) = nm_o.serialization.strip_prefix('&') {
-                        inner.to_string()
-                    } else {
-                        format!("*{}", nm_o.serialization)
-                    }
-                }
-            };
+            let dest = nm_o.as_place();
             let rhs = if self
                 .num_monomials_out
                 .as_ref()

@@ -80,6 +80,36 @@ impl ExpectReExt for f64 {
     }
 }
 
+/// `CM(X)`, `LO(X)` and `VE(X)` of an untyped cell already give a CM, LO or
+/// VE, but the transpiler unwraps any call with an untyped argument as if
+/// it gave a cell (`.expect_cm()`), so `CM(-1&Z)` on the dynamic path didn't
+/// compile (rosy-team/rosy#123 finding 60). On the plain value these are
+/// the value itself, like `expect_re` on an f64.
+pub trait ExpectLoExt {
+    fn expect_lo(self) -> anyhow::Result<bool>;
+}
+impl ExpectLoExt for bool {
+    fn expect_lo(self) -> anyhow::Result<bool> {
+        Ok(self)
+    }
+}
+pub trait ExpectCmExt {
+    fn expect_cm(self) -> anyhow::Result<CM>;
+}
+impl ExpectCmExt for CM {
+    fn expect_cm(self) -> anyhow::Result<CM> {
+        Ok(self)
+    }
+}
+pub trait ExpectVeExt {
+    fn expect_ve(self) -> anyhow::Result<VE>;
+}
+impl ExpectVeExt for VE {
+    fn expect_ve(self) -> anyhow::Result<VE> {
+        Ok(self)
+    }
+}
+
 pub trait LenExt {
     fn len(&self) -> usize;
 }
@@ -356,6 +386,56 @@ impl PolvalReSrc for RosyValue {
     }
 }
 
+/// The resonance array of CDNF, in COSY's element order: a 2-D array
+/// RES(3, N) is read column by column (RES(1,1), RES(2,1), RES(3,1),
+/// RES(1,2), ...), so triplet I is RES(1..3, I); a 1-D array or vector is
+/// read as it is.
+pub trait CdnfResSrc {
+    fn to_res_flat(&self) -> Vec<f64>;
+}
+fn column_major(rows: &[Vec<f64>]) -> Vec<f64> {
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let mut out = Vec::with_capacity(rows.len() * width);
+    for i in 0..width {
+        for row in rows {
+            out.push(row.get(i).copied().unwrap_or(0.0));
+        }
+    }
+    out
+}
+impl CdnfResSrc for Vec<f64> {
+    fn to_res_flat(&self) -> Vec<f64> {
+        self.clone()
+    }
+}
+impl CdnfResSrc for Vec<RosyValue> {
+    fn to_res_flat(&self) -> Vec<f64> {
+        if !self.is_empty() && self.iter().all(|x| matches!(x, RosyValue::Arr(_))) {
+            column_major(&self.iter().map(|x| x.to_re_vec()).collect::<Vec<_>>())
+        } else {
+            self.to_re_vec()
+        }
+    }
+}
+impl CdnfResSrc for Vec<Vec<f64>> {
+    fn to_res_flat(&self) -> Vec<f64> {
+        column_major(self)
+    }
+}
+impl CdnfResSrc for Vec<Vec<RosyValue>> {
+    fn to_res_flat(&self) -> Vec<f64> {
+        column_major(&self.iter().map(|r| r.to_re_vec()).collect::<Vec<_>>())
+    }
+}
+impl CdnfResSrc for RosyValue {
+    fn to_res_flat(&self) -> Vec<f64> {
+        match self {
+            RosyValue::Arr(v) => v.to_res_flat(),
+            other => other.to_re_vec(),
+        }
+    }
+}
+
 pub trait PolvalReDst {
     fn load_re_vec(&self) -> Vec<f64>;
     fn store_re_vec(&mut self, v: Vec<f64>);
@@ -620,6 +700,138 @@ impl AsCdDst for Vec<f64> {
     fn store_cd_vec(&mut self, _v: Vec<CD>) {}
 }
 
+/// The DA (or CD, RE, CM) input of a COSY-form DA procedure (DADER,
+/// DASCL, DASGN, DANORO, DANORS in a `.fox` program). The procedure
+/// looks at the value's type at run time, as COSY does.
+pub trait DaCdSrc {
+    fn da_cd_value(&self) -> RosyValue;
+}
+impl DaCdSrc for f64 {
+    fn da_cd_value(&self) -> RosyValue {
+        RosyValue::RE(*self)
+    }
+}
+impl DaCdSrc for CM {
+    fn da_cd_value(&self) -> RosyValue {
+        RosyValue::CM(*self)
+    }
+}
+impl DaCdSrc for DA {
+    fn da_cd_value(&self) -> RosyValue {
+        RosyValue::DA(self.clone())
+    }
+}
+impl DaCdSrc for CD {
+    fn da_cd_value(&self) -> RosyValue {
+        RosyValue::CD(self.clone())
+    }
+}
+impl DaCdSrc for RosyValue {
+    fn da_cd_value(&self) -> RosyValue {
+        self.clone()
+    }
+}
+
+/// The DA or CD result of a COSY-form DA procedure: an untyped cell takes
+/// either; a DA variable takes a DA, a CD variable a DA or CD. There is no
+/// impl for a real, so a result is never silently dropped.
+pub trait DaCdDst {
+    fn store_da_cd(&mut self, v: RosyValue) -> anyhow::Result<()>;
+}
+impl DaCdDst for RosyValue {
+    fn store_da_cd(&mut self, v: RosyValue) -> anyhow::Result<()> {
+        *self = v;
+        Ok(())
+    }
+}
+impl DaCdDst for DA {
+    fn store_da_cd(&mut self, v: RosyValue) -> anyhow::Result<()> {
+        match v {
+            RosyValue::DA(d) => *self = d,
+            other => anyhow::bail!(
+                "a {} result cannot be stored in a DA variable",
+                other.kind_name()
+            ),
+        }
+        Ok(())
+    }
+}
+impl DaCdDst for CD {
+    fn store_da_cd(&mut self, v: RosyValue) -> anyhow::Result<()> {
+        match v {
+            RosyValue::DA(d) => *self = CD::from_da(&d),
+            RosyValue::CD(c) => *self = c,
+            other => anyhow::bail!(
+                "a {} result cannot be stored in a CD variable",
+                other.kind_name()
+            ),
+        }
+        Ok(())
+    }
+}
+
+/// An array whose first elements a COSY-form DA procedure sets to reals
+/// (the signs of DASGN, the norms of DANORO/DANORS). Elements past the
+/// written ones keep their values, as in COSY.
+pub trait ReCellsDst {
+    /// Whether this is an array (DANORO/DANORS stop otherwise).
+    fn is_re_array(&self) -> bool;
+    /// Set elements 1..=values.len(); an array that is too short stops
+    /// the program (COSY would write past its end).
+    fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()>;
+}
+fn re_cells_too_short(n: usize, len: usize) -> anyhow::Error {
+    anyhow::anyhow!("ARRAY INDEX OUT OF BOUND: index {n}, bound {len}")
+}
+/// A real or a vector where an array belongs is not an array: COSY stops
+/// in DANORO/DANORS (`4TH ARGUMENT IS NOT ARRAY.`, also for a vector,
+/// probe fx_daforms_e7.fox), and in DASGN it writes the signs into the
+/// variables declared after it (probes fx_daforms_e8/e9.fox), which Rosy
+/// cannot do, so Rosy stops there too. A run-time stop rather than a
+/// compile error, like COSY's.
+impl ReCellsDst for f64 {
+    fn is_re_array(&self) -> bool {
+        false
+    }
+    fn set_re_cells(&mut self, _values: &[f64]) -> anyhow::Result<()> {
+        anyhow::bail!("a RE is not an array")
+    }
+}
+/// A vector (`VARIABLE V 10; V := 1&2&3;`), not an array of reals.
+impl ReCellsDst for Vec<f64> {
+    fn is_re_array(&self) -> bool {
+        false
+    }
+    fn set_re_cells(&mut self, _values: &[f64]) -> anyhow::Result<()> {
+        anyhow::bail!("a VE is not an array")
+    }
+}
+impl ReCellsDst for Vec<RosyValue> {
+    fn is_re_array(&self) -> bool {
+        true
+    }
+    fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()> {
+        if values.len() > self.len() {
+            return Err(re_cells_too_short(values.len(), self.len()));
+        }
+        for (cell, &x) in self.iter_mut().zip(values) {
+            *cell = RosyValue::RE(x);
+        }
+        Ok(())
+    }
+}
+impl ReCellsDst for RosyValue {
+    fn is_re_array(&self) -> bool {
+        matches!(self, RosyValue::Arr(_))
+    }
+    fn set_re_cells(&mut self, values: &[f64]) -> anyhow::Result<()> {
+        match self {
+            RosyValue::Arr(cells) => cells.set_re_cells(values),
+            other => anyhow::bail!("a {} is not an array", other.kind_name()),
+        }
+    }
+}
+
 /// `SUBSTR S I1 I2 T`: the bytes I1..I2 of S, COSY's way (from probes of
 /// Intel COSY 10.2): both bounds are rounded to the nearest whole number,
 /// reversed bounds are swapped ('ABCDEF' 6 1 gives 'ABCDEF'), they are
@@ -862,7 +1074,73 @@ impl ReBlockDst for RosyValue {
         *self = RosyValue::Arr(rows.into_iter().map(RosyValue::Arr).collect());
     }
 }
-/// A 2-D real output array (DACODE, DACQLC), typed or untyped.
+/// DACODE's result array: element k receives the exponents of monomial
+/// k. COSY makes each element a VE (a RE when there is one variable); a
+/// typed 2-D RE or VE array gets them as row k: a shorter row (an empty
+/// VE element) grows to one entry per variable, a longer one keeps its
+/// entries after the last variable (a typed 2-D RE row keeps its declared
+/// length; both have the same Rust type, so they can't be told apart).
+/// An array with fewer elements than monomials, or a destination that is
+/// not an array, is an error, as in COSY.
+pub trait DacodeDst {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()>;
+}
+fn dacode_room(have: usize, need: usize) -> anyhow::Result<()> {
+    if have < need {
+        anyhow::bail!("DACODE: the result array has {have} elements but {need} are needed");
+    }
+    Ok(())
+}
+impl DacodeDst for Vec<Vec<f64>> {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()> {
+        dacode_room(self.len(), rows.len())?;
+        for (dst, row) in self.iter_mut().zip(rows) {
+            if dst.len() < row.len() {
+                dst.resize(row.len(), 0.0);
+            }
+            dst[..row.len()].copy_from_slice(&row);
+        }
+        Ok(())
+    }
+}
+impl DacodeDst for Vec<Vec<RosyValue>> {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()> {
+        dacode_room(self.len(), rows.len())?;
+        for (dst, row) in self.iter_mut().zip(rows) {
+            if dst.len() < row.len() {
+                dst.resize(row.len(), RosyValue::RE(0.0));
+            }
+            for (d, x) in dst.iter_mut().zip(row) {
+                *d = RosyValue::RE(x);
+            }
+        }
+        Ok(())
+    }
+}
+impl DacodeDst for Vec<RosyValue> {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()> {
+        dacode_room(self.len(), rows.len())?;
+        for (dst, row) in self.iter_mut().zip(rows) {
+            *dst = match row[..] {
+                [x] => RosyValue::RE(x),
+                _ => RosyValue::VE(row),
+            };
+        }
+        Ok(())
+    }
+}
+impl DacodeDst for RosyValue {
+    fn store_exponents(&mut self, rows: Vec<Vec<f64>>) -> anyhow::Result<()> {
+        match self {
+            RosyValue::Arr(a) => a.store_exponents(rows),
+            other => anyhow::bail!(
+                "DACODE: the 3rd argument must be an array, found a {} variable",
+                other.kind_name()
+            ),
+        }
+    }
+}
+/// A 2-D real output array (DACQLC), typed or untyped.
 pub trait ReMatDst {
     fn load_re_mat(&self) -> Vec<Vec<f64>>;
     fn store_re_mat(&mut self, m: Vec<Vec<f64>>);
@@ -975,6 +1253,100 @@ pub fn rosy_index_out_of_bound(name: &str, idx: usize, len: usize) -> ! {
     panic!("ARRAY INDEX OUT OF BOUND: index {idx} of '{name}', bound {len}");
 }
 
+/// COSY's copy of a value (`COPY` in foxy.f: DACOP for a DA, CDCOP for a
+/// CD, a plain copy for everything else). COSY copies on every assignment
+/// (`Y := X`, `A(I) := X`), on every array lookup (an `A(I)` read anywhere),
+/// and for every procedure argument that is not a bare variable. The copy
+/// of a DA drops the terms above the momentary DANOT order and the
+/// coefficients below DAEPS; the copy of a CD only the terms above DANOT
+/// ([`DA::cosy_cut`]). The arithmetic between copies does not cut: COSY
+/// keeps `X+0`'s terms above DANOT until the sum is copied.
+pub trait CosyCopy: Clone {
+    /// The copy as a new value.
+    #[inline(always)]
+    fn cosy_copy(&self) -> Self {
+        self.clone()
+    }
+    /// The copy, borrowing `self` when the copy would equal it.
+    #[inline(always)]
+    fn cosy_copy_ref(&self) -> std::borrow::Cow<'_, Self> {
+        std::borrow::Cow::Borrowed(self)
+    }
+    /// The copy, reusing `self`.
+    #[inline(always)]
+    fn cosy_copy_owned(self) -> Self {
+        self
+    }
+}
+impl CosyCopy for f64 {}
+impl CosyCopy for String {}
+impl CosyCopy for bool {}
+impl CosyCopy for num_complex::Complex64 {}
+/// A nested array is walked level by level; the copy happens at the cell.
+impl<T: CosyCopy> CosyCopy for Vec<T> {}
+impl<T: taylor::DACoefficient> CosyCopy for taylor::da::DA<T> {
+    #[inline]
+    fn cosy_copy(&self) -> Self {
+        if self.cosy_clean() {
+            self.clone()
+        } else {
+            self.cosy_copied()
+        }
+    }
+    #[inline(always)]
+    fn cosy_copy_ref(&self) -> std::borrow::Cow<'_, Self> {
+        if self.cosy_clean() {
+            std::borrow::Cow::Borrowed(self)
+        } else {
+            std::borrow::Cow::Owned(self.cosy_copied())
+        }
+    }
+    #[inline(always)]
+    fn cosy_copy_owned(self) -> Self {
+        self.cosy_cut_owned()
+    }
+}
+impl CosyCopy for RosyValue {
+    #[inline]
+    fn cosy_copy(&self) -> Self {
+        match self {
+            RosyValue::DA(d) => RosyValue::DA(d.cosy_copy()),
+            RosyValue::CD(d) => RosyValue::CD(d.cosy_copy()),
+            other => other.clone(),
+        }
+    }
+    #[inline(always)]
+    fn cosy_copy_ref(&self) -> std::borrow::Cow<'_, Self> {
+        let clean = match self {
+            RosyValue::DA(d) => d.cosy_clean(),
+            RosyValue::CD(d) => d.cosy_clean(),
+            _ => true,
+        };
+        if clean {
+            std::borrow::Cow::Borrowed(self)
+        } else {
+            std::borrow::Cow::Owned(self.cosy_copy())
+        }
+    }
+    #[inline(always)]
+    fn cosy_copy_owned(mut self) -> Self {
+        match &mut self {
+            RosyValue::DA(d) => d.cosy_cut(),
+            RosyValue::CD(d) => d.cosy_cut(),
+            _ => {}
+        }
+        self
+    }
+}
+
+/// `value` as COSY's copy leaves it ([`CosyCopy`]): the generated code wraps
+/// the value of an assignment, and an expression passed to a procedure, in
+/// this.
+#[inline(always)]
+pub fn rosy_cosy_copy<T: CosyCopy>(value: T) -> T {
+    value.cosy_copy_owned()
+}
+
 /// Read an element: `A(I)` for an array, `V(I)` for a vector. An index
 /// outside 1..=len stops the program ([`rosy_index_out_of_bound`]).
 pub trait RosyIndexable {
@@ -982,21 +1354,21 @@ pub trait RosyIndexable {
     fn rosy_index(&self, idx: usize, name: &str) -> Self::Out;
 }
 
-impl<T: Clone> RosyIndexable for Vec<T> {
+impl<T: CosyCopy> RosyIndexable for Vec<T> {
     type Out = T;
     fn rosy_index(&self, idx: usize, name: &str) -> T {
         match self.get(idx.wrapping_sub(1)) {
-            Some(found) => found.clone(),
+            Some(found) => found.cosy_copy(),
             None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
 }
 
-impl<T: Clone> RosyIndexable for [T] {
+impl<T: CosyCopy> RosyIndexable for [T] {
     type Out = T;
     fn rosy_index(&self, idx: usize, name: &str) -> T {
         match self.get(idx.wrapping_sub(1)) {
-            Some(found) => found.clone(),
+            Some(found) => found.cosy_copy(),
             None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
@@ -1033,7 +1405,7 @@ impl RosyIndexable for RosyValue {
         match self {
             RosyValue::Arr(v) => v.rosy_index(idx, name),
             RosyValue::VE(v) => RosyValue::RE(v.rosy_index(idx, name)),
-            other if idx == 1 => other.clone(),
+            other if idx == 1 => other.cosy_copy(),
             _ => rosy_index_out_of_bound(name, idx, 1),
         }
     }
@@ -1093,20 +1465,21 @@ pub trait RosyIndexRef {
     type Out: Clone;
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, Self::Out>;
 }
-impl<T: Clone> RosyIndexRef for Vec<T> {
+impl<T: CosyCopy> RosyIndexRef for Vec<T> {
     type Out = T;
+    #[inline]
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, T> {
         match self.get(idx.wrapping_sub(1)) {
-            Some(found) => std::borrow::Cow::Borrowed(found),
+            Some(found) => found.cosy_copy_ref(),
             None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
 }
-impl<T: Clone> RosyIndexRef for [T] {
+impl<T: CosyCopy> RosyIndexRef for [T] {
     type Out = T;
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, T> {
         match self.get(idx.wrapping_sub(1)) {
-            Some(found) => std::borrow::Cow::Borrowed(found),
+            Some(found) => found.cosy_copy_ref(),
             None => rosy_index_out_of_bound(name, idx, self.len()),
         }
     }
@@ -1119,12 +1492,11 @@ impl RosyIndexRef for f64 {
 }
 impl RosyIndexRef for RosyValue {
     type Out = RosyValue;
+    #[inline]
     fn rosy_index_ref(&self, idx: usize, name: &str) -> std::borrow::Cow<'_, RosyValue> {
         match self {
             RosyValue::Arr(v) => v.rosy_index_ref(idx, name),
-            other if idx == 1 && !matches!(other, RosyValue::VE(_)) => {
-                std::borrow::Cow::Borrowed(other)
-            }
+            other if idx == 1 && !matches!(other, RosyValue::VE(_)) => other.cosy_copy_ref(),
             other => std::borrow::Cow::Owned(other.rosy_index(idx, name)),
         }
     }

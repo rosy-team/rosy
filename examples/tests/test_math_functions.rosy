@@ -58,7 +58,7 @@ BEGIN;
     VARIABLE (VE) vint;
     v := 1.5&2.7&-3.9;
     vint := INT(v);
-    WRITE 6 ST(vint);
+    WRITE 6 vint;
 
     { NINT - round to nearest integer }
     x := 2.4;
@@ -76,7 +76,7 @@ BEGIN;
     { NINT of VE }
     v := 1.4&2.6&-3.5;
     vint := NINT(v);
-    WRITE 6 ST(vint);
+    WRITE 6 vint;
 
     { TYPE - returns type code as RE }
     VARIABLE (RE) tcode;

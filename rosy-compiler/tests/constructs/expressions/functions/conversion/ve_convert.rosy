@@ -1,7 +1,7 @@
 BEGIN;
     VARIABLE (VE) V;
     V := VE(CM(3&4));
-    WRITE 6 ST(V);
+    WRITE 6 V;
 END;
 
 ======= expect

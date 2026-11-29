@@ -84,25 +84,6 @@ impl Transpile for StcreStatement {
         })?;
         requested_variables.extend(output_id_output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.output_var.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.output_var.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.output_var.name.clone());
-                "*"
-            }
-        };
-
         let dest_ty = context
             .variables
             .get(&self.output_var.name)
@@ -115,9 +96,8 @@ impl Transpile for StcreStatement {
             rhs
         };
         let serialization = format!(
-            "{deref}{dest} = {rhs};",
-            deref = dereference,
-            dest = output_id_output.serialization,
+            "{dest} = {rhs};",
+            dest = output_id_output.as_place(),
             rhs = rhs,
         );
 

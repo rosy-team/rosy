@@ -6,7 +6,8 @@
   (Intel COSY 10.2: INDEXED VARIABLE IS NOT DECLARED ARRAY). Expected
   values by hand: FACT(4) = 4*3*2*1*1 = 24, and G counts the calls
   FACT(4), FACT(3), FACT(2), FACT(1), FACT(0): 5. FACT(0) is the boundary
-  with no recursive call: 1, G = 1. }
+  with no recursive call: 1, G = 1. The layout of the reals is COSY's
+  (probe fx_aliascap_rf printing 24, 5, 1, 1 on Intel COSY 10.2). }
 BEGIN;
     VARIABLE (RE) G;
     VARIABLE (RE) R;
@@ -27,7 +28,7 @@ BEGIN;
 END;
 
 ======= expect
- 24.00000000000000
- 5.000000000000000
- 1.000000000000000
- 1.000000000000000
+  24.00000000000000
+  5.000000000000000
+  1.000000000000000
+  1.000000000000000

@@ -22,8 +22,8 @@ BEGIN;
     V2 := 2&4&5;
     V_SUB := V1 - V2;
     V_DIV := V1 / V2;
-    WRITE 6 ST(V_SUB);
-    WRITE 6 ST(V_DIV);
+    WRITE 6 V_SUB;
+    WRITE 6 V_DIV;
     
     { Test with Complex numbers }
     C1 := CM(5&3);

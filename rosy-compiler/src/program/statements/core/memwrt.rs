@@ -1,13 +1,15 @@
 //! # MEMWRT Statement
 //!
-//! Writes COSY memory to a file unit. In Rosy (Rust), there is no COSY memory pool,
-//! so this is a no-op. The unit expression is evaluated for side-effect correctness,
-//! but nothing is written.
+//! COSY writes its memory table to the unit. Rosy has no COSY memory pool, so
+//! MEMWRT writes one line to the unit instead, `MEMWRT is not supported in Rosy
+//! (no COSY memory pool to dump)` (rosy-team/rosy#123 finding 25;
+//! `rosy_lib::core::memory`). It is not an error: programs call it for
+//! diagnostics only.
 //!
 //! ## Syntax
 //!
 //! ```text
-//! MEMWRT c;
+//! MEMWRT unit;
 //! ```
 //!
 //! ## Example
@@ -67,8 +69,11 @@ impl Transpile for MemwrtStatement {
         })?;
         requested_variables.extend(unit_output.requested_variables.iter().cloned());
 
-        // MEMWRT: no COSY memory pool in Rosy — no-op
-        let serialization = format!("let _memwrt_unit = {};", unit_output.as_value(),);
+        // No COSY memory pool to write: say so on the unit.
+        let serialization = format!(
+            "rosy_lib::core::memory::rosy_mem_unsupported({}, \"MEMWRT\")?;",
+            unit_output.as_value(),
+        );
 
         Ok(TranspilationOutput {
             serialization,

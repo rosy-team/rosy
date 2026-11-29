@@ -1,5 +1,9 @@
 BEGIN;
-    { DANOT 1 assignment keeps only linear; remainder is higher orders }
+    { DANOT 1 assignment keeps only linear; remainder is higher orders.
+      Y := X at DANOT 1 copies X (COSY's DACOP), dropping x^2; back at
+      DANOT 3, Z = X - Y = x^2. Rosy used to keep x^2 in Y, so Z was zero
+      (rosy-team/rosy#123, the DACOP finding). Expected: Intel COSY 10.2
+      running the fox section (probe fx_dacop_f.fox). }
     VARIABLE (DA) X;
     VARIABLE (DA) Y;
     VARIABLE (DA) Z;
@@ -13,5 +17,18 @@ BEGIN;
 END;
 
 ======= expect
-     ALL COMPONENTS ZERO
-     -------------------
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       2   2 0
+     -----------------------------------
+
+======= fox
+BEGIN;
+VARIABLE X 100; VARIABLE Y 100; VARIABLE Z 100;
+DAINI 3 2 0 0;
+X := DA(1) * DA(1) + DA(1);
+DANOT 1;
+Y := X;
+DANOT 3;
+Z := X - Y;
+WRITE 6 Z;
+END;

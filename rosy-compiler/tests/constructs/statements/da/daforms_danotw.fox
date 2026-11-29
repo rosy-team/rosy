@@ -1,0 +1,91 @@
+{
+  COSY's DADER, DASCL, DANORO, DANORS and DASGN under DANOTW weights
+  (rosy-team/rosy#123 finding 36). With W = (1, 2) one power of x2 costs
+  order 2 and is stored, and printed, as exponent 2.
+  Reference: Intel COSY 10.2 prints exactly this (probe
+  fx_daforms_c_w.fox; this file is that program).
+  By hand, F = x1 + x2 - 2x1^2 + 3x1x2 + x2^2:
+    d/dx2 = 1 + 3x1 + 2x2;  d/dx1 = 1 - 4x1 + 3x2;
+    x2 -> 3x2: x1 + 3x2 - 2x1^2 + 9x1x2 + 9x2^2; x1 -> -x1 likewise.
+    DANORO in x2 (power = exponent / weight): 0 {1, 2}, 1 {1, 3}, 2 {1}:
+      2, 3, 1, N = 2.  In x1: 0 {1, 1}, 1 {1, 3}, 2 {2}: 1, 3, 2.
+    DANORS with i = 0 sorts by the weight-divided degree, not the
+    weighted order: degree 1 {x1, x2} sums 2, degree 2 sums 6; N = 2.
+  DASGN of -x1 - x2 + x1x2 with n = 2: x2 (weight 2) has no linear
+  coefficient, so S = (-1, 1) and only x1 flips: x1 - x2 - x1x2.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE W 1 2; VARIABLE F 200; VARIABLE G 200; VARIABLE C 1 5; VARIABLE N 1;
+VARIABLE S 1 2; VARIABLE I 1;
+PROCEDURE SHOWC L; WRITE 6 L N C(1) C(2) C(3) C(4); ENDPROCEDURE;
+PROCEDURE RESET; N := 77; LOOP I 1 5; C(I) := 9; ENDLOOP; S(1) := 9; S(2) := 9; ENDPROCEDURE;
+W(1) := 1; W(2) := 2;
+DANOTW W 2;
+DAINI 4 2 0 NM;
+F := DA(1) + DA(2) - 2*DA(1)*DA(1) + 3*DA(1)*DA(2) + DA(2)*DA(2);
+DADER 2 F G; WRITE 6 'DER2' G;
+DADER 1 F G; WRITE 6 'DER1' G;
+DASCL F 2 3 G; WRITE 6 'SCL2' G;
+DASCL F 1 -1 G; WRITE 6 'SCL1' G;
+RESET; DANORO F 2 5 C N; SHOWC 'NORO2';
+RESET; DANORS F 0 5 C N; SHOWC 'NORS0';
+RESET; DANORO F 1 5 C N; SHOWC 'NORO1';
+F := -DA(1) - DA(2) + DA(1)*DA(2);
+RESET; DASGN F 2 S G; WRITE 6 'SGN' G S(1) S(2);
+END;
+
+======= expect
+DER2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   3.000000000000000       1   1 0
+     3   2.000000000000000       2   0 2
+     -----------------------------------
+DER1
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2  -4.000000000000000       1   1 0
+     3   3.000000000000000       2   0 2
+     -----------------------------------
+SCL2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2  -2.000000000000000       2   2 0
+     3   3.000000000000000       2   0 2
+     4   9.000000000000000       3   1 2
+     5   9.000000000000000       4   0 4
+     -----------------------------------
+SCL1
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  -1.000000000000000       1   1 0
+     2  -2.000000000000000       2   2 0
+     3   1.000000000000000       2   0 2
+     4  -3.000000000000000       3   1 2
+     5   1.000000000000000       4   0 4
+     -----------------------------------
+NORO2
+  2.000000000000000
+  2.000000000000000
+  3.000000000000000
+  1.000000000000000
+  9.000000000000000
+NORS0
+  2.000000000000000
+  0.000000000000000
+  2.000000000000000
+  6.000000000000000
+  9.000000000000000
+NORO1
+  2.000000000000000
+  1.000000000000000
+  3.000000000000000
+  2.000000000000000
+  9.000000000000000
+SGN
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2  -1.000000000000000       2   0 2
+     3  -1.000000000000000       3   1 2
+     -----------------------------------
+ -1.000000000000000
+  1.000000000000000

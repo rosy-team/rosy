@@ -3,7 +3,7 @@
   and SHOW's untyped argument X is inferred from the call SHOW Z, so both
   must print the real 1.5, not a one-term DA table. Expected values:
   Intel COSY 10.2 run of the fox section (probe fx_aliascap_rs, Metis,
-  Nov 27 2026); the reals are in Rosy's layout (finding 16). }
+  Nov 27 2026), line by line (trailing blanks are not compared). }
 BEGIN;
     VARIABLE Y;
     VARIABLE Z;
@@ -21,8 +21,8 @@ BEGIN;
 END;
 
 ======= expect
- 1.500000000000000
- 1.500000000000000
+  1.500000000000000
+  1.500000000000000
      I  COEFFICIENT            ORDER EXPONENTS
      1   1.000000000000000       1   1
      ---------------------------------
