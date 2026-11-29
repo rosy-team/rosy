@@ -126,4 +126,25 @@ impl Transpile for RecstStatement {
     }
 }
 
-impl TranspileableStatement for RecstStatement {}
+/// The destination holds a string. Without this edge a `.fox` cell written only
+/// here was typed RE and the generated code didn't compile (`VARIABLE U
+/// 80; RECST -2 '(I4)' U; WRITE 6 '['&U&']'`; Intel COSY 10.2, probe
+/// fx_conv_out.fox).
+impl TranspileableStatement for RecstStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.output_var.name,
+            self.output_var.num_index_dimensions(),
+            rosy_lib::RosyType::ST(),
+            "RECST dest: a string",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}
