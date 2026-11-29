@@ -415,10 +415,10 @@ impl Transpile for ProcedureStatement {
             ) else {
                 break;
             };
-            let stale = seen.requested_variables != now.requested_variables
-                || seen.requested_types != now.requested_types
-                || seen.loc_shadows != now.loc_shadows
-                || seen.inner_shadows != now.inner_shadows;
+            // The types and shadows are computed from the captured names
+            // and from a context that is the same on every round, so a new
+            // name list is the only change that matters.
+            let stale = seen.requested_variables != now.requested_variables;
             *seen = now.clone();
             if !(recursed && stale) || round >= 8 {
                 break;

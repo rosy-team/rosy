@@ -10,16 +10,20 @@
   store made one and two calls down (PN, PN2); through recursion (RECW 3,
   and RECW 0 that stores at once); a global the callee writes directly
   (PG, a control that already worked); a function that writes its
-  argument (FW); and a DA cell assigned a real again afterwards (R: 2).
+  argument (FW); a DA cell assigned a real again afterwards (R: 2); and a
+  store that reaches H2 through ZO's argument D2, which gets it from YO's
+  B only through a call written before YO's own call to PD (ZO is nested
+  in YO and calls it back), so the resolver must go over the handed-on
+  chain more than once (YO 1 G2 G2: H2 = 1+x1, G2 stays 1).
   Expected values: Intel COSY 10.2 run of this program, unchanged (probe
-  fx_aliascap_wb, Metis, Nov 27 2026), line by line; Rosy prints one
+  fx_aliascap_wb4, Metis, Nov 27 2026), line by line; Rosy prints one
   leading blank before a real where COSY prints two plus trailing blanks
   (finding 16), so the layout of the reals is Rosy's. }
 BEGIN;
 VARIABLE N 1; VARIABLE D 100; VARIABLE E 100; VARIABLE F 100;
 VARIABLE H 100; VARIABLE K 100; VARIABLE L 100; VARIABLE M 100;
 VARIABLE J 100; VARIABLE R 100; VARIABLE S 100; VARIABLE T 100;
-VARIABLE C 100; VARIABLE X 100;
+VARIABLE C 100; VARIABLE X 100; VARIABLE G2 100; VARIABLE H2 100;
 PROCEDURE PD A B; B := A + DA(1); ENDPROCEDURE;
 PROCEDURE PR A B; B := A + 2; ENDPROCEDURE;
 PROCEDURE P0 A B; B := 5; ENDPROCEDURE;
@@ -29,6 +33,10 @@ PROCEDURE RECW I A; IF I>0; RECW I-1 A; ELSEIF LO(1); A := A + DA(1); ENDIF;
   ENDPROCEDURE;
 PROCEDURE PG; M := M + DA(1); ENDPROCEDURE;
 FUNCTION FW A; A := A + DA(1); FW := 2; ENDFUNCTION;
+PROCEDURE YO K A B;
+  PROCEDURE ZO C2 D2; YO 0 C2 D2; ENDPROCEDURE;
+  IF K>0; ZO H2 H2; ELSEIF LO(1); PD A B; ENDIF;
+ENDPROCEDURE;
 DAINI 2 1 0 N;
 D := 1; PD D E; WRITE 6 'PD_DE' E D;
 D := 1; C := D; PD D D; WRITE 6 'PD_DD' D C;
@@ -42,6 +50,7 @@ S := 1; RECW 0 S; WRITE 6 'RECW0_S' S;
 M := 1; PG; WRITE 6 'PG_M' M;
 J := 1; X := FW(J); WRITE 6 'FW_J' J X;
 R := 1; PD R R; R := 2; WRITE 6 'PD_RR_REAL' R;
+G2 := 1; H2 := 1; YO 1 G2 G2; WRITE 6 'YO_H2' H2 'YO_G2' G2;
 END;
 
 ======= expect
@@ -101,3 +110,10 @@ FW_J
  2.000000000000000
 PD_RR_REAL
  2.000000000000000
+YO_H2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     ---------------------------------
+YO_G2
+ 1.000000000000000

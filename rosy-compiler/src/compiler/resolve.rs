@@ -679,7 +679,7 @@ impl TypeResolver {
         for used in &indexed {
             self.note_indexed(used);
         }
-        if matches!(slot, TypeSlot::Argument(..)) && self.nodes.contains_key(slot) {
+        if matches!(slot, TypeSlot::Argument(..)) {
             self.formal_writes
                 .entry(slot.clone())
                 .or_default()
@@ -1816,14 +1816,14 @@ impl TypeResolver {
     /// on along chains (`W := Z`) until nothing changes (rosy-team/rosy#123
     /// finding 60).
     fn untype_copies_of(&mut self, mut changed: Vec<TypeSlot>) {
-        let mut done: HashSet<TypeSlot> = changed.iter().cloned().collect();
+        // Every slot retyped here is ANY, so the filter below never picks
+        // it again and the loop ends.
         while !changed.is_empty() {
             let next: Vec<TypeSlot> = self
                 .nodes
                 .iter()
                 .filter(|(slot, node)| {
-                    if done.contains(*slot)
-                        || matches!(node.rule, ResolutionRule::Explicit(_))
+                    if matches!(node.rule, ResolutionRule::Explicit(_))
                         || !node.resolved.is_some_and(|t| !t.is_any())
                     {
                         return false;
@@ -1854,7 +1854,6 @@ impl TypeResolver {
                         reason: "copies a cell that holds different kinds".to_string(),
                     };
                 }
-                done.insert(slot.clone());
             }
             changed = next;
         }
@@ -2074,10 +2073,9 @@ impl TypeResolver {
         // too. Repeat until no formal learns a new kind (recursion).
         loop {
             let mut grew = false;
+            // A variable (not a formal) gets an entry here too; only the
+            // pass below reads it, through the formal it was passed to.
             for (param, cell) in &self.call_arg_whole {
-                if !matches!(cell, TypeSlot::Argument(..)) || param == cell {
-                    continue;
-                }
                 let Some(kinds) = formal.get(param).cloned() else {
                     continue;
                 };
@@ -2481,11 +2479,16 @@ mod copies_and_write_back_tests {
     use std::path::Path;
 
     fn types(src: &str) -> HashMap<String, RosyType> {
-        syntax_config::with_path(Some(Path::new("t.fox")), || {
+        types_in(src, "t.fox")
+    }
+
+    /// Global variables by name, arguments as `PROC.ARG`.
+    fn types_in(src: &str, file: &str) -> HashMap<String, RosyType> {
+        syntax_config::with_path(Some(Path::new(file)), || {
             let program = ast::parse_source(src).unwrap().next().expect("program");
             let mut ast = Program::from_rule_with_includes(
                 program,
-                Some(Path::new("t.fox")),
+                Some(Path::new(file)),
                 &mut IncludeTracker::default(),
             )
             .unwrap()
@@ -2497,6 +2500,9 @@ mod copies_and_write_back_tests {
                 .filter_map(|(slot, node)| match slot {
                     TypeSlot::Variable(scope, name) if scope.is_empty() => {
                         Some((name.clone(), node.resolved?))
+                    }
+                    TypeSlot::Argument(_, callable, arg) => {
+                        Some((format!("{callable}.{arg}"), node.resolved?))
                     }
                     _ => None,
                 })
@@ -2523,6 +2529,61 @@ END;
         // Controls: a real copied from a real, a DA copied from a DA.
         assert_eq!(t["T"], RosyType::RE());
         assert_eq!(t["E"], RosyType::DA());
+    }
+
+    /// Only cells that take Y's value are untyped: `CONS(Y)` reads Y but is
+    /// always a real, so `CONS(Y)+DA(1)` is always a DA; a procedure argument
+    /// given an unrelated series stays a DA, and the real copy T stays RE
+    /// although calls are around.
+    #[test]
+    fn untyping_follows_only_values_of_the_kind_changing_cell() {
+        let t = types(
+            "BEGIN;
+VARIABLE N 1; VARIABLE Y 100; VARIABLE Z 100; VARIABLE C 100;
+VARIABLE S 100; VARIABLE T 100; VARIABLE Q 100; VARIABLE CD 100;
+PROCEDURE SHOW X; WRITE 6 X; ENDPROCEDURE;
+PROCEDURE P2 X2; WRITE 6 X2; ENDPROCEDURE;
+DAINI 2 1 0 N;
+Y := 1.5; Z := Y; C := CONS(Y); CD := CONS(Y)+DA(1); S := 1.5; T := S;
+Q := 2+DA(1); SHOW Z; P2 Q; WRITE 6 Z C CD T Q;
+Y := DA(1); WRITE 6 Y;
+END;
+",
+        );
+        assert_eq!(t["Z"], RosyType::ANY());
+        assert_eq!(t["SHOW.X"], RosyType::ANY());
+        assert_eq!(t["C"], RosyType::RE());
+        assert_eq!(t["CD"], RosyType::DA());
+        assert_eq!(t["T"], RosyType::RE());
+        assert_eq!(t["Q"], RosyType::DA());
+        assert_eq!(t["P2.X2"], RosyType::DA());
+    }
+
+    /// A Rosy-syntax argument declared `(DA)` keeps its declared type even
+    /// when a call passes it a copy of a kind-changing cell.
+    #[test]
+    fn untyping_leaves_declared_arguments_alone() {
+        let t = types_in(
+            "BEGIN;
+    VARIABLE Y;
+    VARIABLE Z;
+    VARIABLE (RE) NM;
+    PROCEDURE SHOW X (DA);
+        WRITE 6 X;
+    ENDPROCEDURE;
+    DAINI 2 1 0 NM;
+    Y := 1.5;
+    Z := Y;
+    SHOW Z;
+    WRITE 6 Z;
+    Y := DA(1);
+    WRITE 6 Y;
+END;
+",
+            "t.rosy",
+        );
+        assert_eq!(t["Z"], RosyType::ANY());
+        assert_eq!(t["SHOW.X"], RosyType::DA());
     }
 
     #[test]
