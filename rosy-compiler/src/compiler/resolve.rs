@@ -495,6 +495,10 @@ pub struct TypeResolver {
     /// (formal, variable) for arguments that are a whole variable, `CS Y`:
     /// if that variable is an array, the formal holds the array.
     pub call_arg_whole: Vec<(TypeSlot, TypeSlot)>,
+    /// Assignments to a procedure or function argument inside its body,
+    /// explicit (fox) formals included: COSY passes arguments by reference,
+    /// so what the callee stores there lands in the caller's variable.
+    pub formal_writes: HashMap<TypeSlot, Vec<ExprRecipe>>,
 }
 
 impl Default for TypeResolver {
@@ -510,6 +514,7 @@ impl TypeResolver {
             call_arg_deps: Vec::new(),
             call_arg_cells: Vec::new(),
             call_arg_whole: Vec::new(),
+            formal_writes: HashMap::new(),
         }
     }
 
@@ -674,6 +679,12 @@ impl TypeResolver {
         recipe.collect_series_flow(&mut flow, &mut indexed);
         for used in &indexed {
             self.note_indexed(used);
+        }
+        if matches!(slot, TypeSlot::Argument(..)) {
+            self.formal_writes
+                .entry(slot.clone())
+                .or_default()
+                .push(recipe.clone());
         }
         let Some(node) = self.nodes.get_mut(slot) else {
             return;
@@ -1787,8 +1798,8 @@ impl TypeResolver {
                 untyped.push(slot.clone());
             }
         }
-        for slot in untyped {
-            if let Some(node) = self.nodes.get_mut(&slot)
+        for slot in &untyped {
+            if let Some(node) = self.nodes.get_mut(slot)
                 && let Some(ty) = node.resolved
             {
                 let any = RosyType::new(rosy_lib::RosyBaseType::ANY, ty.dimensions);
@@ -1798,6 +1809,58 @@ impl TypeResolver {
                     reason: "holds different kinds at different times".to_string(),
                 };
             }
+        }
+        self.untype_copies_of(untyped);
+    }
+
+    /// `Y := 1.5; Z := Y; WRITE 6 Z; Y := DA(1)`: Z was typed from Y while Y
+    /// was still a static DA, but in COSY Z holds whatever Y held when it
+    /// was copied, here the real 1.5. Once Y is untyped, every inferred cell
+    /// with an assignment computed from Y that now evaluates to ANY is
+    /// untyped too, as is every argument a call passes a value of Y, and so
+    /// on along chains (`W := Z`) until nothing changes (rosy-team/rosy#123
+    /// finding 60).
+    fn untype_copies_of(&mut self, mut changed: Vec<TypeSlot>) {
+        // Every slot retyped here is ANY, so the filter below never picks
+        // it again and the loop ends.
+        while !changed.is_empty() {
+            let next: Vec<TypeSlot> = self
+                .nodes
+                .iter()
+                .filter(|(slot, node)| {
+                    if matches!(node.rule, ResolutionRule::Explicit(_))
+                        || !node.resolved.is_some_and(|t| !t.is_any())
+                    {
+                        return false;
+                    }
+                    let copies = node.assign_recipes.iter().any(|r| {
+                        changed.iter().any(|c| r.references_slot(c))
+                            && self.evaluate_recipe(r).is_ok_and(|t| t.is_any())
+                    });
+                    // An argument typed from its calls (a fox formal made a
+                    // DA because every call passes a series, or an untyped
+                    // Rosy-syntax formal: `SHOW Z`) holds Z's kinds once Z
+                    // is untyped.
+                    let passed = self.call_arg_deps.iter().any(|(param, flows)| {
+                        param == *slot && flows.iter().any(|f| changed.contains(f))
+                    });
+                    copies || passed
+                })
+                .map(|(slot, _)| slot.clone())
+                .collect();
+            for slot in &next {
+                if let Some(node) = self.nodes.get_mut(slot)
+                    && let Some(ty) = node.resolved
+                {
+                    let any = RosyType::new(rosy_lib::RosyBaseType::ANY, ty.dimensions);
+                    node.resolved = Some(any);
+                    node.rule = ResolutionRule::InferredFrom {
+                        recipe: ExprRecipe::Literal(any),
+                        reason: "copies a cell that holds different kinds".to_string(),
+                    };
+                }
+            }
+            changed = next;
         }
     }
 
@@ -1921,6 +1984,7 @@ impl TypeResolver {
     /// vector is `Vec<f64>`, those readers are plain reals. `d_in` waits
     /// until `x1` has been updated, so this repeats.
     fn refine_real_uses(&mut self) {
+        let written = self.written_back_types();
         loop {
             let mut changed = false;
             let slots: Vec<TypeSlot> = self.nodes.keys().cloned().collect();
@@ -1940,8 +2004,15 @@ impl TypeResolver {
                 let recipes = node.assign_recipes.clone();
                 let mut next: Option<RosyType> = None;
                 let mut keep = true;
-                for recipe in &recipes {
-                    let Ok(t) = self.evaluate_recipe(recipe) else {
+                // `D := 1; PD D D` with `B := A + DA(1)` in PD: the call
+                // stores a DA into D through the formal, so D is not a real
+                // cell (rosy-team/rosy#123 finding 57).
+                let stores = recipes
+                    .iter()
+                    .map(|r| self.evaluate_recipe(r))
+                    .chain(written.get(&slot).into_iter().flatten().map(|t| Ok(*t)));
+                for t in stores {
+                    let Ok(t) = t else {
                         keep = false;
                         break;
                     };
@@ -1983,6 +2054,60 @@ impl TypeResolver {
                 break;
             }
         }
+    }
+
+    /// What calls store into a caller's variable through a by-reference
+    /// argument: for each variable passed whole (`PD D D`), the kinds the
+    /// callee assigns to that formal, also through a formal it passes on to
+    /// another routine (`PN A B; PD A B`). A recipe that cannot be typed
+    /// counts as ANY.
+    fn written_back_types(&self) -> HashMap<TypeSlot, Vec<RosyType>> {
+        let mut formal: HashMap<TypeSlot, Vec<RosyType>> = HashMap::new();
+        for (slot, recipes) in &self.formal_writes {
+            let entry = formal.entry(slot.clone()).or_default();
+            for recipe in recipes {
+                let t = self
+                    .evaluate_recipe(recipe)
+                    .unwrap_or_else(|_| RosyType::ANY());
+                if !entry.contains(&t) {
+                    entry.push(t);
+                }
+            }
+        }
+        // A formal handed on to another routine's written formal is written
+        // too. Repeat until no formal learns a new kind (recursion).
+        loop {
+            let mut grew = false;
+            // A variable (not a formal) gets an entry here too; only the
+            // pass below reads it, through the formal it was passed to.
+            for (param, cell) in &self.call_arg_whole {
+                let Some(kinds) = formal.get(param).cloned() else {
+                    continue;
+                };
+                let entry = formal.entry(cell.clone()).or_default();
+                for t in kinds {
+                    if !entry.contains(&t) {
+                        entry.push(t);
+                        grew = true;
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        let mut cells: HashMap<TypeSlot, Vec<RosyType>> = HashMap::new();
+        for (param, cell) in &self.call_arg_whole {
+            if let Some(kinds) = formal.get(param) {
+                let entry = cells.entry(cell.clone()).or_default();
+                for t in kinds {
+                    if !entry.contains(t) {
+                        entry.push(*t);
+                    }
+                }
+            }
+        }
+        cells
     }
 
     /// Resolve a single node by evaluating its rule.
@@ -2394,5 +2519,147 @@ mod tests {
         assert_eq!(resolver.nodes[&explicit].resolved, Some(RosyType::DA()));
         assert_eq!(resolver.nodes[&inferred].resolved, Some(RosyType::ANY()));
         assert_eq!(resolver.nodes[&quiet].resolved, Some(RosyType::DA()));
+    }
+}
+
+#[cfg(test)]
+mod copies_and_write_back_tests {
+    //! Cells that copy a cell whose kind changes (rosy-team/rosy#123
+    //! finding 60), and variables a callee writes through an argument
+    //! (finding 57). The construct cases check the printed values; these
+    //! check that the fixes leave the common cells statically typed.
+    use super::*;
+    use crate::ast;
+    use crate::program::{IncludeTracker, Program, syntax_config};
+    use std::path::Path;
+
+    fn types(src: &str) -> HashMap<String, RosyType> {
+        types_in(src, "t.fox")
+    }
+
+    /// Global variables by name, arguments as `PROC.ARG`.
+    fn types_in(src: &str, file: &str) -> HashMap<String, RosyType> {
+        syntax_config::with_path(Some(Path::new(file)), || {
+            let program = ast::parse_source(src).unwrap().next().expect("program");
+            let mut ast = Program::from_rule_with_includes(
+                program,
+                Some(Path::new(file)),
+                &mut IncludeTracker::default(),
+            )
+            .unwrap()
+            .expect("ast");
+            let resolver = TypeResolver::resolve(&mut ast).unwrap().0;
+            resolver
+                .nodes
+                .iter()
+                .filter_map(|(slot, node)| match slot {
+                    TypeSlot::Variable(scope, name) if scope.is_empty() => {
+                        Some((name.clone(), node.resolved?))
+                    }
+                    TypeSlot::Argument(_, callable, arg) => {
+                        Some((format!("{callable}.{arg}"), node.resolved?))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn copies_of_a_kind_changing_cell_are_untyped_others_stay_typed() {
+        let t = types(
+            "BEGIN;
+VARIABLE N 1; VARIABLE Y 100; VARIABLE Z 100; VARIABLE W 100;
+VARIABLE S 100; VARIABLE T 100; VARIABLE D 100; VARIABLE E 100;
+DAINI 2 1 0 N;
+Y := 1.5; Z := Y; W := Z; S := 1.5; T := S; D := DA(1); E := D;
+WRITE 6 Z W T E;
+Y := DA(1); WRITE 6 Y;
+END;
+",
+        );
+        assert_eq!(t["Y"], RosyType::ANY());
+        assert_eq!(t["Z"], RosyType::ANY());
+        assert_eq!(t["W"], RosyType::ANY());
+        // Controls: a real copied from a real, a DA copied from a DA.
+        assert_eq!(t["T"], RosyType::RE());
+        assert_eq!(t["E"], RosyType::DA());
+    }
+
+    /// Only cells that take Y's value are untyped: `CONS(Y)` reads Y but is
+    /// always a real, so `CONS(Y)+DA(1)` is always a DA; a procedure argument
+    /// given an unrelated series stays a DA, and the real copy T stays RE
+    /// although calls are around.
+    #[test]
+    fn untyping_follows_only_values_of_the_kind_changing_cell() {
+        let t = types(
+            "BEGIN;
+VARIABLE N 1; VARIABLE Y 100; VARIABLE Z 100; VARIABLE C 100;
+VARIABLE S 100; VARIABLE T 100; VARIABLE Q 100; VARIABLE CD 100;
+PROCEDURE SHOW X; WRITE 6 X; ENDPROCEDURE;
+PROCEDURE P2 X2; WRITE 6 X2; ENDPROCEDURE;
+DAINI 2 1 0 N;
+Y := 1.5; Z := Y; C := CONS(Y); CD := CONS(Y)+DA(1); S := 1.5; T := S;
+Q := 2+DA(1); SHOW Z; P2 Q; WRITE 6 Z C CD T Q;
+Y := DA(1); WRITE 6 Y;
+END;
+",
+        );
+        assert_eq!(t["Z"], RosyType::ANY());
+        assert_eq!(t["SHOW.X"], RosyType::ANY());
+        assert_eq!(t["C"], RosyType::RE());
+        assert_eq!(t["CD"], RosyType::DA());
+        assert_eq!(t["T"], RosyType::RE());
+        assert_eq!(t["Q"], RosyType::DA());
+        assert_eq!(t["P2.X2"], RosyType::DA());
+    }
+
+    /// A Rosy-syntax argument declared `(DA)` keeps its declared type even
+    /// when a call passes it a copy of a kind-changing cell.
+    #[test]
+    fn untyping_leaves_declared_arguments_alone() {
+        let t = types_in(
+            "BEGIN;
+    VARIABLE Y;
+    VARIABLE Z;
+    VARIABLE (RE) NM;
+    PROCEDURE SHOW X (DA);
+        WRITE 6 X;
+    ENDPROCEDURE;
+    DAINI 2 1 0 NM;
+    Y := 1.5;
+    Z := Y;
+    SHOW Z;
+    WRITE 6 Z;
+    Y := DA(1);
+    WRITE 6 Y;
+END;
+",
+            "t.rosy",
+        );
+        assert_eq!(t["Z"], RosyType::ANY());
+        assert_eq!(t["SHOW.X"], RosyType::DA());
+    }
+
+    #[test]
+    fn a_callee_store_widens_only_when_it_is_not_a_real() {
+        let t = types(
+            "BEGIN;
+VARIABLE N 1; VARIABLE D 100; VARIABLE E 100; VARIABLE F 100; VARIABLE H 100;
+VARIABLE M 100;
+PROCEDURE PD A B; B := A + DA(1); ENDPROCEDURE;
+PROCEDURE P0 A B; B := 5; ENDPROCEDURE;
+PROCEDURE PN A B; PD A B; ENDPROCEDURE;
+DAINI 2 1 0 N;
+D := 1; PD D D; F := 1; P0 F F; H := 1; PN H H; E := 1; PD E M;
+WRITE 6 D F H E;
+END;
+",
+        );
+        assert_eq!(t["D"], RosyType::ANY());
+        assert_eq!(t["H"], RosyType::ANY());
+        // A callee that stores a real, and a variable only read by PD.
+        assert_eq!(t["F"], RosyType::RE());
+        assert_eq!(t["E"], RosyType::RE());
     }
 }

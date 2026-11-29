@@ -246,6 +246,7 @@ impl Transpile for ProcedureCallStatement {
             }
         }
         .clone();
+        context.note_call(&proc_context.decl_id);
 
         let fallback_args;
         let args = if proc_context.args.len() > self.args.len() {

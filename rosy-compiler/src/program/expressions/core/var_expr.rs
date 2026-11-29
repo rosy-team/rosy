@@ -453,6 +453,7 @@ pub fn function_call_transpile_helper(
         }
     }
     .clone();
+    context.note_call(&func_context.decl_id);
 
     // Check that the number of arguments is correct
     if func_context.args.len() != args.len() {

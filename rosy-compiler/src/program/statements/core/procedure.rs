@@ -313,85 +313,120 @@ impl Transpile for ProcedureStatement {
         // asked for while this body is transpiled (recursion) are emitted
         // on the next pass.
         let patterns = context.aliases.borrow().requested_for(&decl_id);
-        let variant_base = (!patterns.is_empty()).then(|| inner_context.clone());
+        let mut body_base = inner_context.clone();
+        let errors_before_body = errors.len();
+        let mut loc_shadows: BTreeMap<String, RosyType> = BTreeMap::new();
 
-        // Transpile each inner statement
-        for stmt in &self.body {
-            match stmt.transpile(&mut inner_context) {
-                Ok(output) => {
-                    serialized_statements.push(output.serialization);
-                    requested_variables.extend(output.requested_variables);
-                }
-                Err(stmt_errors) => {
-                    for e in stmt_errors {
-                        errors.push(e.context(format!(
-                            "...while transpiling statement in procedure '{}'",
-                            self.name
-                        )));
+        // A body that calls this procedure (`RECQ N-1 A`, or a nested
+        // routine that calls back) transpiled that call with the captures
+        // known so far, none on the first round. Transpile it again with
+        // the captures it asked for until they stop changing
+        // (rosy-team/rosy#123 finding 57).
+        for round in 0.. {
+            inner_context = body_base.clone();
+            requested_variables = BTreeSet::new();
+            serialized_statements = Vec::new();
+            errors.truncate(errors_before_body);
+            context.take_call(&decl_id);
+
+            // Transpile each inner statement
+            for stmt in &self.body {
+                match stmt.transpile(&mut inner_context) {
+                    Ok(output) => {
+                        serialized_statements.push(output.serialization);
+                        requested_variables.extend(output.requested_variables);
+                    }
+                    Err(stmt_errors) => {
+                        for e in stmt_errors {
+                            errors.push(e.context(format!(
+                                "...while transpiling statement in procedure '{}'",
+                                self.name
+                            )));
+                        }
                     }
                 }
             }
-        }
 
-        // Update the procedure context with the requested variables,
-        //  first removing those which are locally defined or args
-        requested_variables.retain(|var| {
-            let Some(var_data) = inner_context.variables.get(var) else {
-                return true;
-            };
-            if !matches!(var_data.scope, VariableScope::Local | VariableScope::Arg) {
-                return true;
+            // Update the procedure context with the requested variables,
+            //  first removing those which are locally defined or args
+            requested_variables.retain(|var| {
+                let Some(var_data) = inner_context.variables.get(var) else {
+                    return true;
+                };
+                if !matches!(var_data.scope, VariableScope::Local | VariableScope::Arg) {
+                    return true;
+                }
+                inner_context.uses_loc_ident(var)
+            });
+            if inner_context.split_rk_h && inner_context.outer_bindings.contains_key("H") {
+                requested_variables.insert("H".to_string());
             }
-            inner_context.uses_loc_ident(var)
-        });
-        if inner_context.split_rk_h && inner_context.outer_bindings.contains_key("H") {
-            requested_variables.insert("H".to_string());
-        }
-        // `.fox` may mention one cell as both `np` and `NP`. Both keys
-        // bind the same rust parameter, so keep the first spelling.
-        {
-            let mut seen = BTreeSet::new();
-            requested_variables.retain(|name| seen.insert(inner_context.capture_param_name(name)));
-        }
+            // `.fox` may mention one cell as both `np` and `NP`. Both keys
+            // bind the same rust parameter, so keep the first spelling.
+            {
+                let mut seen = BTreeSet::new();
+                requested_variables
+                    .retain(|name| seen.insert(inner_context.capture_param_name(name)));
+            }
 
-        let loc_shadows: BTreeMap<String, RosyType> = requested_variables
-            .iter()
-            .filter_map(|n| inner_context.higher_shadow_type(n).map(|t| (n.clone(), t)))
-            .collect();
-        let inner_shadows: BTreeSet<String> = requested_variables
-            .iter()
-            .filter(|n| inner_context.closes_over_visible_shadow(n))
-            .cloned()
-            .collect();
-
-        if let Some(proc_context) = context.procedures.get_mut(&self.name) {
-            proc_context.requested_variables = requested_variables.clone();
-            proc_context.requested_types = requested_variables
+            loc_shadows = requested_variables
                 .iter()
-                .filter_map(|n| {
-                    let inner = inner_context.variables.get(n);
-                    let outer = inner_context.outer_bindings.get(n);
-                    let slot = if inner_context.split_rk_h && n == "H" {
-                        outer.or(inner)
-                    } else if inner_context.uses_loc_ident(n) {
-                        outer.or(inner)
-                    } else {
-                        inner.or(outer)
-                    };
-                    slot.map(|v| (n.clone(), v.data.r#type))
-                })
+                .filter_map(|n| inner_context.higher_shadow_type(n).map(|t| (n.clone(), t)))
                 .collect();
-            proc_context.loc_shadows = loc_shadows.clone();
-            proc_context.inner_shadows = inner_shadows;
-        } else {
-            errors.push(
-                anyhow!(
-                    "Procedure '{}' was not found in context after being inserted!",
-                    self.name
-                )
-                .context("...while updating procedure context"),
-            );
+            let inner_shadows: BTreeSet<String> = requested_variables
+                .iter()
+                .filter(|n| inner_context.closes_over_visible_shadow(n))
+                .cloned()
+                .collect();
+
+            if let Some(proc_context) = context.procedures.get_mut(&self.name) {
+                proc_context.requested_variables = requested_variables.clone();
+                proc_context.requested_types = requested_variables
+                    .iter()
+                    .filter_map(|n| {
+                        let inner = inner_context.variables.get(n);
+                        let outer = inner_context.outer_bindings.get(n);
+                        let slot = if inner_context.split_rk_h && n == "H" {
+                            outer.or(inner)
+                        } else if inner_context.uses_loc_ident(n) {
+                            outer.or(inner)
+                        } else {
+                            inner.or(outer)
+                        };
+                        slot.map(|v| (n.clone(), v.data.r#type))
+                    })
+                    .collect();
+                proc_context.loc_shadows = loc_shadows.clone();
+                proc_context.inner_shadows = inner_shadows;
+            } else {
+                errors.push(
+                    anyhow!(
+                        "Procedure '{}' was not found in context after being inserted!",
+                        self.name
+                    )
+                    .context("...while updating procedure context"),
+                );
+            }
+
+            let recursed = context.take_call(&decl_id);
+            let (Some(seen), Some(now)) = (
+                body_base.procedures.get_mut(&self.name),
+                context.procedures.get(&self.name),
+            ) else {
+                break;
+            };
+            // The types and shadows are computed from the captured names
+            // and from a context that is the same on every round, so a new
+            // name list is the only change that matters.
+            let stale = seen.requested_variables != now.requested_variables;
+            *seen = now.clone();
+            if !(recursed && stale) || round >= 8 {
+                break;
+            }
         }
+
+        // Alias variants see this procedure's final captures too.
+        let variant_base = (!patterns.is_empty()).then(|| body_base.clone());
 
         // Serialize arguments
         let serialized_args: Vec<String> = {

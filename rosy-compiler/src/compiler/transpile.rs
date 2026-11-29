@@ -610,6 +610,12 @@ pub struct TranspilationInputContext {
     pub decl_path: String,
     /// Shared by every clone of the context (see [`AliasRegistry`]).
     pub aliases: Rc<RefCell<AliasRegistry>>,
+    /// Declaration ids of the routines called so far, shared by every
+    /// clone. A routine whose body calls itself (directly, or through a
+    /// routine nested in it) transpiled that call before its own captures
+    /// were known; it checks this set and transpiles its body again (see
+    /// [`Self::note_call`]).
+    pub called_decls: Rc<RefCell<BTreeSet<String>>>,
     /// Keyword of the statement being transpiled (`STCRE`, `DAPEE`, ...),
     /// named in the strict-mode report of [`ElementArg`].
     pub statement: String,
@@ -688,6 +694,21 @@ const RUST_RESERVED_IDENTS: &[&str] = &[
 pub const MPI_CONTEXT_KEY: &str = "rosy mpi context";
 
 impl TranspilationInputContext {
+    /// A call site calls the routine `decl_id`. `RECQ N-1 A` inside RECQ
+    /// is transpiled while RECQ's captured globals are still unknown, so it
+    /// would pass none (rosy-team/rosy#123 finding 57): the declaration
+    /// looks for its own id here after its body and, if found, transpiles
+    /// the body again with the captures it now knows.
+    pub fn note_call(&self, decl_id: &str) {
+        self.called_decls.borrow_mut().insert(decl_id.to_string());
+    }
+
+    /// Forget calls of `decl_id` before its body is transpiled, and tell
+    /// afterwards whether the body called it ([`Self::note_call`]).
+    pub fn take_call(&self, decl_id: &str) -> bool {
+        self.called_decls.borrow_mut().remove(decl_id)
+    }
+
     /// Find a case-insensitive match for `name` among the given candidates.
     /// Returns a hint string like " (did you mean 'FOO'? Rosy is case-sensitive)" or empty.
     pub fn case_hint<'a>(name: &str, mut candidates: impl Iterator<Item = &'a String>) -> String {
