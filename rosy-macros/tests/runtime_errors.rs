@@ -792,3 +792,40 @@ fn st_of_re_lo_cm_st_runs() {
     );
     assert_eq!(dynamic, typed);
 }
+
+// ---- LO of a real other than 0 or 1 -------------------------------------
+// Intel COSY 10.2 (probes fx_conv_ve2/lo2.fox): LO(0.5) and LO(3) stop with
+// `$$$ ERROR IN LO, ARGUMENT HAS TO BE 1 (TRUE) OR 0 (FALSE).`; LO(1),
+// LO(0) and LO(-0) are TRUE, FALSE, FALSE (construct case
+// ve_lo_cd_kinds.fox). Rosy gave TRUE for every nonzero real.
+
+#[test]
+#[should_panic(expected = "ERROR IN LO, ARGUMENT HAS TO BE 1 (TRUE) OR 0 (FALSE)")]
+fn lo_of_half() {
+    rosy_macros::rosy!(cosy, "BEGIN; VARIABLE W 1; W := LO(0.5); WRITE 6 W; END;");
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN LO, ARGUMENT HAS TO BE 1 (TRUE) OR 0 (FALSE)")]
+fn lo_of_three_dynamic() {
+    rosy_macros::rosy!(cosy, dynamic, "BEGIN; VARIABLE W 1; W := LO(3); WRITE 6 W; END;");
+}
+
+/// Just above 1 and just below 0 stop too: only exactly 1 and 0 pass.
+#[test]
+#[should_panic(expected = "ERROR IN LO, ARGUMENT HAS TO BE 1 (TRUE) OR 0 (FALSE)")]
+fn lo_of_one_plus_ulp() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE R 1; R := 1+2.220446049250313E-16; WRITE 6 LO(R); END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN LO, ARGUMENT HAS TO BE 1 (TRUE) OR 0 (FALSE)")]
+fn lo_of_negative_one_through_argument() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; PROCEDURE P X; WRITE 6 LO(X); ENDPROCEDURE; P 1; P -1; END;"
+    );
+}

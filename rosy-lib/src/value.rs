@@ -317,11 +317,11 @@ impl RosyST for &RosyValue {
 }
 
 impl RosyLO for &RosyValue {
-    fn rosy_to_logical(self) -> LO {
+    fn rosy_to_logical(self) -> anyhow::Result<LO> {
         match self {
             RosyValue::RE(v) => v.rosy_to_logical(),
             RosyValue::LO(v) => v.rosy_to_logical(),
-            other => other.as_f64() != 0.0,
+            other => (&other.as_f64()).rosy_to_logical(),
         }
     }
 }
@@ -912,9 +912,7 @@ impl ToRosy for crate::CD {
         Cow::Owned(RosyValue::CD(self.clone()))
     }
     fn index_re(&self, i: f64) -> Option<RosyValue> {
-        crate::operators::extract::RosyExtract::rosy_extract(self, &i)
-            .ok()
-            .map(RosyValue::CM)
+        crate::operators::extract::RosyExtract::rosy_extract(self, &i).ok()
     }
 }
 impl ToRosy for Vec<RosyValue> {
@@ -1518,7 +1516,7 @@ mod finding60_tests {
         };
         assert_eq!(n.constant_part(), CM::new(-1.0, -2.0));
         let lin = crate::operators::extract::RosyExtract::rosy_extract(&n, &1.0).unwrap();
-        assert_eq!(lin, CM::new(-3.0, 4.0));
+        assert_eq!(lin, RosyValue::CM(CM::new(-3.0, 4.0)));
         // A list of series is not a vector: as before, the subtraction
         // rejects it rather than reading each series as its constant part.
         let d = DA::variable(1).unwrap();
