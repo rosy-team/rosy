@@ -9,7 +9,8 @@
 
 use anyhow::{Context, Result, bail};
 
-use crate::core::display::RosyDisplay;
+use crate::core::display::{build_exp_str, da_dash_line, display_da_coeff};
+use crate::taylor::cosy_display_rank;
 use crate::taylor::Monomial;
 use crate::taylor::{DA, MAX_VARS, get_runtime};
 
@@ -138,15 +139,20 @@ pub fn rosy_darea(
 // DAPEW
 // ============================================================================
 
-/// Print the terms of a DA vector that have exponent `order_n` in variable `var_i`.
+/// DAPEW unit A I N: print the terms of A (element 0) whose power of x_I is
+/// N, in COSY's layout (mpi_dafox.f SUBROUTINE DAPEW, matched byte for byte
+/// against Intel COSY 10.2, probes fx_conv_pew*.fox):
 ///
-/// If `var_i == 0` all terms of total order `order_n` are printed.
+/// - the header `(8X,A5,I4,A11,I5)`: `        ORDER   1  IN COLUMN    1`;
+/// - the terms of total order N up to min(N + DANOT, the DAINI order), in
+///   the order WRITE lists them, leaving out those below DAEPS (`ABS(C)
+///   .LT.EPS`, as WRITE does); each row is WRITE's (`I6,2X,G22.16,I4,2X,
+///   8(2I2,1X)`) with the exponent of x_I written as 0;
+/// - the column header only once a term is written, then WRITE's dash
+///   line; with no term, `ALL COMPONENTS ZERO` and a short dash line.
 ///
-/// Arguments:
-/// - `unit`: output unit (6 = stdout)
-/// - `da`: DA array — operates on element 0
-/// - `var_i`: 1-based variable index (0 = filter by total order)
-/// - `order_n`: the target order/exponent value
+/// I and N are rounded (NINT). COSY reads past its exponent table for
+/// I = 0; Rosy then filters on the total order N, as it did before.
 pub fn rosy_dapew(
     unit: impl crate::AsF64,
     da: &impl crate::AsDaRef,
@@ -155,67 +161,69 @@ pub fn rosy_dapew(
 ) -> Result<()> {
     let unit = crate::rosy_as_u64(&unit);
     let da = da.as_da_vec();
-    let var_i = crate::rosy_as_usize(&var_i.into_f64());
-    let order_n = crate::rosy_as_u32(&order_n.into_f64());
+    let iia = var_i.into_f64().round() as i64;
+    let ipos = order_n.into_f64().round() as i64;
     use crate::core::file_io::rosy_write_to_unit;
 
     if da.is_empty() {
         return Ok(());
     }
 
-    let num_vars = get_runtime()
-        .context("DAPEW requires DA initialized")?
-        .config
-        .num_vars;
+    let rt = get_runtime().context("DAPEW requires DA initialized")?;
+    let num_vars = rt.config.num_vars;
+    let eps = rt.config.epsilon;
+    let top = (rt.config.max_order as i64 + ipos).min(rt.init_order as i64);
 
-    let da0 = &da[0];
-    let mut output = String::new();
-
-    // COSY DAPEW header format
-    output.push_str(&format!(
-        "        ORDER{:>4}  IN COLUMN{:>5}\n",
-        order_n, var_i
-    ));
-    output.push_str("     I  COEFFICIENT          ORDER EXPONENTS\n");
-
-    let mut terms: Vec<(Monomial, f64)> = da0
+    let mut terms: Vec<(Monomial, f64)> = da[0]
         .coeffs_iter()
         .into_iter()
-        .filter(|(monomial, _coeff)| {
-            if var_i > 0 && var_i <= MAX_VARS {
-                monomial.exponents[var_i - 1] as u32 == order_n
+        .filter(|(m, c)| {
+            let order = m.total_order as i64;
+            let power = if iia == 0 {
+                order
+            } else if iia >= 1 && (iia as usize) <= num_vars.min(MAX_VARS) {
+                m.exponents[iia as usize - 1] as i64
             } else {
-                monomial.total_order as u32 == order_n
-            }
+                0
+            };
+            order >= ipos && order <= top && power == ipos && !(c.abs() < eps)
         })
         .collect();
-
-    // Sort by total order ascending then lexicographic
-    terms.sort_by(|(a, _), (b, _)| {
-        a.total_order
-            .cmp(&b.total_order)
-            .then_with(|| a.exponents.cmp(&b.exponents))
+    terms.sort_by_cached_key(|(m, _)| {
+        (
+            m.total_order,
+            cosy_display_rank(&m.exponents, num_vars),
+            m.exponents,
+        )
     });
 
-    for (idx, (monomial, coeff)) in terms.iter().enumerate() {
-        let order = monomial.total_order;
-        let exp_parts: Vec<String> = (0..num_vars.min(MAX_VARS))
-            .map(|i| format!("{:>2}", monomial.exponents[i]))
-            .collect();
-        let exp_str = exp_parts.join(" ");
-        output.push_str(&format!(
-            "  {:>4}  {} {:>5}   {}\n",
-            idx + 1,
-            coeff.rosy_display(),
-            order,
-            exp_str
-        ));
+    let mut output = format!("        ORDER{ipos:>4}  IN COLUMN{iia:>5}\n");
+    if terms.is_empty() {
+        output.push_str("     ALL COMPONENTS ZERO \n     ------------------- \n");
+    } else {
+        output.push_str("     I  COEFFICIENT          ORDER EXPONENTS\n");
+        for (idx, (m, c)) in terms.iter().enumerate() {
+            // JJ(1..I-1), 0, JJ(I+1..NVMAX): the column asked for reads 0.
+            let mut exps: Vec<u8> = (0..num_vars.min(MAX_VARS)).map(|k| m.exponents[k]).collect();
+            if iia >= 1 {
+                let i = iia as usize - 1;
+                if i < exps.len() {
+                    exps[i] = 0;
+                } else {
+                    exps.resize(i + 1, 0);
+                }
+            }
+            output.push_str(&format!(
+                "{:>6}  {}{:>4}  {}\n",
+                idx + 1,
+                display_da_coeff(*c),
+                m.total_order,
+                build_exp_str(&exps, exps.len()).trim_end()
+            ));
+        }
+        output.push_str(&da_dash_line(terms.len(), num_vars));
+        output.push('\n');
     }
-
-    // COSY separator: 5 spaces + 35 dashes
-    output.push_str("     ");
-    output.push_str(&"-".repeat(35));
-    output.push('\n');
 
     if unit == 6 {
         crate::output::write_stdout(&output);

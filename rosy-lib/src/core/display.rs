@@ -112,7 +112,7 @@ pub(crate) fn display_re(
         )
     }
 }
-fn build_exp_str(exps: &[u8], num_vars: usize) -> String {
+pub(crate) fn build_exp_str(exps: &[u8], num_vars: usize) -> String {
     exps[..num_vars.min(exps.len())]
         .iter()
         .enumerate()
@@ -232,7 +232,7 @@ impl RosyDisplay for &DA {
 }
 
 /// A DA or CD coefficient as COSY writes it: Fortran `G22.16`.
-fn display_da_coeff(c: f64) -> String {
+pub(crate) fn display_da_coeff(c: f64) -> String {
     fortran_g(c, 22, 16, None)
 }
 
@@ -240,7 +240,7 @@ fn display_da_coeff(c: f64) -> String {
 /// `5 - INT(LOG10(terms))` blanks, then dashes up to column
 /// `35 + INT(2.5 * min(variables, 16) + 0.5)`. So it starts under the last
 /// term's number and has the same length whatever the coefficients are.
-fn da_dash_line(terms: usize, num_vars: usize) -> String {
+pub(crate) fn da_dash_line(terms: usize, num_vars: usize) -> String {
     // COSY takes the logarithm in single precision: LOG(FLOAT(IOUT)).
     let digits = ((terms.max(1) as f32).ln() as f64 / 10f64.ln()) as usize;
     let blanks = 5usize.saturating_sub(digits);
