@@ -9,21 +9,30 @@ pub fn get_return_type(input: &RosyType) -> Option<RosyType> {
     }
 }
 
-/// Trait for converting Rosy data types to strings
+/// LO(x): a logical from a real or a logical.
 pub trait RosyLO {
-    fn rosy_to_logical(self) -> LO;
+    fn rosy_to_logical(self) -> anyhow::Result<LO>;
 }
 
-/// Convert real numbers to logical
+/// COSY's LO takes only 1 (TRUE) and 0 (FALSE) and stops on any other real
+/// (Intel COSY 10.2, probes fx_conv_ve2/lo2.fox: LO(0.5) and LO(3) give
+/// "$$$ ERROR IN LO, ARGUMENT HAS TO BE 1 (TRUE) OR 0 (FALSE)."; -0 is
+/// FALSE). Rosy gave TRUE for every nonzero real.
 impl RosyLO for &RE {
-    fn rosy_to_logical(self) -> LO {
-        if *self != 0.0 { true } else { false }
+    fn rosy_to_logical(self) -> anyhow::Result<LO> {
+        if *self == 1.0 {
+            Ok(true)
+        } else if *self == 0.0 {
+            Ok(false)
+        } else {
+            anyhow::bail!("$$$ ERROR IN LO, ARGUMENT HAS TO BE 1 (TRUE) OR 0 (FALSE).")
+        }
     }
 }
 
-/// Convert strings to strings (identity)
+/// A logical stays as it is.
 impl RosyLO for &LO {
-    fn rosy_to_logical(self) -> LO {
-        *self
+    fn rosy_to_logical(self) -> anyhow::Result<LO> {
+        Ok(*self)
     }
 }

@@ -1711,8 +1711,16 @@ impl<T: DACoefficient> Div<T> for DA<T> {
 impl<T: DACoefficient> Div<T> for &DA<T> {
     type Output = Result<DA<T>>;
     fn div(self, rhs: T) -> Self::Output {
-        if da_divisor_vanishes(rhs) {
-            anyhow::bail!("Division by zero");
+        // COSY stops only on an exact zero (DADRE: `CKON.EQ.0.D0`; CDDCM:
+        // `ABS(CCR)+ABS(CCI).EQ.0.D0`); a divisor at or below DAEPS, or not
+        // finite, divides (Intel COSY 10.2, probe fx_conv_div.fox: under
+        // DAEPS 1E-10, x/1E-12 is 1E12 x and x/1E-10 is 1E10 x). Rosy took
+        // a divisor at or below DAEPS for zero.
+        if rhs.cosy_size() == 0.0 {
+            if T::REAL {
+                anyhow::bail!("$$$ ERROR IN DADRE, DIVISOR IS ZERO");
+            }
+            anyhow::bail!("$$$ ERROR IN CDDCM, DIVISOR IS ZERO");
         }
         // COSY's DADRE keeps each quotient unless below DAEPS; its CD form
         // (CDDRE, CDDCM: a product with the reciprocal, CDMCM) cuts the same

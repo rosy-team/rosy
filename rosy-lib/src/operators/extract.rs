@@ -15,7 +15,9 @@ pub fn get_return_type(base: &RosyType, index: &RosyType) -> Option<RosyType> {
         // COSY: `V|(3&3)` is the real `V|3`; `V|(2&4)` is a vector. Which one
         // depends on the range's values, so the result is a cell.
         (VE, VE) => Some(RosyType::ANY()),
-        (CD, RE) | (CD, VE) => Some(RosyType::CM()),
+        // COSY: a CD coefficient is a complex number, but past the DAINI
+        // order it is the real 0 (DAPIC). That depends on the index's value.
+        (CD, RE) | (CD, VE) => Some(RosyType::ANY()),
         _ => None,
     }
 }
@@ -236,25 +238,37 @@ impl RosyExtract<&VE> for &DA {
     }
 }
 
-// CD | RE -> CM (extract 1D CD coefficient for supplied exponent)
+/// A CD coefficient as COSY's DAPIC gives it: the complex coefficient, or
+/// the real 0 when the exponents add up past the DAINI order (`IO.GT.NOMAX`:
+/// NTYP = NRE, 0). Intel COSY 10.2, probe fx_conv_ve2.fox: with DAINI order
+/// 2, `C|2` of a CD is the complex 0 and `C|3` the real 0 (TYPE 1). Rosy
+/// gave the complex 0 for both.
+fn cd_coefficient(cd: &CD, monomial: Option<Monomial>) -> Result<crate::RosyValue> {
+    let nomax = crate::taylor::get_runtime()
+        .map(|rt| rt.init_order)
+        .unwrap_or(u32::MAX);
+    Ok(match monomial {
+        Some(m) if u32::from(m.total_order) <= nomax => crate::RosyValue::CM(cd.get_coeff(&m)),
+        _ => crate::RosyValue::RE(0.0),
+    })
+}
+
+// CD | RE -> CM, or RE 0 past the DAINI order (see `cd_coefficient`)
 //
 // COSY semantics: the RE value is the exponent of the first variable.
 // `CD(1) | 1` extracts the coefficient of x1^1 from the CD representing x1,
 // which is (1.0, 0.0).
 impl RosyExtract<&RE> for &CD {
-    type Output = CM;
+    type Output = crate::RosyValue;
 
     fn rosy_extract(self, index: &RE) -> Result<Self::Output> {
-        Ok(match dapic_monomial(std::slice::from_ref(index))? {
-            Some(monomial) => self.get_coeff(&monomial),
-            None => Default::default(),
-        })
+        cd_coefficient(self, dapic_monomial(std::slice::from_ref(index))?)
     }
 }
 
-// CD | VE -> CM (extract CD coefficient by exponent vector)
+// CD | VE -> CM, or RE 0 past the DAINI order (see `cd_coefficient`)
 impl RosyExtract<&VE> for &CD {
-    type Output = CM;
+    type Output = crate::RosyValue;
 
     fn rosy_extract(self, index: &VE) -> Result<Self::Output> {
         let config = crate::taylor::get_config()
@@ -266,10 +280,7 @@ impl RosyExtract<&VE> for &CD {
                 config.num_vars
             );
         }
-        Ok(match dapic_monomial(index)? {
-            Some(monomial) => self.get_coeff(&monomial),
-            None => Default::default(),
-        })
+        cd_coefficient(self, dapic_monomial(index)?)
     }
 }
 

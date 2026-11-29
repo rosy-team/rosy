@@ -92,8 +92,13 @@ impl Transpile for NotExpr {
         };
         requested_variables.extend(operand_output.requested_variables.iter().cloned());
 
+        // A cell holding a real: any nonzero real counts as TRUE here, as
+        // before LO learned to stop on reals other than 0 and 1.
         let serialization = if operand_type.is_any() {
-            format!("(!RosyLO::rosy_to_logical({}))", operand_output.as_ref())
+            format!(
+                "(!RosyLO::rosy_to_logical({}).unwrap_or(true))",
+                operand_output.as_ref()
+            )
         } else {
             format!("RosyNot::rosy_not({})?", operand_output.as_ref())
         };

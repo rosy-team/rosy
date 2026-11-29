@@ -69,3 +69,13 @@ impl RosyNeg for RosyValue {
         }
     }
 }
+
+/// `-A` of a whole array. COSY negates as a product with -1, and its `*`
+/// takes no array: Intel COSY 10.2 stops with "$$$ ERROR IN OPERATOR *,
+/// RIGHT ARGUMENT HAS WRONG TYPE:" for an array of reals, vectors, complex
+/// numbers or DAs alike (probes fx_conv_neg_re/ve/cm/da.fox). Rosy's
+/// generated code didn't compile for CM, VE, DA or CD arrays (and an
+/// array of reals of rank 1 was negated as if it were a vector).
+pub fn rosy_neg_array<T>(_array: &T) -> Result<T> {
+    anyhow::bail!("$$$ ERROR IN OPERATOR *, RIGHT ARGUMENT HAS WRONG TYPE:")
+}
