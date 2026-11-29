@@ -130,12 +130,11 @@ impl RosyDiv<&RE> for &DA {
 impl RosyDiv<&CM> for &DA {
     type Output = CD;
     fn rosy_div(self, other: &CM) -> Result<Self::Output> {
-        // Create CD from the complex number
-        let cm_cd = CD::complex_constant(*other);
-        // Create CD from the DA (which becomes the real part)
-        let da_cd = CD::from_da(self);
-        // Divide them
-        &da_cd / &cm_cd
+        // A CD divided by the constant, as for CD / CM: COSY stops only on
+        // an exact zero. Going through a constant CD took a divisor at or
+        // below DAEPS for zero (probe fx_conv_div.fox: x/CM(1E-11&0) under
+        // DAEPS 1E-10 is 1E11 x).
+        &CD::from_da(self) / *other
     }
 }
 

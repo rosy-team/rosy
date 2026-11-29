@@ -829,3 +829,37 @@ fn lo_of_negative_one_through_argument() {
         "BEGIN; PROCEDURE P X; WRITE 6 LO(X); ENDPROCEDURE; P 1; P -1; END;"
     );
 }
+
+// ---- DA / CD divided by an exact zero -----------------------------------
+// Intel COSY 10.2 (probes fx_conv_div3/div4.fox): X/(-0) of a DA stops with
+// `$$$ ERROR IN DADRE, DIVISOR IS ZERO`, a CD over CM(0&0) with `$$$ ERROR
+// IN CDDCM, DIVISOR IS ZERO`. A divisor at or below DAEPS divides
+// (construct case da_div_small_const.fox).
+
+#[test]
+#[should_panic(expected = "ERROR IN DADRE, DIVISOR IS ZERO")]
+fn da_div_zero() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE X 100; DAINI 2 1 0 N; X := (3+DA(1))/0; WRITE 6 X; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN DADRE, DIVISOR IS ZERO")]
+fn da_div_negative_zero_dynamic() {
+    rosy_macros::rosy!(
+        cosy,
+        dynamic,
+        "BEGIN; VARIABLE N 1; VARIABLE X 100; DAINI 2 1 0 N; X := (3+DA(1))/(-0); WRITE 6 X; END;"
+    );
+}
+
+#[test]
+#[should_panic(expected = "ERROR IN CDDCM, DIVISOR IS ZERO")]
+fn cd_div_complex_zero() {
+    rosy_macros::rosy!(
+        cosy,
+        "BEGIN; VARIABLE N 1; VARIABLE X 100; DAINI 2 1 0 N; X := (3+DA(1))*CM(0&1); X := X/CM(0&0); WRITE 6 X; END;"
+    );
+}
