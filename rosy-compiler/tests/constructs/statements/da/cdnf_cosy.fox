@@ -19,6 +19,10 @@
   here equals to all 16 digits. COSY's last digit differs on 14 lines
   (relative 4.4e-16 at most, its cos/sin), e.g. SMALLMU1 x3 COSY
   0.5000000000000006, here 0.5000000000000004.
+  The last digit of these factors is rounding noise (the exact real part
+  of 1/(1-e^{i phi}) is 1/2); Rosy takes cos/sin from the libm crate so
+  the digits are the same on every platform, and a few lines differ from
+  the hand values above in the last digit only (at most 1e-15 relative).
 }
 BEGIN;
 VARIABLE NM 1; VARIABLE A 2000; VARIABLE Q 2000; VARIABLE RES 1 10; VARIABLE RD 1; VARIABLE NR 1;
@@ -121,7 +125,7 @@ EXACTCOMBO
     10 0.5000000000000004     -4.983322211629621       2   0 0  1 0  0 1
     11 0.5000000000000000      1.270239436512194       3   3 0  0 0  0 0
     12 0.5000000000000000     0.7308479735390511       3   2 0  0 0  1 0
-    13 0.4999999999999997     -2.184595046405092       3   0 1  1 0  0 1
+    13 0.5000000000000002     -2.184595046405092       3   0 1  1 0  0 1
 
 TWOPI
      I  COEFFICIENTS                           ORDER EXPONENTS

@@ -20,6 +20,10 @@
   value equals to all 16 digits. COSY's last digit differs on many lines
   (relative 4.0e-16 at most, its cos/sin), e.g. BASE x1 COSY
   0.4999999999999999 + 1.616364071882914i, here 0.4999999999999998.
+  The last digit of these factors is rounding noise (the exact real part
+  of 1/(1-e^{i phi}) is 1/2); Rosy takes cos/sin from the libm crate so
+  the digits are the same on every platform, and a few lines differ from
+  the hand values above in the last digit only (at most 1e-15 relative).
 }
 BEGIN;
 VARIABLE NM 1; VARIABLE A 2000; VARIABLE S 2000; VARIABLE B 2000; VARIABLE C 2000;
@@ -77,7 +81,7 @@ BASE
 MODULI
      I  COEFFICIENTS                           ORDER EXPONENTS
      1  1.000000000000002      7.958289865867010       0   0 0  0 0
-     2 0.7519565335776511      1.444553705913827       1   1 0  0 0
+     2 0.7519565335776514      1.444553705913827       1   1 0  0 0
      3 -23.20699246025325      12.93636623023243       1   0 1  0 0
      4  1.000000000000000      0.000000000000000       1   0 0  1 0
      5 0.2374401991052799     0.3444735390592314       1   0 0  0 1
@@ -91,7 +95,7 @@ MODULI
 PARTIAL
      I  COEFFICIENTS                           ORDER EXPONENTS
      1  1.000000000000002      7.958289865867010       0   0 0  0 0
-     2 0.7519565335776511      1.444553705913827       1   1 0  0 0
+     2 0.7519565335776514      1.444553705913827       1   1 0  0 0
      3 -23.20699246025325      12.93636623023243       1   0 1  0 0
      4 0.5000000000000008      3.979144932933505       1   0 0  1 0
      5 0.5000000000000008      3.979144932933505       1   0 0  0 1

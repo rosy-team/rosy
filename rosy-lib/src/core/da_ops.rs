@@ -1055,12 +1055,14 @@ fn exponent_or_zero(monomial: &crate::taylor::Monomial, k: usize, num_vars: usiz
     }
 }
 
-/// cos(phi) and sin(phi) from two separate libm calls. An optimised build
-/// would otherwise merge them into one sincos call, whose sin differs from
-/// sin's in the last bit on macOS (sin(0.75)), so `rosy run` and
-/// `rosy build -r` would print different last digits.
+/// cos(phi) and sin(phi) from the pure-Rust `libm` crate, so CDNF and
+/// CDNFDS give the same bits on every platform and in every build: the
+/// platform's sin/cos differ in the last bit between macOS and Linux, and an
+/// optimised build may merge them into one sincos call whose sin differs
+/// again (sin(0.75) on macOS). The last digits of those normal-form factors
+/// are rounding noise either way; this only makes them reproducible.
 fn cos_sin_separate(phi: f64) -> (f64, f64) {
-    (phi.cos(), std::hint::black_box(phi).sin())
+    (libm::cos(phi), libm::sin(phi))
 }
 
 /// Multiply `coeff` by 1/(CCRI + i CCII) the way COSY does: drop the term
@@ -1287,7 +1289,12 @@ pub fn rosy_cdnfds(
             for j in 0..im {
                 let n = exponent_or_zero(&monomial, j, num_vars);
                 phi += arguments[j] * n as f64;
-                rrr *= moduli[j].powi(n as i32);
+                // r^n by plain repeated multiplication: f64::powi calls the
+                // platform's __powidf2, whose rounding differs between
+                // libgcc and compiler-rt (last bit).
+                for _ in 0..n {
+                    rrr *= moduli[j];
+                }
             }
             let (cos, sin) = cos_sin_separate(phi);
             let ccri = 1.0 - rrr * cos;
