@@ -132,7 +132,12 @@ fn dispatch_builtin_function(
                 bail!("Unknown intrinsic `{name}`");
             }
             Ok(Expr {
-                inner: IntrinsicCallExpr { name, args }.into(),
+                inner: IntrinsicCallExpr {
+                    name,
+                    args,
+                    wide_arg: Default::default(),
+                }
+                .into(),
                 source_location: loc,
             })
         }

@@ -676,6 +676,20 @@ pub fn function_call_transpile_helper(
                     ));
                     serialized_args.push(format!("&mut {}", temp_name));
                     requested_variables.extend(arg_output.requested_variables);
+                    if let Some(vname) = arg_expr.as_bare_variable_name() {
+                        let star = match context.variables.get(vname).map(|v| v.scope.clone()) {
+                            Some(VariableScope::Local) | None => "",
+                            Some(VariableScope::Arg | VariableScope::Higher) => "*",
+                        };
+                        let (pre, wb) =
+                            crate::program::statements::core::procedure_call::unany_writeback(
+                                &temp_name,
+                                &format!("{star}{}", context.rust_ident(vname)),
+                                &expected_type,
+                            );
+                        prelude_decls.extend(pre);
+                        writeback_decls.extend(wb);
+                    }
                 } else if let Some(override_serialization) = prelude_overrides.remove(&i) {
                     // (a) bare-variable duplicate: use the pre-staged temp.
                     serialized_args.push(override_serialization);

@@ -522,6 +522,19 @@ impl Transpile for ProcedureCallStatement {
                         ));
                         serialized_args.push(format!("&mut {}", temp_name));
                         requested_variables.extend(arg_output.requested_variables);
+                        if let Some(name) = arg_expr.as_bare_variable_name() {
+                            let star = match context.variables.get(name).map(|v| v.scope.clone()) {
+                                Some(VariableScope::Local) | None => "",
+                                Some(VariableScope::Arg | VariableScope::Higher) => "*",
+                            };
+                            let (pre, wb) = unany_writeback(
+                                &temp_name,
+                                &format!("{star}{}", context.rust_ident(name)),
+                                &expected_type,
+                            );
+                            prelude_decls.extend(pre);
+                            writeback_decls.extend(wb);
+                        }
                     } else if let Some(override_serialization) = prelude_overrides.remove(&i) {
                         // (a) bare-variable duplicate.
                         serialized_args.push(override_serialization);
@@ -607,6 +620,25 @@ impl Transpile for ProcedureCallStatement {
             Err(errors)
         }
     }
+}
+
+/// An untyped (ANY) variable handed to a typed formal goes in as a
+/// converted copy, `temp`. COSY passes the variable itself, so what the
+/// routine stores there must land in it: after the call the copy is
+/// stored back into `cell` (spelled with its `*`), but only when the
+/// routine changed it, so a cell the routine only read keeps its own kind
+/// (a real given to a DA formal stays a real). Arrays are not written back.
+pub fn unany_writeback(temp: &str, cell: &str, expected: &RosyType) -> (Vec<String>, Vec<String>) {
+    if expected.dimensions != 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let before = format!("{temp}_in");
+    (
+        vec![format!("let {before} = {temp}.clone();")],
+        vec![format!(
+            "if {temp} != {before} {{ {cell} = RosyValue::from({temp}); }}"
+        )],
+    )
 }
 
 /// COSY hands a procedure an argument that is not a bare variable (`P X+0`,

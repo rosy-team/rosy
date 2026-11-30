@@ -10,13 +10,54 @@ use crate::transpile::{
 };
 use anyhow::{Context, Error, Result, bail};
 use rosy_lib::RosyType;
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
+use std::rc::Rc;
+
+/// The slots a `CONS`/`INT`/`NINT` argument reads, and the resolver's set of
+/// cells that can hold a CM, CD or vector (filled after resolution).
+pub type WideArg = RefCell<Option<(Vec<TypeSlot>, Rc<RefCell<crate::resolve::WideKinds>>)>>;
 
 /// A registry-backed intrinsic call.
 #[derive(Debug)]
 pub struct IntrinsicCallExpr {
     pub name: String,
     pub args: Vec<Expr>,
+    /// Set while the resolver builds this call's recipe (see
+    /// [`Self::arg_holds_wide_kind`]).
+    pub wide_arg: WideArg,
+}
+
+impl IntrinsicCallExpr {
+    /// Remember which cells the argument of a `CONS`/`INT`/`NINT` reads.
+    fn note_wide_arg(&self, resolver: &TypeResolver, inner: &ExprRecipe) {
+        if crate::resolve::kind_preserving_intrinsic(&self.name) {
+            *self.wide_arg.borrow_mut() = Some((
+                crate::resolve::value_slots(inner),
+                resolver.wide_kinds.clone(),
+            ));
+        }
+    }
+
+    /// The argument reads a cell that can hold a CM, CD or vector, so
+    /// `CONS`/`INT`/`NINT` of it (when untyped) keeps that kind instead of
+    /// giving a real (rosy-team/rosy#123, final typing round).
+    fn arg_holds_wide_kind(&self) -> bool {
+        self.wide_arg
+            .borrow()
+            .as_ref()
+            .is_some_and(|(slots, wide)| wide.borrow().kept_by(&self.name, slots))
+    }
+
+    fn unary_result(&self, spec: &rosy_lib::Intrinsic, input: &RosyType) -> Option<RosyType> {
+        if input.is_any()
+            && crate::resolve::kind_preserving_intrinsic(&self.name)
+            && self.arg_holds_wide_kind()
+        {
+            return Some(RosyType::ANY());
+        }
+        spec.unary_return_type(input)
+    }
 }
 
 impl Transpile for IntrinsicCallExpr {
@@ -49,8 +90,8 @@ impl Transpile for IntrinsicCallExpr {
 
         let q = if spec.fallible { "?" } else { "" };
         let result_ty = match spec.arity {
-            1 => spec
-                .unary_return_type(&arg_types[0])
+            1 => self
+                .unary_result(spec, &arg_types[0])
                 .unwrap_or_else(RosyType::ANY),
             2 => spec
                 .binary_return_type(&arg_types[0], &arg_types[1])
@@ -99,7 +140,7 @@ impl TranspileableExpr for IntrinsicCallExpr {
                 let inner_type = self.args[0]
                     .type_of(context)
                     .with_context(|| format!("Failed to type operand of `{}`", self.name))?;
-                spec.unary_return_type(&inner_type).ok_or_else(|| {
+                self.unary_result(spec, &inner_type).ok_or_else(|| {
                     anyhow::anyhow!("`{}` not supported for type: {:?}", self.name, inner_type)
                 })
             }
@@ -129,6 +170,11 @@ impl TranspileableExpr for IntrinsicCallExpr {
                 return Some(Err(e));
             }
         }
+        // A CONS in a WRITE list has no recipe of its own.
+        if self.args.len() == 1 {
+            let inner = resolver.build_expr_recipe(&self.args[0], ctx, &mut HashSet::new());
+            self.note_wide_arg(resolver, &inner);
+        }
         Some(Ok(()))
     }
 
@@ -141,6 +187,7 @@ impl TranspileableExpr for IntrinsicCallExpr {
         match self.args.len() {
             1 => {
                 let inner = resolver.build_expr_recipe(&self.args[0], ctx, deps);
+                self.note_wide_arg(resolver, &inner);
                 ExprRecipe::UnaryIntrinsic {
                     name: self.name.clone(),
                     inner: Box::new(inner),

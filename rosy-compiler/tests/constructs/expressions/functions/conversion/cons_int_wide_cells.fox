@@ -1,0 +1,113 @@
+{ CONS, INT and NINT of an untyped (ANY) cell keep a CM, CD or vector
+  kind (rosy-team/rosy#123, final typing round): COSY's CONS of a CM is the
+  CM, of a CD its complex constant part, INT and NINT of a vector work
+  element by element. Rosy typed the result of all three as a real
+  whenever the argument was untyped, so CONS of a CM or CD cell lost the
+  imaginary part and INT/NINT of a vector cell gave one real (and
+  W := NINT(V) did not compile once V became a vector). Now the result is
+  untyped only when the resolver knows the cell can hold a CM, CD or
+  vector; otherwise it stays a real (PHAD's CONS(Y(...)) of its series).
+  Cells are made untyped by passing them to SHOW's argument.
+  Covered: CONS of a CM cell (C), of a CD cell (D), INT/NINT of a vector
+  cell (V: 1.4 -2.6 3.5 -> 1 -2 3 and 1 -3 4), CONS of the vector (COSY
+  gives 3.5); controls that stay reals: CONS/INT/NINT of a real cell
+  (2.7 -> 2.7 2 3) and CONS of a DA cell (3); results stored (X := CONS(D),
+  W := NINT(V), U := CONS(A)) and used (T := CONS(X)+1); through a
+  procedure argument (PC V, PC R); an array element (AR(1) a CM, AR(2) the
+  real 9.6 -> 10); a global read in a procedure (PG); NINT of -0.5 and 0.5
+  (away from zero: -1, 1); a cell that held a DA before its CM (Z); a
+  one-word real cell (K: NINT(2.5) = 3, INT(-2.5) = -2).
+  Expected values: Intel COSY 10.2 run of this program, unchanged (probe
+  fx_cdtype_cons3, Metis, Nov 29 2026), byte for byte. }
+BEGIN;
+VARIABLE N 1; VARIABLE C 100; VARIABLE D 100; VARIABLE V 100; VARIABLE R 100;
+VARIABLE X 100; VARIABLE W 100; VARIABLE A 100; VARIABLE U 100;
+VARIABLE AR 100 2; VARIABLE G 100; VARIABLE T 100; VARIABLE Y 100; VARIABLE Z 100;
+VARIABLE K 1;
+PROCEDURE SHOW X; WRITE 6 'SHOW' X; ENDPROCEDURE;
+PROCEDURE PC X; WRITE 6 'PC' CONS(X) INT(X); ENDPROCEDURE;
+PROCEDURE PG; WRITE 6 'PG' CONS(G); ENDPROCEDURE;
+DAINI 2 2 0 N;
+C := CM(1.5&2.5); SHOW C; WRITE 6 'CONS_CM' CONS(C);
+D := CM(3&4)*CD(1) + CM(5&-6); SHOW D; WRITE 6 'CONS_CD' CONS(D);
+V := 1.4&-2.6&3.5; SHOW V; WRITE 6 'INT_VE' INT(V); WRITE 6 'NINT_VE' NINT(V);
+WRITE 6 'CONS_VE' CONS(V);
+R := 2.7; SHOW R; WRITE 6 'CONS_RE' CONS(R) INT(R) NINT(R);
+A := 2*DA(1)+3; SHOW A; WRITE 6 'CONS_DA' CONS(A);
+X := CONS(D); WRITE 6 'X' X;
+W := NINT(V); WRITE 6 'W' W;
+U := CONS(A); WRITE 6 'U' U;
+T := CONS(X) + 1; WRITE 6 'T' T;
+PC V; PC R;
+AR(1) := CM(7&8); AR(2) := 9.6; WRITE 6 'AR' CONS(AR(1)) NINT(AR(2));
+G := CM(0&-1); SHOW G; PG;
+Y := -0.5&0.5; SHOW Y; WRITE 6 'NINT_Y' NINT(Y);
+Z := DA(2); Z := CM(2&3); SHOW Z; WRITE 6 'CONS_Z' CONS(Z);
+K := 2.5; WRITE 6 'K' NINT(K) INT(-K);
+END;
+
+======= expect
+SHOW
+ (  1.50000000     ,  2.50000000     )
+CONS_CM
+ (  1.50000000     ,  2.50000000     )
+SHOW
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  5.000000000000000     -6.000000000000000       0   0 0
+     2  3.000000000000000      4.000000000000000       1   1 0
+                                      
+CONS_CD
+ (  5.00000000     , -6.00000000     )
+SHOW
+   1.400000      -2.600000       3.500000       
+INT_VE
+   1.000000      -2.000000       3.000000       
+NINT_VE
+   1.000000      -3.000000       4.000000       
+CONS_VE
+  3.500000000000000     
+SHOW
+  2.700000000000000     
+CONS_RE
+  2.700000000000000     
+  2.000000000000000     
+  3.000000000000000     
+SHOW
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       0   0 0
+     2   2.000000000000000       1   1 0
+     -----------------------------------
+CONS_DA
+  3.000000000000000     
+X
+ (  5.00000000     , -6.00000000     )
+W
+   1.000000      -3.000000       4.000000       
+U
+  3.000000000000000     
+T
+ (  6.00000000     , -6.00000000     )
+PC
+  3.500000000000000     
+   1.000000      -2.000000       3.000000       
+PC
+  2.700000000000000     
+  2.000000000000000     
+AR
+ (  7.00000000     ,  8.00000000     )
+  10.00000000000000     
+SHOW
+ (  0.00000000     , -1.00000000     )
+PG
+ (  0.00000000     , -1.00000000     )
+SHOW
+  -.5000000      0.5000000       
+NINT_Y
+  -1.000000       1.000000       
+SHOW
+ (  2.00000000     ,  3.00000000     )
+CONS_Z
+ (  2.00000000     ,  3.00000000     )
+K
+  3.000000000000000     
+ -2.000000000000000     
