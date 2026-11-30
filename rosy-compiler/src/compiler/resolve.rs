@@ -1601,6 +1601,7 @@ impl TypeResolver {
             }
         }
 
+        let cd_cells = self.cells_that_can_hold_cd();
         let slots: Vec<TypeSlot> = self.nodes.keys().cloned().collect();
         for slot in slots {
             let (explicit, ty, saw_da, saw_vec, probed, indexed, recipes, holds_cd) = {
@@ -1608,15 +1609,9 @@ impl TypeResolver {
                     continue;
                 };
                 let Some(ty) = node.resolved else { continue };
-                // A cell that is also given a CD (`Z := (3+4*I)*CD(1) + 1`
-                // next to a statically CD assignment) must not be narrowed
-                // to a DA: that drops the imaginary parts.
-                let holds_cd = ty.is_any()
-                    && node.saw_da
-                    && node.assign_recipes.iter().any(|r| {
-                        self.evaluate_recipe(r)
-                            .is_ok_and(|t| t.base_type == rosy_lib::RosyBaseType::CD)
-                    });
+                // A cell that can also be given a CD must not be narrowed to
+                // a DA: the conversion keeps only the real constant part.
+                let holds_cd = cd_cells.contains(&slot);
                 (
                     matches!(node.rule, ResolutionRule::Explicit(_)),
                     ty,
@@ -1651,6 +1646,19 @@ impl TypeResolver {
                         "TYPE() reads this cell",
                     ))
                 }
+            } else if saw_da
+                && !saw_vec
+                && holds_cd
+                && !ty.is_any()
+                && matches!(
+                    ty.base_type,
+                    rosy_lib::RosyBaseType::RE | rosy_lib::RosyBaseType::VE
+                )
+            {
+                Some((
+                    RosyType::new(rosy_lib::RosyBaseType::ANY, ty.dimensions),
+                    "holds a DA or a CD",
+                ))
             } else if saw_da
                 && !saw_vec
                 && !holds_cd
@@ -1707,6 +1715,116 @@ impl TypeResolver {
         }
         self.keep_kind_changes_untyped();
         self.refine_real_uses();
+    }
+
+    /// Cells that can hold a CD at some point (rosy-team/rosy#123, final
+    /// typing round): a cell assigned a CD value, a formal some call passes
+    /// a CD-holding cell (`SHOW C` with `C := CD(1)`), a formal that stores
+    /// a CD and every variable a call hands to it whole (`MK W` with
+    /// `X := CD(1)*2` in MK), a function result whose result variable holds
+    /// one, and so on along copies (`G1 := C`) until nothing changes. A
+    /// series cell in this set is not narrowed to a DA: converting a CD to a
+    /// DA keeps only its real constant part.
+    fn cells_that_can_hold_cd(&self) -> HashSet<TypeSlot> {
+        let mut cd: HashSet<TypeSlot> = self
+            .nodes
+            .iter()
+            .filter(|(_, n)| {
+                n.resolved
+                    .is_some_and(|t| t.base_type == rosy_lib::RosyBaseType::CD)
+            })
+            .map(|(s, _)| s.clone())
+            .collect();
+        // Formals whose stores reach the variable a call passes whole.
+        let mut writes_cd: HashSet<TypeSlot> = HashSet::new();
+        loop {
+            let mut grew = false;
+            for (slot, node) in &self.nodes {
+                if cd.contains(slot) {
+                    continue;
+                }
+                let assigned = node
+                    .assign_recipes
+                    .iter()
+                    .any(|r| self.recipe_may_be_cd(r, &cd));
+                let passed = self
+                    .call_arg_deps
+                    .iter()
+                    .any(|(param, flows)| param == slot && flows.iter().any(|f| cd.contains(f)));
+                let mirrored = matches!(&node.rule, ResolutionRule::Mirror { source, .. }
+                    if cd.contains(source));
+                if assigned || passed || mirrored {
+                    cd.insert(slot.clone());
+                    grew = true;
+                }
+            }
+            for (formal, recipes) in &self.formal_writes {
+                if !writes_cd.contains(formal)
+                    && recipes.iter().any(|r| self.recipe_may_be_cd(r, &cd))
+                {
+                    writes_cd.insert(formal.clone());
+                    cd.insert(formal.clone());
+                    grew = true;
+                }
+            }
+            for (param, cell) in &self.call_arg_whole {
+                if writes_cd.contains(param) && !writes_cd.contains(cell) {
+                    writes_cd.insert(cell.clone());
+                    cd.insert(cell.clone());
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        cd
+    }
+
+    /// The value of `recipe` can be a CD, given the cells in `cd` that can
+    /// hold one. A coefficient (`Z|1`), a comparison, a concatenation, `DA()`
+    /// and the real-valued intrinsics (`CONS`, `ABS`, ...) are not.
+    fn recipe_may_be_cd(&self, recipe: &ExprRecipe, cd: &HashSet<TypeSlot>) -> bool {
+        use rosy_lib::BinaryOp as Op;
+        if self
+            .evaluate_recipe(recipe)
+            .is_ok_and(|t| t.base_type == rosy_lib::RosyBaseType::CD)
+        {
+            return true;
+        }
+        match recipe {
+            ExprRecipe::Literal(t) => t.base_type == rosy_lib::RosyBaseType::CD,
+            ExprRecipe::Variable(s) | ExprRecipe::IndexedVariable(s, _) => cd.contains(s),
+            ExprRecipe::BinaryOp { op, left, right } => {
+                !matches!(
+                    op,
+                    Op::Eq
+                        | Op::Neq
+                        | Op::Lt
+                        | Op::Gt
+                        | Op::Lte
+                        | Op::Gte
+                        | Op::And
+                        | Op::Or
+                        | Op::Extract
+                ) && (self.recipe_may_be_cd(left, cd) || self.recipe_may_be_cd(right, cd))
+            }
+            ExprRecipe::UnaryIntrinsic { name, inner } => {
+                if name.eq_ignore_ascii_case("CD") {
+                    true
+                } else if real_result_intrinsic(name)
+                    || ["DA", "RE", "CM", "ST", "LO", "VE"]
+                        .iter()
+                        .any(|n| name.eq_ignore_ascii_case(n))
+                {
+                    false
+                } else {
+                    self.recipe_may_be_cd(inner, cd)
+                }
+            }
+            ExprRecipe::WithDimensions(inner, _) => self.recipe_may_be_cd(inner, cd),
+            ExprRecipe::Concat(..) | ExprRecipe::Unknown(_) => false,
+        }
     }
 
     /// `READ` stores a real when the line is a legal number and a string
@@ -2639,6 +2757,38 @@ END;
         );
         assert_eq!(t["Z"], RosyType::ANY());
         assert_eq!(t["SHOW.X"], RosyType::DA());
+    }
+
+    #[test]
+    fn a_cell_that_can_hold_a_cd_is_not_narrowed_to_da() {
+        let t = types(
+            "BEGIN;
+VARIABLE N 1; VARIABLE Z 100; VARIABLE C 100; VARIABLE G1 100; VARIABLE R 100;
+VARIABLE W 100; VARIABLE S 100;
+PROCEDURE PKC G K; WRITE 6 G|K; ENDPROCEDURE;
+PROCEDURE PDA G K; WRITE 6 G|K; ENDPROCEDURE;
+PROCEDURE PG; G1 := C; ENDPROCEDURE;
+PROCEDURE SHOW X; WRITE 6 X; ENDPROCEDURE;
+PROCEDURE MK X; X := CD(1)*2; ENDPROCEDURE;
+PROCEDURE PR X; X := CONS(C) + DA(1); ENDPROCEDURE;
+DAINI 2 2 0 N;
+Z := 3*CD(1); PKC Z 1; C := CD(1); SHOW C; PG; R := DA(1); PDA R 1;
+W := DA(1); MK W; S := DA(1); PR S;
+WRITE 6 G1 W S;
+END;
+",
+        );
+        // Given a CD: stays an untyped cell (DA would drop the CD).
+        assert_eq!(t["PKC.G"], RosyType::ANY());
+        assert_eq!(t["SHOW.X"], RosyType::ANY());
+        assert_eq!(t["C"], RosyType::ANY());
+        assert_eq!(t["G1"], RosyType::ANY());
+        assert_eq!(t["W"], RosyType::ANY());
+        assert_eq!(t["MK.X"], RosyType::ANY());
+        // Controls: only DAs (CONS of a CD is a real, so PR stores a DA).
+        assert_eq!(t["PDA.G"], RosyType::DA());
+        assert_eq!(t["R"], RosyType::DA());
+        assert_eq!(t["S"], RosyType::DA());
     }
 
     #[test]
