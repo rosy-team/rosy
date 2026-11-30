@@ -431,6 +431,38 @@ mod alias_tests {
         assert_eq!(detect(RosyType::ANY(), &["G"]), None);
     }
 
+    /// `P Z K` where P captures both: Z (an array) can't share the scalar
+    /// formal, K still shares the second one.
+    #[test]
+    fn detect_alias_pattern_keeps_the_names_that_can_share() {
+        let (re, any) = (RosyType::RE(), RosyType::ANY());
+        let arr = RosyType {
+            dimensions: 1,
+            ..any
+        };
+        let ctx = ctx_with(&[("Z", arr), ("K", re), ("X", re)]);
+        let caps: BTreeSet<String> = ["Z".to_string(), "K".to_string()].into();
+        let types: HashMap<String, RosyType> =
+            [("Z".to_string(), arr), ("K".to_string(), re)].into();
+        let none = BTreeSet::new();
+        let detect = |tys: &[RosyType], srcs: &[&str]| {
+            detect_alias_pattern(&ctx, &caps, &types, &none, &formals(tys), &args(srcs))
+        };
+        use AliasTarget::*;
+        assert_eq!(
+            detect(&[any, any], &["Z", "K"]),
+            Some(vec![Own, Capture("K".to_string())])
+        );
+        assert_eq!(detect(&[any, any], &["Z", "X"]), None);
+        // An unshareable earlier pair (a real given to a DA formal) leaves
+        // a later pair shared.
+        let da = RosyType::DA();
+        assert_eq!(
+            detect(&[re, da, re, re], &["X", "X", "K", "Z"]),
+            Some(vec![Own, Own, Capture("K".to_string()), Own])
+        );
+    }
+
     #[test]
     fn alias_registry_passes() {
         let p = vec![AliasTarget::Own, AliasTarget::Formal(0)];
@@ -523,8 +555,8 @@ pub fn alias_variant_context(
 /// argument is passed as it would be alone (directly, or through one
 /// conversion temp written back after the call); a captured root must be
 /// passed directly. The variant reaches the root through every name.
-/// `None` when nothing is aliased or a root can't be shared (the call then
-/// keeps copy-in/copy-out).
+/// A name whose root can't be shared stays [`AliasTarget::Own`] and keeps
+/// copy-in/copy-out at the call; `None` when no name is shared.
 pub fn detect_alias_pattern<E: TranspileableExpr>(
     context: &TranspilationInputContext,
     captures: &BTreeSet<String>,
@@ -582,7 +614,10 @@ pub fn detect_alias_pattern<E: TranspileableExpr>(
                 pattern[i] = target.clone();
                 aliased = true;
             }
-            Some(_) => return None,
+            // This name can't share its cell (`P Z K` with Z an array given
+            // to a scalar formal): it keeps copy-in/copy-out, but the other
+            // names of the call still share theirs (K, captured by P).
+            Some(_) => {}
             None => {
                 roots.insert(rust, Some((AliasTarget::Formal(i), expected)));
             }

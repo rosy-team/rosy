@@ -1,0 +1,56 @@
+{ One call that binds two of the routine's names to two cells the
+  routine also reaches as globals (rosy-team/rosy#123, final typing round,
+  "two aliases at once"; finding 57's alias variants): P Z K, where P's
+  first formal A is the captured array Z and its second formal B the
+  captured K. P stores 4 through B and then reads K, which must be 4.
+  Rosy gave up sharing for the whole call because Z (an array) cannot
+  share the scalar formal A, so B was a copy and K read 1. Now the names
+  that can share do (K), and A alone keeps copy-in/copy-out (Z(2) = 9
+  after the call; reading Z(2) through the global inside P would still see
+  the old 1, a separate limit not covered here).
+  Covered: P (store then read, the array element through both names),
+  PY (the same pattern, reading the array only), a function F(Z,M) that
+  stores 6 into M through B and returns M + A(1) = 13, and the control PC
+  X K with only one alias (X is not captured).
+  Expected values: Intel COSY 10.2 run of this program, unchanged (probe
+  fx_cdtype_al2, Metis, Nov 29 2026), byte for byte. }
+BEGIN;
+VARIABLE Z 1 3; VARIABLE K 1; VARIABLE J 1; VARIABLE Y 1 3; VARIABLE X 1;
+VARIABLE M 1; VARIABLE R 1;
+PROCEDURE P A B; B := 4; WRITE 6 'K' K; WRITE 6 'Z1' Z(1) A(1); A(2) := 9;
+  ENDPROCEDURE;
+PROCEDURE PY A B; B := 5; WRITE 6 'J' J 'Y1' Y(1) A(1); ENDPROCEDURE;
+FUNCTION F A B; B := 6; F := M + A(1); ENDFUNCTION;
+PROCEDURE PC A B; B := 8; WRITE 6 'PC_K' K B A; ENDPROCEDURE;
+Z(1) := 7; Z(2) := 1; K := 1; P Z K; WRITE 6 'AFTER' K Z(2);
+Y(1) := 3; J := 1; PY Y J; WRITE 6 'AFTER_PY' J;
+M := 1; R := F(Z, M); WRITE 6 'F' R M;
+X := 2; K := 1; PC X K; WRITE 6 'PC' K X;
+END;
+
+======= expect
+K
+  4.000000000000000     
+Z1
+  7.000000000000000     
+  7.000000000000000     
+AFTER
+  4.000000000000000     
+  9.000000000000000     
+J
+  5.000000000000000     
+Y1
+  3.000000000000000     
+  3.000000000000000     
+AFTER_PY
+  5.000000000000000     
+F
+  13.00000000000000     
+  6.000000000000000     
+PC_K
+  8.000000000000000     
+  8.000000000000000     
+  2.000000000000000     
+PC
+  8.000000000000000     
+  2.000000000000000     
