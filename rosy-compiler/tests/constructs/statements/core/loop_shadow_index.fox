@@ -1,0 +1,25 @@
+BEGIN ;
+
+VARIABLE A 1 3 ;
+PROCEDURE OUTER ;
+   VARIABLE I 1 ;
+   PROCEDURE INNER ;
+      VARIABLE I 1 ;
+      LOOP I 1 3 ;
+         A(I) := I ;
+      ENDLOOP ;
+   ENDPROCEDURE ;
+   INNER ;
+ENDPROCEDURE ;
+
+OUTER ;
+WRITE 6 A(1) ;
+WRITE 6 A(2) ;
+WRITE 6 A(3) ;
+
+END ;
+
+======= expect
+  1.000000000000000     
+  2.000000000000000     
+  3.000000000000000
