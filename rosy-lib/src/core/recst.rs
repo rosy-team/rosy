@@ -3,6 +3,7 @@
 /// Supports common Fortran format descriptors:
 /// - `F w.d` — fixed-point, width `w`, `d` decimal places
 /// - `E w.d` — scientific notation
+/// - `D w.d` — scientific notation, exponent letter D
 /// - `G w.d` — general (fixed or scientific depending on value)
 /// - `I w`   — integer format
 /// - `A`     — string (pass-through for the number as default string)
@@ -83,18 +84,13 @@ fn parse_f_format(spec: &str, value: f64) -> String {
 
 fn parse_d_format(spec: &str, value: f64) -> String {
     let (width, decimals) = parse_width_decimals(spec);
-    let (mantissa, exp) = if value == 0.0 {
-        (0.0, 0)
-    } else {
-        let exp = value.abs().log10().floor() as i32 + 1;
-        (value / 10_f64.powi(exp), exp)
-    };
-    let body = format!("{mantissa:.decimals$}D{exp:+03}");
-    if width > body.len() {
-        format!("{body:>width$}")
-    } else {
-        body
-    }
+    // Dw.d is Ew.d with the exponent letter D (Intel Fortran, and COSY's
+    // RECST, which keeps the field up to its last non-blank). The mantissa
+    // has to stay in [0.1, 1): splitting with log10 prints `1.000000000D+00`
+    // for 0.9999999996, where COSY writes `0.100000000D+01`.
+    fortran_exp(value, width, decimals, None, 'D')
+        .trim_end()
+        .to_string()
 }
 
 // COSY's RECST hands E and G formats to Fortran (`WRITE(C,FORM) A`, in
@@ -105,6 +101,11 @@ fn parse_e_format(spec: &str, value: f64) -> String {
     fortran_e(value, width, decimals, exp_digits)
         .trim_end()
         .to_string()
+}
+
+/// Fortran `Ew.d` / `Ew.dEe`. See [`fortran_exp`].
+pub(crate) fn fortran_e(value: f64, width: usize, d: usize, exp_digits: Option<usize>) -> String {
+    fortran_exp(value, width, d, exp_digits, 'E')
 }
 
 fn parse_g_format(spec: &str, value: f64) -> String {
@@ -158,11 +159,17 @@ fn fit_field(negative: bool, body: &str, width: usize) -> String {
 }
 
 /// Fortran `Ew.d` (`exp_digits` = None) or `Ew.dEe` editing, as Intel writes
-/// it: `0.ddddE+xx` with the mantissa in [0.1, 1). Without `Ee`, an exponent
-/// from 100 on drops the letter (`0.1000+121`); with `Ee`, an exponent that
-/// needs more than `e` digits fills the field with asterisks. Negative zero
-/// has no sign.
-pub(crate) fn fortran_e(value: f64, width: usize, d: usize, exp_digits: Option<usize>) -> String {
+/// it: `0.ddddE+xx` with the mantissa in [0.1, 1). `letter` is `E` or `D`
+/// (Dw.d is the same layout). Without `Ee`, an exponent from 100 on drops
+/// the letter (`0.1000+121`); with `Ee`, an exponent that needs more than
+/// `e` digits fills the field with asterisks. Negative zero has no sign.
+fn fortran_exp(
+    value: f64,
+    width: usize,
+    d: usize,
+    exp_digits: Option<usize>,
+    letter: char,
+) -> String {
     if let Some(text) = non_finite_text(value) {
         return format!("{text:>width$}");
     }
@@ -185,10 +192,10 @@ pub(crate) fn fortran_e(value: f64, width: usize, d: usize, exp_digits: Option<u
                 .checked_pow(e as u32)
                 .is_none_or(|limit| u64::from(mag) < limit) =>
         {
-            format!("E{sign}{mag:0e$}")
+            format!("{letter}{sign}{mag:0e$}")
         }
         Some(_) => return "*".repeat(width),
-        None if mag <= 99 => format!("E{sign}{mag:02}"),
+        None if mag <= 99 => format!("{letter}{sign}{mag:02}"),
         // A double's decimal exponent is at most 309 (and -323 for the
         // smallest subnormal), so three digits always suffice.
         None => format!("{sign}{mag:03}"),
@@ -247,5 +254,28 @@ fn parse_i_format(spec: &str, value: f64) -> String {
         format!("{:>width$}", int_val, width = width)
     } else {
         format!("{}", int_val)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rosy_recst;
+
+    /// Dw.d keeps the mantissa in [0.1, 1) and carries a round-up into the
+    /// exponent. From 100 on, the letter is dropped, as in Ew.d. Intel COSY
+    /// 10.2, D16.9 (statements/core/recst_d.fox, and a second probe for the
+    /// negative value, zero, and the exponents past 99).
+    #[test]
+    fn d_format_carries_a_rounded_mantissa() {
+        let field = |x| rosy_recst(x, "(D16.9)");
+        assert_eq!(field(1.0), " 0.100000000D+01");
+        assert_eq!(field(0.1), " 0.100000000D+00");
+        assert_eq!(field(0.0), " 0.000000000D+00");
+        assert_eq!(field(0.9999999996), " 0.100000000D+01");
+        assert_eq!(field(-0.9999999996), "-0.100000000D+01");
+        assert_eq!(field(999.99999996), " 0.100000000D+04");
+        assert_eq!(field(1e-10), " 0.100000000D-09");
+        assert_eq!(field(1e99), " 0.100000000+100");
+        assert_eq!(field(1e100), " 0.100000000+101");
     }
 }
