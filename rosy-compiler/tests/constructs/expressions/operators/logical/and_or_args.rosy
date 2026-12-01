@@ -1,0 +1,24 @@
+{ Control for rosy-team/rosy#123 finding 50: in Rosy syntax AND and OR stay
+  operators, also inside a WRITE or procedure argument list, where
+  `P OR Q` is one argument. Expected by hand: P = TRUE, Q = FALSE:
+  P OR Q = TRUE, P AND Q = FALSE, Q OR Q = FALSE, P AND P = TRUE;
+  Q OR P AND Q = Q OR (P AND Q) = FALSE (AND binds tighter). }
+BEGIN;
+    VARIABLE (LO) P;
+    VARIABLE (LO) Q;
+    PROCEDURE SHOW A B;
+        WRITE 6 'SHOW' A B;
+    ENDPROCEDURE;
+    P := TRUE; Q := FALSE;
+    WRITE 6 P OR Q P AND Q;
+    SHOW Q OR Q P AND P;
+    WRITE 6 Q OR P AND Q;
+END;
+
+======= expect
+TRUE
+ FALSE
+SHOW
+ FALSE
+ TRUE
+ FALSE

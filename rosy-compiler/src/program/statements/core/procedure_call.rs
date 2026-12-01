@@ -27,8 +27,26 @@ use crate::{
     resolve::{ScopeContext, TypeResolver},
     transpile::*,
 };
-use pest::Parser;
 use rosy_lib::{RosyBaseType, RosyType};
+
+/// COSY's graphics procedures (Programmer's Manual 10.2, Appendix A.4, CLEAR
+/// through GUISET) that Rosy compiles to nothing. Any other unknown procedure
+/// is an error, as in COSY (`### ERROR, UNKNOWN COMMAND`).
+///
+/// GRMIMA is the one with outputs (the six extreme coordinates of a graphics
+/// object), and skipping it leaves them unchanged. It stays on the list
+/// because cosy.fox's plotting procedure PG calls it, and Rosy never builds a
+/// graphics object for it to measure.
+const SKIPPABLE_GRAPHICS_PROCS: &[&str] = &[
+    "CLEAR", "GRMOVE", "GRDRAW", "GRDOT", "GRTRI", "GRPOLY", "GRCURV", "GRCHAR", "GRCOLR",
+    "GRWDTH", "GRPROJ", "GRZOOM", "GRMIMA", "GREPS", "GRSTYL", "GROUTF", "GUISET",
+];
+
+fn is_skippable_graphics_proc(name: &str) -> bool {
+    SKIPPABLE_GRAPHICS_PROCS
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(name))
+}
 
 /// AST node for a procedure call statement.
 #[derive(Debug)]
@@ -123,7 +141,7 @@ fn split_raw_call_args(raw: &str, name: &str) -> Vec<String> {
 }
 
 fn parse_expr_arg(src: &str) -> Result<Expr> {
-    let pair = CosyParser::parse(Rule::expr, src)
+    let pair = crate::ast::parse_expr(src)
         .with_context(|| format!("Failed to parse procedure argument '{src}'"))?
         .next()
         .ok_or_else(|| anyhow!("Expected expression in procedure argument '{src}'"))?;
@@ -161,6 +179,7 @@ fn promote_arg_to_expected(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pest::Parser;
 
     #[test]
     fn procedure_call_splits_negative_numeric_argument() {
@@ -209,10 +228,12 @@ impl Transpile for ProcedureCallStatement {
                 if let Some(why) = super::pstore::unknown_statement_error(&self.name) {
                     return Err(vec![anyhow!("{why}")]);
                 }
-                if crate::syntax_config::is_cosy_syntax() {
-                    // COSY graphics / system procs we don't have yet.
+                if crate::syntax_config::is_cosy_syntax() && is_skippable_graphics_proc(&self.name)
+                {
+                    // Graphics output Rosy doesn't draw. These only build or
+                    // configure a picture, so skipping them changes no number.
                     return Ok(TranspilationOutput {
-                        serialization: format!("/* unimplemented COSY proc {} */", self.name),
+                        serialization: format!("/* COSY graphics proc {} skipped */", self.name),
                         ..Default::default()
                     });
                 }
@@ -225,6 +246,7 @@ impl Transpile for ProcedureCallStatement {
             }
         }
         .clone();
+        context.note_call(&proc_context.decl_id);
 
         let fallback_args;
         let args = if proc_context.args.len() > self.args.len() {
@@ -267,7 +289,7 @@ impl Transpile for ProcedureCallStatement {
             // bodies (as a parameter). Pass the binding bare and let Rust
             // auto-reborrow; the surrounding scope's request propagation
             // happens via line 281's `requested_variables.extend(...)`.
-            if var == "rosy_mpi_context" {
+            if var == crate::transpile::MPI_CONTEXT_KEY {
                 serialized_args.push("rosy_mpi_context".to_string());
                 continue;
             }
@@ -312,6 +334,31 @@ impl Transpile for ProcedureCallStatement {
             serialized_args.push(pass);
         }
 
+        // COSY passes variables by reference. When this call binds one cell
+        // to two of the callee's names (`P X X`, or `Q G` where Q captures
+        // G), call the callee's alias variant, whose body spells both names
+        // as one rust parameter (see `AliasRegistry`). Until the declaration
+        // has emitted that variant, fall back to copy-in/copy-out below.
+        let alias_pattern = detect_alias_pattern(
+            context,
+            &proc_context.requested_variables,
+            &proc_context.requested_types,
+            &proc_context.inner_shadows,
+            &proc_context.args,
+            args,
+        )
+        .filter(|pattern| {
+            context
+                .aliases
+                .borrow_mut()
+                .request(&proc_context.decl_id, pattern)
+        });
+        let is_aliased = |i: usize| {
+            alias_pattern
+                .as_ref()
+                .is_some_and(|p| p[i] != AliasTarget::Own)
+        };
+
         // See expressions/core/var_expr/mod.rs for the symmetric design rationale.
         // Two call-site borrow hazards lower to the same fix — pre-evaluate
         // offending args into fresh local temps:
@@ -350,6 +397,9 @@ impl Transpile for ProcedureCallStatement {
 
         // Pass 1 — record (a) bare-variable duplicates.
         for (i, arg_expr) in args.iter().enumerate() {
+            if is_aliased(i) {
+                continue;
+            }
             if let Some(arg_name) = arg_expr.as_bare_variable_name() {
                 let rust = context.rust_ident(arg_name);
                 if first_occurrence.contains_key(&rust) {
@@ -377,6 +427,10 @@ impl Transpile for ProcedureCallStatement {
         // Add the manual arguments
         for (i, arg_expr) in args.iter().enumerate() {
             match arg_expr.transpile(context) {
+                Ok(arg_output) if is_aliased(i) => {
+                    // The variant reaches this cell through another name.
+                    requested_variables.extend(arg_output.requested_variables);
+                }
                 Ok(arg_output) => {
                     // Check the type is correct
                     let provided_type = arg_expr.type_of(context).map_err(|e| vec![e])?;
@@ -418,7 +472,10 @@ impl Transpile for ProcedureCallStatement {
                                 prelude_decls.push(format!(
                                     "let mut {} = {};",
                                     temp_name,
-                                    arg_output.as_owned(&provided_type)
+                                    cosy_arg_copy(
+                                        arg_output.as_owned(&provided_type),
+                                        &provided_type
+                                    )
                                 ));
                                 serialized_args.push(format!("&mut {}", temp_name));
                                 requested_variables.extend(arg_output.requested_variables);
@@ -431,7 +488,10 @@ impl Transpile for ProcedureCallStatement {
                         }
                     } else if needs_box_as_any(&provided_type, &expected_type) {
                         let temp_name = format!("__rosy_any_arg_{}", i);
-                        let owned = arg_output.as_owned(&provided_type);
+                        let mut owned = arg_output.as_owned(&provided_type);
+                        if arg_expr.as_bare_variable_name().is_none() {
+                            owned = cosy_arg_copy(owned, &provided_type);
+                        }
                         prelude_decls.push(format!(
                             "let mut {} = RosyValue::from({});",
                             temp_name, owned
@@ -451,7 +511,10 @@ impl Transpile for ProcedureCallStatement {
                         }
                     } else if provided_type.is_any() && !expected_type.is_any() {
                         let temp_name = format!("__rosy_unany_arg_{}", i);
-                        let owned = arg_output.as_owned(&provided_type);
+                        let mut owned = arg_output.as_owned(&provided_type);
+                        if arg_expr.as_bare_variable_name().is_none() {
+                            owned = cosy_arg_copy(owned, &provided_type);
+                        }
                         prelude_decls.push(format!(
                             "let mut {} = {};",
                             temp_name,
@@ -459,6 +522,19 @@ impl Transpile for ProcedureCallStatement {
                         ));
                         serialized_args.push(format!("&mut {}", temp_name));
                         requested_variables.extend(arg_output.requested_variables);
+                        if let Some(name) = arg_expr.as_bare_variable_name() {
+                            let star = match context.variables.get(name).map(|v| v.scope.clone()) {
+                                Some(VariableScope::Local) | None => "",
+                                Some(VariableScope::Arg | VariableScope::Higher) => "*",
+                            };
+                            let (pre, wb) = unany_writeback(
+                                &temp_name,
+                                &format!("{star}{}", context.rust_ident(name)),
+                                &expected_type,
+                            );
+                            prelude_decls.extend(pre);
+                            writeback_decls.extend(wb);
+                        }
                     } else if let Some(override_serialization) = prelude_overrides.remove(&i) {
                         // (a) bare-variable duplicate.
                         serialized_args.push(override_serialization);
@@ -474,7 +550,12 @@ impl Transpile for ProcedureCallStatement {
                         // (b) Non-bare arg: pre-evaluate so any borrows the
                         // expression takes are released before the call.
                         let temp_name = format!("__rosy_arg_tmp_{}", i);
-                        let value_serial = arg_output.as_owned(&expected_type);
+                        let owned = arg_output.as_owned(&expected_type);
+                        let value_serial = if super::assign::expr_is_copy_clean(arg_expr, context) {
+                            owned
+                        } else {
+                            cosy_arg_copy(owned, &expected_type)
+                        };
                         prelude_decls.push(format!("let mut {} = {};", temp_name, value_serial));
                         serialized_args.push(format!("&mut {}", temp_name));
                         requested_variables.extend(arg_output.requested_variables);
@@ -500,11 +581,14 @@ impl Transpile for ProcedureCallStatement {
             .procedures
             .declared_key(&self.name)
             .unwrap_or(self.name.as_str());
-        let rust_name = if proc_context.cosy_syntax {
+        let mut rust_name = if proc_context.cosy_syntax {
             format!("__proc_{declared}")
         } else {
             declared.to_string()
         };
+        if let Some(pattern) = &alias_pattern {
+            rust_name.push_str(&alias_suffix(pattern));
+        }
         let call = format!(
             "{}({}).context(\"...while calling procedure '{}'\")?;",
             rust_name,
@@ -535,6 +619,42 @@ impl Transpile for ProcedureCallStatement {
         } else {
             Err(errors)
         }
+    }
+}
+
+/// An untyped (ANY) variable handed to a typed formal goes in as a
+/// converted copy, `temp`. COSY passes the variable itself, so what the
+/// routine stores there must land in it: after the call the copy is
+/// stored back into `cell` (spelled with its `*`), but only when the
+/// routine changed it, so a cell the routine only read keeps its own kind
+/// (a real given to a DA formal stays a real). Arrays are not written back.
+pub fn unany_writeback(temp: &str, cell: &str, expected: &RosyType) -> (Vec<String>, Vec<String>) {
+    if expected.dimensions != 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let before = format!("{temp}_in");
+    (
+        vec![format!("let {before} = {temp}.clone();")],
+        vec![format!(
+            "if {temp} != {before} {{ {cell} = RosyValue::from({temp}); }}"
+        )],
+    )
+}
+
+/// COSY hands a procedure an argument that is not a bare variable (`P X+0`,
+/// `P A(I)`) as a copy (foxy's COPY): a DA loses its terms above the
+/// momentary DANOT order and its coefficients below DAEPS, a CD its terms
+/// above DANOT. A bare variable is passed as itself.
+fn cosy_arg_copy(value: String, ty: &RosyType) -> String {
+    if ty.dimensions == 0
+        && matches!(
+            ty.base_type,
+            RosyBaseType::DA | RosyBaseType::CD | RosyBaseType::ANY
+        )
+    {
+        format!("rosy_lib::rosy_cosy_copy({value})")
+    } else {
+        value
     }
 }
 

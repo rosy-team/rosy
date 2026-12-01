@@ -1,0 +1,17 @@
+# Construct cases known to fail, with the reason (usually a bug on rosy-team/rosy#123).
+# build.rs generates an empty #[ignore]d test for these; remove a line once its case passes
+# (ROSY_KNOWN_FAILURES=run cargo test -p rosy-macros runs them all).
+# Format: <path under rosy-compiler/tests/constructs>\t<typed|dynamic|both>\t<reason>
+# `typed` implies the dynamic variant is skipped too.
+expressions/functions/conversion/write_st_nested.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
+expressions/functions/math/memory/lcd.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
+expressions/functions/math/memory/lda.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
+expressions/operators/collection/concat_da_indexed.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
+expressions/operators/collection/concat_da_re.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
+statements/core/array_arg_write_typed.rosy	dynamic	does not compile on the dynamic path: a typed (RE 3) argument becomes Vec<RosyValue> and gets expect_ve (rosy-team/rosy#123 finding 7)
+statements/math/intpol.rosy	dynamic	an unsized (VE) variable starts as the real 0 in an ANY cell, so INTPOL finds no array to grow (rosy-team/rosy#123 finding 7)
+statements/math/lsline.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
+statements/math/rkco.rosy	dynamic	does not compile on the dynamic path (rosy-team/rosy#123 finding 7)
+statements/core/elemcopy_typed_arg.rosy	dynamic	does not compile on the dynamic path: a typed (RE 4) argument becomes Vec<RosyValue> and gets expect_ve (rosy-team/rosy#123 finding 7)
+statements/math/elemcopy_math.rosy	dynamic	LSLINE of ANY arrays does not compile on the dynamic path, as lsline.rosy (rosy-team/rosy#123 finding 7)
+statements/core/recursive_function.rosy	dynamic	a function with an explicit (RE) result does not compile on the dynamic path (Ok(FACT) with FACT a RosyValue; a non-recursive one fails the same at ea99274), and FACT(N-1) there reads as an index of the result (rosy-team/rosy#123 finding 7)

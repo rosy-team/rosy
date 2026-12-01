@@ -1,13 +1,27 @@
+{
+  EPSMIN before and after DAINI. rosy-team/rosy#123 finding 37: Rosy
+  always gave f64::MIN_POSITIVE = 2^-1022 = 2.225e-308 (and this case
+  expected it); Intel COSY 10.2 gives 1e-99 before the first DAINI and
+  2^-1013 = 1.139237815555687e-305 after it (DAINI computes it:
+  mpi_dafox.f EPSMAC = RINMIN). Reference: Intel COSY 10.2 prints exactly
+  these lines for the fox section (probe fx_normal_epsmin2.fox).
+}
 BEGIN;
+    VARIABLE (RE) NM;
     VARIABLE (RE) threshold;
-    DAINI 3 2 0 0;
     EPSMIN threshold;
-    WRITE 6 threshold;
+    WRITE 6 'BEFORE' threshold;
+    DAINI 3 2 0 NM;
+    EPSMIN threshold;
+    WRITE 6 'AFTER' threshold;
     WRITE 6 'epsmin ok';
 END;
 
 ======= expect
- 0.2225073858507201E-307
+BEFORE
+ 0.1000000000000000E-098
+AFTER
+ 0.1139237815555687E-304
 epsmin ok
 
 ======= fox
@@ -15,9 +29,11 @@ BEGIN;
 PROCEDURE RUN;
     VARIABLE NM 1;
     VARIABLE threshold 1;
+    EPSMIN threshold;
+    WRITE 6 'BEFORE' threshold;
     DAINI 3 2 0 NM;
     EPSMIN threshold;
-    WRITE 6 threshold;
+    WRITE 6 'AFTER' threshold;
     WRITE 6 'epsmin ok';
 ENDPROCEDURE;
 RUN;

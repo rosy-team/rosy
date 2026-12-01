@@ -1,12 +1,29 @@
+{ MEMWRT can't write COSY's memory table in Rosy (rosy-team/rosy#123
+  finding 25). COSY writes a 94-line table to the unit; Rosy used to write
+  nothing. Now it writes one line naming the procedure as unsupported to
+  the unit: the screen (6, from a variable) or an open file, read back here.
+  Expected: Rosy's documented text (rosy_lib::core::memory), not COSY's
+  table, by design. }
 BEGIN;
     VARIABLE (RE) U;
+    VARIABLE (ST) L;
     U := 6;
     MEMWRT U;
-    WRITE 6 'memwrt ok';
+    WRITE 6 'screen done';
+    OPENF 32 'memwrt_tmp.dat' 'UNKNOWN';
+    MEMWRT 32;
+    WRITE 32 'last';
+    REWF 32;
+    READS 32 L; WRITE 6 L;
+    READS 32 L; WRITE 6 L;
+    CLOSEF 32;
 END;
 
 ======= expect
-memwrt ok
+MEMWRT is not supported in Rosy (no COSY memory pool to dump)
+screen done
+MEMWRT is not supported in Rosy (no COSY memory pool to dump)
+last
 
 ======= fox
 BEGIN;

@@ -1,0 +1,34 @@
+{
+  `|` on a string with a non-ASCII character (rosy-team/rosy#123 finding
+  55). COSY strings are bytes: the source 'éab' is 4 bytes (é is 2 bytes in
+  UTF-8), LENGTH is 4, S|(3&4) is 'ab' and S|4 is 'b'. Rosy checked bounds
+  in bytes but extracted characters: S|(3&4) gave 'b' and S|4 aborted with
+  "Character at index 4 not found"; extract.rs now counts bytes.
+  Reference: Intel COSY 10.2 (probe mutants/probes/m_utf8.fox, the fox
+  section). More edges: extract_st_bytes.fox.
+}
+BEGIN;
+    VARIABLE (ST) S;
+    VARIABLE (ST) T;
+    S := 'éab';
+    WRITE 6 LENGTH(S);
+    T := S|(3&4); WRITE 6 T;
+    T := S|4; WRITE 6 T;
+END;
+
+======= expect
+ 4.000000000000000
+ab
+b
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE S 80; VARIABLE T 80;
+    S := 'éab';
+    WRITE 6 LENGTH(S);
+    T := S|(3&4); WRITE 6 T;
+    T := S|4; WRITE 6 T;
+ENDPROCEDURE;
+RUN;
+END;

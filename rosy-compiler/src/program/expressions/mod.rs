@@ -34,7 +34,7 @@ pub use kind::ExprKind;
 
 use crate::transpile::{TranspilationInputContext, TranspilationOutput, Transpile};
 use crate::{
-    ast::{FromRule, PRATT_PARSER, Rule},
+    ast::{FromRule, Rule, pratt_parser},
     resolve::{ExprRecipe, ScopeContext, TypeResolver, TypeSlot},
     transpile::{TranspileableExpr, add_context_to_all},
 };
@@ -43,6 +43,7 @@ use std::collections::HashSet;
 
 use crate::program::expressions::core::intrinsic_call::IntrinsicCallExpr;
 use crate::program::expressions::core::var_expr::VarExpr;
+use crate::program::expressions::core::variable_identifier::VariableIdentifier;
 
 use crate::program::expressions::operators::binary::BinaryExpr;
 use crate::program::expressions::operators::unary::neg::NegExpr;
@@ -69,13 +70,32 @@ fn dispatch_builtin_function(
     let name_pair = inner
         .next()
         .ok_or_else(|| anyhow::anyhow!("builtin_function missing name"))?;
-    let name = name_pair.as_str().trim().to_ascii_uppercase();
+    let spelled = name_pair.as_str().trim().to_string();
+    let name = spelled.to_ascii_uppercase();
     let mut args = Vec::new();
     for arg_pair in inner {
         let expr = Expr::from_rule(arg_pair)
             .with_context(|| format!("Failed to parse argument of `{name}`"))?
             .ok_or_else(|| anyhow::anyhow!("Expected argument expression for `{name}`"))?;
         args.push(expr);
+    }
+
+    // A declared variable of this name shadows the intrinsic, as in COSY:
+    // with `VARIABLE RE 1 3` in scope, `RE(2)` is an element
+    // (rosy-team/rosy#123 finding 46).
+    if crate::syntax_config::is_declared_name(&spelled) {
+        return Ok(Expr {
+            inner: VarExpr {
+                identifier: VariableIdentifier {
+                    name: spelled,
+                    paren_groups: vec![args],
+                    bracket_indices: Vec::new(),
+                    source: loc.snippet.clone(),
+                },
+            }
+            .into(),
+            source_location: loc,
+        });
     }
 
     match name.as_str() {
@@ -112,7 +132,12 @@ fn dispatch_builtin_function(
                 bail!("Unknown intrinsic `{name}`");
             }
             Ok(Expr {
-                inner: IntrinsicCallExpr { name, args }.into(),
+                inner: IntrinsicCallExpr {
+                    name,
+                    args,
+                    wide_arg: Default::default(),
+                }
+                .into(),
                 source_location: loc,
             })
         }
@@ -124,13 +149,34 @@ fn flatten_atom_arg(pair: pest::iterators::Pair<Rule>) -> pest::iterators::Pair<
     inner.next().expect("atom_arg missing child")
 }
 
+/// Push one operand or operator for the Pratt parser. A `neg_expr` is
+/// spliced in as its tokens: COSY syntax `neg_sign neg_op operand` (the
+/// `-1 *` COSY reads), Rosy syntax `neg_op operand` (a prefix minus).
+fn push_operand<'a>(
+    pair: pest::iterators::Pair<'a, Rule>,
+    out: &mut Vec<pest::iterators::Pair<'a, Rule>>,
+) {
+    if pair.as_rule() != Rule::neg_expr {
+        out.push(pair);
+        return;
+    }
+    let cosy = crate::syntax_config::is_cosy_syntax();
+    for g in pair.into_inner() {
+        match g.as_rule() {
+            Rule::neg_sign if !cosy => {}
+            // neg_sign, neg_op and the operand (itself maybe a neg_expr).
+            _ => push_operand(g, out),
+        }
+    }
+}
+
 fn flatten_glued_op<'a>(
     pair: pest::iterators::Pair<'a, Rule>,
     out: &mut Vec<pest::iterators::Pair<'a, Rule>>,
 ) {
     for g in pair.into_inner() {
         if g.as_rule() == Rule::atom_arg {
-            out.push(flatten_atom_arg(g));
+            push_operand(flatten_atom_arg(g), out);
         } else {
             out.push(g);
         }
@@ -155,20 +201,25 @@ fn flatten_arg_node<'a>(
         }
         Rule::arg_sp => {}
         Rule::glued_op_arg => flatten_glued_op(pair, out),
-        _ => out.push(pair),
+        _ => push_operand(pair, out),
     }
 }
 
 impl FromRule for Expr {
     fn from_rule(pair: pest::iterators::Pair<Rule>) -> Result<Option<Expr>> {
-        // Accept either an `expr` pair (walk its children for primaries+
-        // infixes) or a bare primary pair (like neg_expr's operand after
-        // the `neg_expr = { "-" ~ term }` grammar fix). Collecting into a
-        // Vec<Pair> lets us feed both shapes through the same PrattParser
-        // call uniformly.
+        // Accept an `expr` pair (walk its children for primaries+infixes),
+        // a command `arg`, or a bare primary pair (like neg_expr's
+        // operand). All are flattened into one operand/operator sequence,
+        // with each `neg_expr` spliced in as its tokens (push_operand).
         let src = pair.as_str().to_string();
         let pairs_iter: Vec<pest::iterators::Pair<Rule>> = match pair.as_rule() {
-            Rule::expr => pair.into_inner().collect(),
+            Rule::expr => {
+                let mut flat = Vec::new();
+                for p in pair.into_inner() {
+                    push_operand(p, &mut flat);
+                }
+                flat
+            }
             Rule::arg => {
                 let flat = flatten_arg_pairs(pair);
                 if flat.is_empty() {
@@ -176,31 +227,30 @@ impl FromRule for Expr {
                 }
                 flat
             }
-            _ => vec![pair],
+            _ => {
+                let mut flat = Vec::new();
+                push_operand(pair, &mut flat);
+                flat
+            }
         };
         if pairs_iter.is_empty() {
             anyhow::bail!("empty command arg `{src}`");
         }
-        let result = PRATT_PARSER
+        let result = pratt_parser()
             .map_primary(|primary| {
                 let loc = SourceLocation::from_pair(&primary);
                 match primary.as_rule() {
-                    Rule::neg_expr => {
-                        let mut inner = primary.into_inner();
-                        let operand_pair = inner.next().ok_or_else(|| {
-                            anyhow::anyhow!("Negation expression missing operand")
-                        })?;
-                        let operand = Expr::from_rule(operand_pair)
-                            .context("Failed to parse negation operand")?
-                            .ok_or_else(|| anyhow::anyhow!("Expected expression in negation"))?;
-                        Ok(Expr {
-                            inner: NegExpr {
-                                operand: Box::new(operand),
-                            }
-                            .into(),
-                            source_location: loc,
-                        })
-                    }
+                    // COSY syntax: the -1 of `-1 *` (see push_operand).
+                    Rule::neg_sign => Ok(Expr {
+                        inner: NegExpr {
+                            operand: Box::new(Expr {
+                                inner: 1.0f64.into(),
+                                source_location: loc.clone(),
+                            }),
+                        }
+                        .into(),
+                        source_location: loc,
+                    }),
                     Rule::not_expr => {
                         // NOT expression: parse the inner operand
                         // The inner can be: not_word (skipped), boolean,
@@ -297,8 +347,47 @@ impl FromRule for Expr {
                     _ => bail!("Unexpected primary expr: {:?}", primary.as_rule()),
                 }
             })
+            .map_prefix(|op, operand| {
+                // Rosy syntax: prefix minus.
+                Ok(Expr {
+                    inner: NegExpr {
+                        operand: Box::new(operand.context("Failed to parse negation operand")?),
+                    }
+                    .into(),
+                    source_location: SourceLocation::from_pair(&op),
+                })
+            })
             .map_infix(|left, op, right| {
                 let op_loc = SourceLocation::from_pair(&op);
+                if op.as_rule() == Rule::neg_op {
+                    // COSY syntax `-1 * right`. When the -1 is this minus's
+                    // own (nothing of higher priority took it, as in `-X^2`
+                    // or `A+-B`), it is plain negation; otherwise (`X/-Y` =
+                    // `X/-1*Y`) it is a product with what came before.
+                    // The left operand is exactly a bare `-(1)` only then: a
+                    // neg_sign always follows an operator or starts the
+                    // sequence, so if an operator of higher or equal
+                    // priority took the -1 the left is that operator's node
+                    // (`(X/-1)`, `(A*-1)`). A written `-1` or `(-1)` cannot
+                    // stand right before a neg_op either: the grammar puts
+                    // an infix operator between two terms.
+                    let left = left.context("...while parsing left of unary minus")?;
+                    let right = right.context("...while parsing operand of unary minus")?;
+                    let own_sign = matches!(&left.inner, ExprKind::Neg(n)
+                        if matches!(n.operand.inner, ExprKind::Number(v) if v == 1.0));
+                    let inner = if own_sign {
+                        NegExpr {
+                            operand: Box::new(right),
+                        }
+                        .into()
+                    } else {
+                        BinaryExpr::new(BinaryOp::Mult, left, right).into()
+                    };
+                    return Ok(Expr {
+                        inner,
+                        source_location: op_loc,
+                    });
+                }
                 let bin = match op.as_rule() {
                     Rule::add => BinaryOp::Add,
                     Rule::sub => BinaryOp::Sub,

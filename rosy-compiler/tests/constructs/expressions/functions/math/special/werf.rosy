@@ -1,3 +1,7 @@
+{ WERF on the imaginary axis: w(i) = e*erfc(1) = 0.427583576155807, real
+  (mpmath). The old expected imaginary part 0.330266109E-017 was an artifact
+  of Rosy's broken sum (rosy-team/rosy#123 finding 8); Intel COSY 10.2 prints
+  ( 0.427583576     ,  0.00000000     ) for the fox section. }
 BEGIN;
     VARIABLE (CM) Z;
     Z := WERF(CM(0.0 & 1.0));
@@ -5,12 +9,12 @@ BEGIN;
 END;
 
 ======= expect
- (  0.427583576     ,  0.330266109E-017)
+ ( 0.427583576     ,  0.00000000     )
 
 ======= fox
 BEGIN;
 PROCEDURE RUN;
-    VARIABLE Z 1;
+    VARIABLE Z 2;
     Z := WERF(CM(0.0 & 1.0));
     WRITE 6 Z;
 ENDPROCEDURE;

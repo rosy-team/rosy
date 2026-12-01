@@ -1,0 +1,41 @@
+{ Writes through a procedure argument that has the name of a global array
+  (the argument is a different array; Rosy calls it __loc_A), then the
+  same procedure on the global itself (rosy-team/rosy#123 finding 12).
+  Expected: Intel COSY 10.2, the fox section (probe fx_runtime_argw2):
+  A untouched by SETB B (2, 3), B = 4, 7, 14; then SETB A gives 1, 7, 11. }
+BEGIN;
+VARIABLE A 1 3; VARIABLE B 1 3;
+PROCEDURE SETB A;
+    A(2) := 7; A(3) := A(1) + 10;
+ENDPROCEDURE;
+A(1) := 1; A(2) := 2; A(3) := 3;
+B(1) := 4; B(2) := 5; B(3) := 6;
+SETB B;
+WRITE 6 A(2) A(3) B(1) B(2) B(3);
+SETB A;
+WRITE 6 A(1) A(2) A(3);
+END;
+
+======= expect
+ 2.000000000000000
+  3.000000000000000
+  4.000000000000000
+  7.000000000000000
+  14.00000000000000
+  1.000000000000000
+  7.000000000000000
+  11.00000000000000
+
+======= fox
+BEGIN;
+VARIABLE A 1 3; VARIABLE B 1 3;
+PROCEDURE SETB A;
+    A(2) := 7; A(3) := A(1) + 10;
+ENDPROCEDURE;
+A(1) := 1; A(2) := 2; A(3) := 3;
+B(1) := 4; B(2) := 5; B(3) := 6;
+SETB B;
+WRITE 6 A(2) A(3) B(1) B(2) B(3);
+SETB A;
+WRITE 6 A(1) A(2) A(3);
+END;

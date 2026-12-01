@@ -96,7 +96,8 @@ impl Transpile for DadiuStatement {
         requested_variables.extend(result_output.requested_variables.clone());
 
         let serialization = format!(
-            "rosy_lib::core::daprv::rosy_dadiu(rosy_as_usize(&({})), {}, {})?;",
+            // Input copied out first: `DADIU 1 G G` borrows cleanly.
+            "{{ let __dadiu_i = rosy_as_usize(&({})); let __dadiu_in = rosy_lib::rosy_da_input({}); rosy_lib::core::daprv::rosy_dadiu(__dadiu_i, &__dadiu_in, {})?; }}",
             var_idx_output.as_value(),
             da_in_output.as_ref(),
             result_output.as_mut_ref(),

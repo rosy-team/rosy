@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::RwLock;
 
-use super::{DEFAULT_EPSILON, MAX_VARS, Monomial, monomial::enumerate_monomials};
+use super::{DAINI_EPSILON, DEFAULT_EPSILON, MAX_VARS, Monomial, monomial::enumerate_monomials};
 
 /// Scalar configuration for Taylor series computations.
 #[derive(Debug, Clone, Copy)]
@@ -113,6 +113,114 @@ pub struct TaylorRuntime {
     /// `MULT_INVALID`. Division walks it instead of hashing exponent
     /// differences. Built only when it is small.
     pub quot_table: Option<Vec<u32>>,
+    /// DAFSET filter: `filter_mask[k]` is true when monomial `k` survives
+    /// DAFILT and DA/CD multiplication. `None` when filtering is off, so a
+    /// multiplication pays one branch for it.
+    pub filter_mask: Option<Vec<bool>>,
+    /// The monomials of order at most the momentary DANOT order are the
+    /// first `order_limit` (the list is graded); `usize::MAX` when the
+    /// orders are not sorted and each term's order must be looked up.
+    /// COSY's copy ([`super::da::DA::cosy_cut`]) uses it on every
+    /// assignment and array read.
+    pub order_limit: usize,
+}
+
+impl TaylorRuntime {
+    /// [`TaylorRuntime::order_limit`] for truncation order `max_order`.
+    fn compute_order_limit(&self, max_order: u32) -> usize {
+        let orders = &self.monomial_orders;
+        if orders.windows(2).all(|w| w[0] <= w[1]) {
+            orders.partition_point(|&o| o as u32 <= max_order)
+        } else {
+            usize::MAX
+        }
+    }
+}
+
+/// What COSY's copy ([`super::da::DA::cosy_cut`]) needs, kept apart from
+/// the runtime so the check on every assignment and array read is one
+/// thread-local load. A series is unchanged by the copy when it has
+/// `num_monomials` coefficients, every term index is below `order_limit`
+/// and (for a DA) every coefficient is kept at `epsilon`. `check_order` and
+/// `check_eps` say whether any series can fail the first or the last test.
+#[derive(Clone, Copy)]
+pub struct CopyParams {
+    pub num_monomials: usize,
+    pub order_limit: usize,
+    pub epsilon: f64,
+    /// DANOT is below the highest order in effect since DAINI, or a series
+    /// was read raw: a series may hold a term above DANOT.
+    pub check_order: bool,
+    /// DAEPS is above the lowest value in effect since DAINI, or a series
+    /// was read raw: a DA may hold a coefficient below DAEPS.
+    pub check_eps: bool,
+    max_order: u32,
+    high_order: u32,
+    low_eps: f64,
+    raw: bool,
+}
+
+impl CopyParams {
+    fn settle(&mut self) {
+        self.check_order = self.raw || self.max_order < self.high_order;
+        self.check_eps = self.raw || !(self.epsilon <= self.low_eps);
+    }
+}
+
+thread_local! {
+    static COPY_PARAMS: std::cell::Cell<Option<CopyParams>> = const { std::cell::Cell::new(None) };
+    /// The part of [`CopyParams`] every check reads, in one word:
+    /// bit 0 `check_order`, bit 1 `check_eps`, bits 2..33 `num_monomials`,
+    /// bits 33.. `order_limit` (all ones when it is `usize::MAX`).
+    static COPY_HOT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// [`CopyParams`] of this thread's runtime, `None` before DAINI.
+#[inline(always)]
+pub fn copy_params() -> Option<CopyParams> {
+    COPY_PARAMS.with(|c| c.get())
+}
+
+/// The packed word of [`COPY_HOT`]; 0 (nothing to check) before DAINI.
+#[inline(always)]
+pub fn copy_hot() -> u64 {
+    COPY_HOT.with(|c| c.get())
+}
+
+fn store_copy_params(p: Option<CopyParams>) {
+    COPY_PARAMS.with(|c| c.set(p));
+    let hot = match p {
+        Some(p) if p.num_monomials < (1 << 31) => {
+            let limit = if p.order_limit < (1 << 31) {
+                p.order_limit as u64
+            } else {
+                (1u64 << 31) - 1
+            };
+            (p.check_order as u64)
+                | ((p.check_eps as u64) << 1)
+                | ((p.num_monomials as u64) << 2)
+                | (limit << 33)
+        }
+        // Too large to pack: always take the full check.
+        Some(_) => 3,
+        None => 0,
+    };
+    COPY_HOT.with(|c| c.set(hot));
+}
+
+fn update_copy_params(f: impl FnOnce(&mut CopyParams)) {
+    if let Some(mut p) = copy_params() {
+        f(&mut p);
+        p.settle();
+        store_copy_params(Some(p));
+    }
+}
+
+/// A series was made from stored cells (READM, READB, an MPI exchange)
+/// rather than computed: it may hold terms above DANOT or below DAEPS, so
+/// COSY's copy checks every series from now until the next DAINI.
+pub fn note_raw_series() {
+    update_copy_params(|p| p.raw = true);
 }
 
 /// Read guard wrapper that dereferences directly to `TaylorRuntime`.
@@ -171,6 +279,19 @@ pub fn set_weight_vector(weights: Vec<u32>) -> Result<()> {
     Ok(())
 }
 
+/// DANOTW: the first `size` entries of `weights` are the weights of x1,
+/// x2, ... (a VE, an array, or an untyped cell). Variables past `size` get
+/// weight 1 at DAINI, as in COSY.
+pub fn rosy_danotw(weights: &impl crate::PolvalReSrc, size: usize) -> Result<()> {
+    let w: Vec<u32> = weights
+        .to_re_vec()
+        .into_iter()
+        .take(size)
+        .map(|v| v as u32)
+        .collect();
+    set_weight_vector(w)
+}
+
 /// Take and clear the weight vector (consumed by init_taylor).
 fn take_weight_vector() -> Result<Option<Vec<u32>>> {
     let mut guard = WEIGHT_VECTOR
@@ -179,26 +300,59 @@ fn take_weight_vector() -> Result<Option<Vec<u32>>> {
     Ok(guard.take())
 }
 
-/// Filter template set by DAFSET. Each element corresponds to one component of the DA array.
-/// A monomial is kept by DAFILT only if the corresponding coefficient in this template is nonzero.
-/// `None` means filtering is disabled.
-pub static FILTER_DA: RwLock<Option<Vec<super::da::DA<f64>>>> = RwLock::new(None);
+/// Monomials kept by the DAFSET filter: those with a nonzero coefficient in
+/// the first component of the template. `None` means filtering is off. It
+/// outlives DAINI, as in COSY 10.2 (checked against COSY, although the
+/// manual says DAINI turns it off); the live mask is
+/// [`TaylorRuntime::filter_mask`].
+static FILTER_MONOMIALS: RwLock<Option<Vec<Monomial>>> = RwLock::new(None);
 
-/// Set the DAFILT template (DAFSET). Pass `None` to disable filtering.
+/// Set the DAFSET filter from its template DA vector, or turn it off
+/// (`None`). COSY applies it in DAFILT and in every DA and CD
+/// multiplication (manual A.4, DAFSET).
 pub fn set_filter_da(template: Option<Vec<super::da::DA<f64>>>) -> Result<()> {
-    let mut guard = FILTER_DA
+    let monomials = match template {
+        None => None,
+        Some(t) => {
+            let rt = get_runtime().context("DAFSET requires DA to be initialized")?;
+            // Every stored nonzero coefficient counts, also one below the
+            // current DAEPS (COSY 10.2: a 1e-12 term of the template still
+            // passes after DAEPS 1e-10).
+            Some(t.first().map_or_else(Vec::new, |d| {
+                d.nonzero
+                    .iter()
+                    .filter(|&&k| d.coeffs[k as usize] != 0.0)
+                    .map(|&k| rt.monomial_list[k as usize])
+                    .collect()
+            }))
+        }
+    };
+    *FILTER_MONOMIALS
         .write()
-        .map_err(|e| anyhow::anyhow!("Failed to acquire filter lock: {}", e))?;
-    *guard = template;
+        .map_err(|e| anyhow::anyhow!("Failed to acquire filter lock: {}", e))? = monomials.clone();
+    if is_initialized() {
+        with_runtime_mut(|rt| {
+            rt.filter_mask =
+                build_filter_mask(monomials.as_deref(), &rt.monomial_index, rt.num_monomials);
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 
-/// Get a snapshot of the current filter template (cloned).
-pub fn get_filter_da() -> Result<Option<Vec<super::da::DA<f64>>>> {
-    let guard = FILTER_DA
-        .read()
-        .map_err(|e| anyhow::anyhow!("Failed to acquire filter lock: {}", e))?;
-    Ok(guard.clone())
+fn build_filter_mask(
+    monomials: Option<&[Monomial]>,
+    index: &FxHashMap<Monomial, u32>,
+    n: usize,
+) -> Option<Vec<bool>> {
+    let monomials = monomials?;
+    let mut mask = vec![false; n];
+    for m in monomials {
+        if let Some(&k) = index.get(m) {
+            mask[k as usize] = true;
+        }
+    }
+    Some(mask)
 }
 
 /// Initialize the Taylor series system and precompute runtime tables.
@@ -215,6 +369,18 @@ pub fn get_filter_da() -> Result<Option<Vec<super::da::DA<f64>>>> {
 static CURRENT_EPSILON: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(DEFAULT_EPSILON.to_bits());
 
+/// Back to a fresh process: no DANOTW weights, no DAFSET filter, default
+/// DAEPS. (The DA runtime itself is per thread and set by DAINI.)
+pub fn reset_globals() {
+    *WEIGHT_VECTOR.write().unwrap_or_else(|p| p.into_inner()) = None;
+    *FILTER_MONOMIALS.write().unwrap_or_else(|p| p.into_inner()) = None;
+    CURRENT_EPSILON.store(
+        DEFAULT_EPSILON.to_bits(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    DAINI_DONE.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
     if is_initialized() {
         bail!("Taylor system already initialized. Call cleanup_taylor() first.");
@@ -227,8 +393,13 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
 
     // Consume the weight vector (set by DANOTW, if any)
     let weights = take_weight_vector()?;
-    // Trim to num_vars (extra weights ignored per spec)
-    let weights: Option<Vec<u32>> = weights.map(|w| w.into_iter().take(num_vars).collect());
+    // Trim to num_vars (extra weights ignored per spec). Variables past the
+    // end of a short weight vector get weight 1, as in COSY.
+    let weights: Option<Vec<u32>> = weights.map(|w| {
+        let mut w: Vec<u32> = w.into_iter().take(num_vars).collect();
+        w.resize(num_vars, 1);
+        w
+    });
 
     // Build monomial list in graded lexicographic order
     let monomial_list = enumerate_monomials(max_order, num_vars as u32, weights.as_deref());
@@ -344,9 +515,11 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
 
     // Build precomputed derivative/integral index tables (#19 + #21).
     // For each variable v and monomial index k, precompute:
-    //   deriv_target[v*N+k]  = index of monomial with exponents[v] decremented by 1
-    //   deriv_exponent[v*N+k] = exponents[v] (the derivative multiplier)
-    //   integ_target[v*N+k]  = index of monomial with exponents[v] incremented by 1
+    //   deriv_target[v*N+k]  = index of monomial with one power of x_v removed
+    //   deriv_exponent[v*N+k] = the power of x_v in monomial k (the multiplier)
+    //   integ_target[v*N+k]  = index of monomial with one power of x_v added
+    // Under DANOTW one power of x_v is stored as exponent w_v, so a power
+    // is w_v exponent steps and the power itself is exponents[v] / w_v.
     let table_size = num_vars * num_monomials;
     let mut deriv_target = vec![DERIV_INVALID; table_size];
     let mut deriv_exponent = vec![0u8; table_size];
@@ -354,24 +527,25 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
 
     for v in 0..num_vars {
         let base = v * num_monomials;
+        let unit = weights.as_ref().map_or(1u8, |ws| ws[v] as u8);
         for k in 0..num_monomials {
             let mono = &monomial_list[k];
             let exp_v = mono.exponents[v];
-            deriv_exponent[base + k] = exp_v;
+            deriv_exponent[base + k] = exp_v / unit;
 
-            // Derivative target: decrement exponent v
-            if exp_v > 0 {
+            // Derivative target: remove one power of x_v
+            if exp_v >= unit {
                 let mut new_exp = mono.exponents;
-                new_exp[v] -= 1;
+                new_exp[v] -= unit;
                 let new_mono = Monomial::new(new_exp);
                 if let Some(&idx) = monomial_index.get(&new_mono) {
                     deriv_target[base + k] = idx;
                 }
             }
 
-            // Integral target: increment exponent v
+            // Integral target: add one power of x_v
             let mut new_exp = mono.exponents;
-            new_exp[v] += 1;
+            new_exp[v] = new_exp[v].saturating_add(unit);
             let new_mono = Monomial::new(new_exp);
             if new_mono.within_order(max_order) {
                 if let Some(&idx) = monomial_index.get(&new_mono) {
@@ -418,6 +592,13 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
         }
     }
 
+    let filter_mask = {
+        let guard = FILTER_MONOMIALS
+            .read()
+            .map_err(|e| anyhow::anyhow!("Failed to acquire filter lock: {}", e))?;
+        build_filter_mask(guard.as_deref(), &monomial_index, num_monomials)
+    };
+
     let runtime = TaylorRuntime {
         config,
         init_order: max_order,
@@ -440,7 +621,23 @@ pub fn init_taylor(max_order: u32, num_vars: usize) -> Result<usize> {
         dense_ij,
         dense_group_k,
         quot_table,
+        filter_mask,
+        order_limit: usize::MAX,
     };
+    let mut runtime = runtime;
+    runtime.order_limit = runtime.compute_order_limit(runtime.config.max_order);
+    let p = CopyParams {
+        num_monomials: runtime.num_monomials,
+        order_limit: runtime.order_limit,
+        epsilon: runtime.config.epsilon,
+        check_order: false,
+        check_eps: false,
+        max_order: runtime.config.max_order,
+        high_order: runtime.config.max_order,
+        low_eps: runtime.config.epsilon,
+        raw: false,
+    };
+    store_copy_params(Some(p));
     TAYLOR_RUNTIME.with(|cell| *cell.borrow_mut() = Some(Rc::new(runtime)));
 
     Ok(num_monomials)
@@ -516,6 +713,13 @@ pub fn set_epsilon(epsilon: f64) -> Result<f64> {
     with_runtime_mut(|rt| {
         let old = rt.config.epsilon;
         rt.config.epsilon = epsilon;
+        // A raised (or NaN) DAEPS can make a clean series unclean.
+        update_copy_params(|p| {
+            p.epsilon = epsilon;
+            if epsilon < p.low_eps {
+                p.low_eps = epsilon;
+            }
+        });
         CURRENT_EPSILON.store(epsilon.to_bits(), std::sync::atomic::Ordering::Relaxed);
         Ok(old)
     })
@@ -538,8 +742,45 @@ pub fn set_truncation_order(order: u32) -> Result<u32> {
         }
         let old = rt.config.max_order;
         rt.config.max_order = order;
+        rt.order_limit = rt.compute_order_limit(order);
+        let limit = rt.order_limit;
+        update_copy_params(|p| {
+            p.max_order = order;
+            p.high_order = p.high_order.max(order);
+            p.order_limit = limit;
+        });
         Ok(old)
     })
+}
+
+/// Set by the program's first DAINI (the runtime itself is set up before
+/// the program starts, so `is_initialized` cannot tell).
+static DAINI_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called by every DAINI statement: EPSMIN reports COSY's post-DAINI value
+/// from then on. The program's first DAINI also sets DAEPS to COSY's
+/// default, [`DAINI_EPSILON`], over any DAEPS given before it, as COSY's
+/// does; a later DAINI keeps DAEPS.
+pub fn note_daini() {
+    if !DAINI_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        CURRENT_EPSILON.store(
+            DAINI_EPSILON.to_bits(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+
+/// EPSMIN: the smallest number COSY reports as representable. Intel COSY
+/// 10.2 gives 1e-99 before the first DAINI and 2^-1013 =
+/// 1.139237815555687e-305 after it (DAINI computes it: mpi_dafox.f
+/// EPSMAC = RINMIN; probe fx_normal_epsmin1.fox). Rosy used to give
+/// f64::MIN_POSITIVE = 2^-1022 always (rosy-team/rosy#123 finding 37).
+pub fn rosy_epsmin() -> f64 {
+    if DAINI_DONE.load(std::sync::atomic::Ordering::Relaxed) {
+        f64::from_bits((1023 - 1013) << 52)
+    } else {
+        1e-99
+    }
 }
 
 /// Check if Taylor system is initialized.
@@ -550,6 +791,7 @@ pub fn is_initialized() -> bool {
 /// Clean up the Taylor system (for re-initialization).
 pub fn cleanup_taylor() {
     TAYLOR_RUNTIME.with(|cell| *cell.borrow_mut() = None);
+    store_copy_params(None);
 }
 
 #[cfg(test)]

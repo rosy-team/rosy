@@ -1,0 +1,57 @@
+BEGIN;
+{ READS always stores a string, without converting it to a real
+  (manual A.4; rosy-team/rosy#123 finding 21): numeric-looking text keeps
+  its characters and concatenates as text. U has no TYPE probe (-.5
+  twice, length 3); T held a real before (7 then ?).
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c4), line for line (trailing blanks aside). }
+VARIABLE S 80; VARIABLE T 80; VARIABLE U 80; VARIABLE I 1;
+OPENF 21 'reads_untyped_tmp.dat' 'UNKNOWN';
+WRITE 21 '3.25'; WRITE 21 '42'; WRITE 21 'abc'; WRITE 21 '1 2'; WRITE 21 '-.5'; WRITE 21 '7';
+CLOSEF 21;
+OPENF 21 'reads_untyped_tmp.dat' 'OLD';
+LOOP I 1 4;
+  READS 21 S; WRITE 6 TYPE(S) S&'!' LENGTH(S);
+ENDLOOP;
+READS 21 U; WRITE 6 U&U LENGTH(U);
+T := 5; READS 21 T; WRITE 6 T&'?';
+CLOSEF 21;
+END;
+
+======= expect
+ 2.000000000000000
+3.25!
+  4.000000000000000
+  2.000000000000000
+42!
+  2.000000000000000
+  2.000000000000000
+abc!
+  3.000000000000000
+  2.000000000000000
+1 2!
+  3.000000000000000
+-.5-.5
+  3.000000000000000
+7?
+
+======= fox
+BEGIN;
+{ READS always stores a string, without converting it to a real
+  (manual A.4; rosy-team/rosy#123 finding 21): numeric-looking text keeps
+  its characters and concatenates as text. U has no TYPE probe (-.5
+  twice, length 3); T held a real before (7 then ?).
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c4), line for line (trailing blanks aside). }
+VARIABLE S 80; VARIABLE T 80; VARIABLE U 80; VARIABLE I 1;
+OPENF 21 'reads_untyped_tmp.dat' 'UNKNOWN';
+WRITE 21 '3.25'; WRITE 21 '42'; WRITE 21 'abc'; WRITE 21 '1 2'; WRITE 21 '-.5'; WRITE 21 '7';
+CLOSEF 21;
+OPENF 21 'reads_untyped_tmp.dat' 'OLD';
+LOOP I 1 4;
+  READS 21 S; WRITE 6 TYPE(S) S&'!' LENGTH(S);
+ENDLOOP;
+READS 21 U; WRITE 6 U&U LENGTH(U);
+T := 5; READS 21 T; WRITE 6 T&'?';
+CLOSEF 21;
+END;

@@ -1,0 +1,78 @@
+{
+  DADIU / DADMU divide only when EVERY term of the DA contains x_i; one term
+  without it (a constant included) makes the whole result the real number 0.
+  rosy-team/rosy#123 finding 27. Manual A.4: "If the division is not
+  possible, 0 is returned". Reference: Intel COSY 10.2 prints exactly these
+  values (probe fx_da_dadiu.fox; this file is that program plus the F2
+  lines); by hand: (2x1^3 + x1x2)/x1 = 2x1^2 + x2, times x2 = 2x1^2x2 + x2^2;
+  (x1x2 + x2^2)/x2 = x1 + x2. A zero DA stays a zero DA (COSY prints ALL
+  COMPONENTS ZERO).
+  Edges: one non-divisible term among divisible ones (A, D), all terms
+  divisible (B, C, E), the constant-only DA (G), the zero DA (F), a term of
+  the top order 3 that DADMU keeps at order 3 (C), and the input reached
+  through an array element (F2).
+  X3: DADIU by x3 with two variables is not an error in COSY; no term
+  contains x3, so the result is 0. HM: a destination that only DADMU
+  writes, so its type comes from DADMU alone (x1x2 / x1 * x2 = x2^2).
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200; VARIABLE Z 200; VARIABLE F2 200 2; VARIABLE HM 200;
+DAINI 3 2 0 NM;
+Z := 0*DA(1);
+F := DA(1) + DA(2);
+DADIU 1 F G; WRITE 6 'A' G;
+F := 2*DA(1)*DA(1)*DA(1) + DA(1)*DA(2);
+DADIU 1 F G; WRITE 6 'B' G;
+DADMU 1 2 F G; WRITE 6 'C' G;
+F := DA(1)*DA(2) + DA(2)*DA(2);
+DADMU 1 2 F G; WRITE 6 'D' G;
+DADIU 2 F G; WRITE 6 'E' G;
+DADIU 1 Z G; WRITE 6 'F' G;
+F := 1 + 0*DA(1);
+DADIU 1 F G; WRITE 6 'G' G;
+F2(2) := 3*DA(2) + DA(1)*DA(2);
+DADIU 2 F2(2) G; WRITE 6 'F2' G;
+DADMU 1 2 F2(2) G; WRITE 6 'F2M' G;
+F := DA(1)*DA(2);
+DADIU 3 F G; WRITE 6 'X3' G;
+DADMU 1 2 F HM; WRITE 6 'HM' HM;
+END;
+
+======= expect
+A
+  0.000000000000000
+B
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   0 1
+     2   2.000000000000000       2   2 0
+     -----------------------------------
+C
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       2   0 2
+     2   2.000000000000000       3   2 1
+     -----------------------------------
+D
+  0.000000000000000
+E
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     2   1.000000000000000       1   0 1
+     -----------------------------------
+F
+     ALL COMPONENTS ZERO
+     -------------------
+G
+  0.000000000000000
+F2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       0   0 0
+     2   1.000000000000000       1   1 0
+     -----------------------------------
+F2M
+  0.000000000000000
+X3
+  0.000000000000000
+HM
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       2   0 2
+     -----------------------------------

@@ -1643,6 +1643,8 @@ fn extern_call_with(
                 if new[0] != 1.0 || old.iter().zip(new).all(|(a, b)| a.to_bits() == b.to_bits()) {
                     continue;
                 }
+                // Stored cells: they may hold terms above the present DANOT.
+                crate::taylor::config::note_raw_series();
                 let mut da = crate::DA::zero();
                 for (k, &flat_index) in order.iter().enumerate() {
                     let v = new[1 + k];

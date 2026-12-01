@@ -1,3 +1,20 @@
+{ DAGMD g f r n: r = sum over i = 1..n of (dg/dx_i) * f(i) (COSY 10.2,
+  mpi_dafox.f SUBROUTINE DAGMD: "COMPUTES GRAD(INA)*INB"; the product is
+  truncated at the momentary DANOT order). By hand, with g = x1^2 + x2^2:
+  f = (x2, x1), n = 2: 2x1*x2 + 2x2*x1 = 4 x1x2; n = 1: 2 x1x2;
+  f = (1 + x1x2, x1): 2x1 + 2x1^2x2 + 2x1x2 = 2x1 + 2x1x2 + 2x1^2x2;
+  after DANOT 2 the order-3 term goes: 2x1 + 2x1x2.
+  The fox section used to pass the array RESULT itself as COSY's result
+  argument, and printed no rows (found by an earlier fix agent of
+  rosy-team/rosy#123): COSY's DAGMD stores into the variable it is given,
+  which for an array name is the array's own cell, so RESULT stops being
+  an array and RESULT(1) keeps its 0 (probe fx_daio2_gmd1.fox: a later
+  RESULT(1) stops with "$$$ INDEXED VARIABLE IS NOT DECLARED ARRAY",
+  while DAGMD into a plain variable gives 4 x1x2). Rosy's value was
+  right; the fox section now writes into a variable R and copies it to
+  RESULT(1) for DAPRV.
+  Reference: Intel COSY 10.2 prints exactly the expected lines (probe
+  fx_daio2_gmd2.fox, the fox section) and they are the hand values. }
 BEGIN;
     VARIABLE (DA 2) f;
     VARIABLE (DA 1) g;
@@ -8,11 +25,28 @@ BEGIN;
     g(1) := DA(1)*DA(1) + DA(2)*DA(2);
     DAGMD g f result 2;
     DAPRV result 1 2 2 6;
+    DAGMD g f result 1;
+    DAPRV result 1 2 2 6;
+    f(1) := 1 + DA(1)*DA(2);
+    DAGMD g f result 2;
+    DAPRV result 1 2 2 6;
+    DANOT 2;
+    DAGMD g f result 2;
+    DAPRV result 1 2 2 6;
     WRITE 6 'dagmd ok';
 END;
 
 ======= expect
-   4.000000     110000
+   4.000000000000     11
+ ------------------------------------------------------------------------------
+   2.000000000000     11
+ ------------------------------------------------------------------------------
+   2.000000000000     10
+   2.000000000000     11
+   2.000000000000     21
+ ------------------------------------------------------------------------------
+   2.000000000000     10
+   2.000000000000     11
  ------------------------------------------------------------------------------
 dagmd ok
 
@@ -22,13 +56,25 @@ PROCEDURE RUN;
     VARIABLE NM 1;
     VARIABLE f 2000 2;
     VARIABLE g 2000;
+    VARIABLE r 2000;
     VARIABLE result 2000 1;
     DAINI 3 2 0 NM;
     f(1) := DA(2);
     f(2) := DA(1);
     g := DA(1)*DA(1) + DA(2)*DA(2);
-    result(1) := 0*DA(1);
-    DAGMD g f result 2;
+    DAGMD g f r 2;
+    result(1) := r;
+    DAPRV result 1 2 2 6;
+    DAGMD g f r 1;
+    result(1) := r;
+    DAPRV result 1 2 2 6;
+    f(1) := 1 + DA(1)*DA(2);
+    DAGMD g f r 2;
+    result(1) := r;
+    DAPRV result 1 2 2 6;
+    DANOT 2;
+    DAGMD g f r 2;
+    result(1) := r;
     DAPRV result 1 2 2 6;
     WRITE 6 'dagmd ok';
 ENDPROCEDURE;

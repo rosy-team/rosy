@@ -25,7 +25,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        VariableScope, add_context_to_all,
+        add_context_to_all,
     },
 };
 
@@ -98,29 +98,15 @@ impl Transpile for VedotStatement {
         })?;
         requested_variables.extend(output_id_output.requested_variables.clone());
 
-        let dereference = match context
+        // An ANY destination takes the real as a RosyValue.
+        let is_any = context
             .variables
             .get(&self.output_var.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.output_var.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.output_var.name.clone());
-                "*"
-            }
-        };
-
+            .is_some_and(|v| v.data.r#type.is_any());
+        let wrap = if is_any { ".into()" } else { "" };
         let serialization = format!(
-            "{deref}{dest} = {v1}.iter().zip({v2}.iter()).map(|(a, b)| a * b).sum::<f64>();",
-            deref = dereference,
-            dest = output_id_output.serialization,
+            "{dest} = {v1}.iter().zip({v2}.iter()).map(|(a, b)| a * b).sum::<f64>(){wrap};",
+            dest = output_id_output.as_place(),
             v1 = vec1_output.as_value(),
             v2 = vec2_output.as_value(),
         );

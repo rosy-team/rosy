@@ -1,0 +1,80 @@
+{ Variables spelled like Rust keywords or prelude variants (fn, match,
+  impl, self, Some, None, Ok, Err, mod (an array), struct, crate, super,
+  ref, mut, use, let, as, in), several at once: globals, procedure
+  arguments passed by reference (P), globals read and written inside a
+  procedure (Q), function arguments (F), a LOOP variable (in), and a
+  local named type (rosy-team/rosy#123 finding 52). They used to reach
+  rustc as Rust keywords.
+  Expected values: Intel COSY 10.2 on Metis, this program (fox section),
+  line for line (trailing blanks aside). }
+BEGIN;
+VARIABLE fn 1; VARIABLE match 1; VARIABLE impl 1; VARIABLE self 1; VARIABLE Some 1; VARIABLE None 1;
+VARIABLE Ok 1; VARIABLE Err 1; VARIABLE mod 1 3; VARIABLE struct 1; VARIABLE crate 1; VARIABLE super 1;
+VARIABLE ref 1; VARIABLE mut 1; VARIABLE use 1; VARIABLE let 1; VARIABLE as 1; VARIABLE in 1;
+PROCEDURE P fn self Some; VARIABLE type 1; type := fn+self; WRITE 6 'P' fn self Some type; Some := 9; ENDPROCEDURE;
+PROCEDURE Q; WRITE 6 'Q' match impl; match := match+1; ENDPROCEDURE;
+FUNCTION F mut ref; F := mut*ref; ENDFUNCTION;
+fn := 7; match := 3; impl := 2; self := 5; Some := 1; None := 0; Ok := 11; Err := 12;
+mod(1) := 1; mod(2) := 2; mod(3) := 3; struct := 4; crate := 6; super := 8;
+ref := 2; mut := 3; use := 13; let := 14; as := 15;
+WRITE 6 fn*2 match impl self Some None Ok Err;
+WRITE 6 mod(2) struct crate super use let as;
+P fn self Some; WRITE 6 'after P' Some;
+Q; WRITE 6 'after Q' match;
+WRITE 6 F(mut, ref) F(2,5);
+LOOP in 1 2; WRITE 6 'loop' in; ENDLOOP;
+END;
+
+======= expect
+ 14.00000000000000
+  3.000000000000000
+  2.000000000000000
+  5.000000000000000
+  1.000000000000000
+  0.000000000000000
+  11.00000000000000
+  12.00000000000000
+  2.000000000000000
+  4.000000000000000
+  6.000000000000000
+  8.000000000000000
+  13.00000000000000
+  14.00000000000000
+  15.00000000000000
+P
+  7.000000000000000
+  5.000000000000000
+  1.000000000000000
+  12.00000000000000
+after P
+  9.000000000000000
+Q
+  3.000000000000000
+  2.000000000000000
+after Q
+  4.000000000000000
+  6.000000000000000
+  10.00000000000000
+loop
+  1.000000000000000
+loop
+  2.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE fn 1; VARIABLE match 1; VARIABLE impl 1; VARIABLE self 1; VARIABLE Some 1; VARIABLE None 1;
+VARIABLE Ok 1; VARIABLE Err 1; VARIABLE mod 1 3; VARIABLE struct 1; VARIABLE crate 1; VARIABLE super 1;
+VARIABLE ref 1; VARIABLE mut 1; VARIABLE use 1; VARIABLE let 1; VARIABLE as 1; VARIABLE in 1;
+PROCEDURE P fn self Some; VARIABLE type 1; type := fn+self; WRITE 6 'P' fn self Some type; Some := 9; ENDPROCEDURE;
+PROCEDURE Q; WRITE 6 'Q' match impl; match := match+1; ENDPROCEDURE;
+FUNCTION F mut ref; F := mut*ref; ENDFUNCTION;
+fn := 7; match := 3; impl := 2; self := 5; Some := 1; None := 0; Ok := 11; Err := 12;
+mod(1) := 1; mod(2) := 2; mod(3) := 3; struct := 4; crate := 6; super := 8;
+ref := 2; mut := 3; use := 13; let := 14; as := 15;
+WRITE 6 fn*2 match impl self Some None Ok Err;
+WRITE 6 mod(2) struct crate super use let as;
+P fn self Some; WRITE 6 'after P' Some;
+Q; WRITE 6 'after Q' match;
+WRITE 6 F(mut, ref) F(2,5);
+LOOP in 1 2; WRITE 6 'loop' in; ENDLOOP;
+END;

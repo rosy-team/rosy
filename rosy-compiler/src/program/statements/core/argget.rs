@@ -85,29 +85,16 @@ impl Transpile for ArggetStatement {
         })?;
         requested_variables.extend(output_id_output.requested_variables.clone());
 
-        let dereference = match context
+        // An ANY cell (a COSY cell also used for other kinds) takes the
+        // string as a RosyValue.
+        let is_any = context
             .variables
             .get(&self.output_var.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.output_var.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.output_var.name.clone());
-                "*"
-            }
-        };
-
+            .is_some_and(|v| v.data.r#type.is_any());
+        let wrap = if is_any { ".into()" } else { "" };
         let serialization = format!(
-            "{deref}{dest} = std::env::args().nth(rosy_as_usize(&({src}))).unwrap_or_default();",
-            deref = dereference,
-            dest = output_id_output.serialization,
+            "{dest} = std::env::args().nth(rosy_as_usize(&({src}))).unwrap_or_default(){wrap};",
+            dest = output_id_output.as_place(),
             src = index_output.as_value(),
         );
 
@@ -119,4 +106,21 @@ impl Transpile for ArggetStatement {
     }
 }
 
-impl TranspileableStatement for ArggetStatement {}
+impl TranspileableStatement for ArggetStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.output_var.name,
+            self.output_var.num_index_dimensions(),
+            rosy_lib::RosyType::ST(),
+            "ARGGET dest: a string",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

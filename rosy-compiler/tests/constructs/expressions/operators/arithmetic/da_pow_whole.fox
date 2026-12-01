@@ -1,0 +1,70 @@
+{ DA and CD `^` with whole exponents 0..255 (rosy-team/rosy#123 finding 5).
+  `^` on a DA is a Rosy extension: Intel COSY 10.2 rejects DA^RE (`ERROR IN
+  OPERATOR ^, LEFT ARGUMENT HAS WRONG TYPE: DA`). Rosy used `x as u8`, so -1
+  and 0.5 gave the constant 1 and 300 gave the 255th power; those are now
+  errors (rosy-macros tests/runtime_errors.rs, rosy-lib operators::pow).
+  Expected values by hand: (2+x)^k = sum C(k,j) 2^(k-j) x^j, so k=3 gives
+  8, 12, 6, 1 and k=255, divided by 2^250, gives 32, 255*16 = 4080,
+  32385*8 = 259080, 2731135*4 = 10924540; (1+i+x)^2 = 2i + (2+2i)x + x^2.
+  The fox section computes the same with repeated `*` and gives the same
+  numbers in Intel COSY 10.2 (probe fx_runtime_dapow). Covers exponents 0,
+  -0, 1, 255 (the largest), from a variable, an array element and a
+  procedure argument. }
+BEGIN;
+VARIABLE N 1; VARIABLE X 100; VARIABLE Y 100; VARIABLE K3 1; VARIABLE EA 1 2; VARIABLE S 1; VARIABLE Z 200;
+PROCEDURE POWARG B K R;
+    R := B^K;
+ENDPROCEDURE;
+DAINI 3 1 0 N;
+X := 2+DA(1);
+Y := X^0;       WRITE 6 'P0' CONS(Y) Y|1;
+Y := X^(-0);    WRITE 6 'PM0' CONS(Y) Y|1;
+Y := X^1;       WRITE 6 'P1' CONS(Y) Y|1;
+K3 := 3; Y := X^K3;      WRITE 6 'P3' CONS(Y) Y|1 Y|2 Y|3;
+EA(2) := 255; Y := X^EA(2); S := 2^250; WRITE 6 'P255/2^250' CONS(Y)/S (Y|1)/S (Y|2)/S (Y|3)/S;
+POWARG X 2 Y;   WRITE 6 'ARG' CONS(Y) Y|1 Y|2 Y|3;
+Z := (CM(1&1)+DA(1))^2; WRITE 6 'CD2' Z|0 Z|1 Z|2;
+END;
+
+======= expect
+P0
+  1.000000000000000
+  0.000000000000000
+PM0
+  1.000000000000000
+  0.000000000000000
+P1
+  2.000000000000000
+  1.000000000000000
+P3
+  8.000000000000000
+  12.00000000000000
+  6.000000000000000
+  1.000000000000000
+P255/2^250
+  32.00000000000000
+  4080.000000000000
+  259080.0000000000
+  10924540.00000000
+ARG
+  4.000000000000000
+  4.000000000000000
+  1.000000000000000
+  0.000000000000000
+CD2
+ (  0.00000000     ,  2.00000000     )
+ (  2.00000000     ,  2.00000000     )
+ (  1.00000000     ,  0.00000000     )
+
+======= fox
+BEGIN;
+VARIABLE N 1; VARIABLE X 100; VARIABLE Y 100; VARIABLE I 1; VARIABLE S 1; VARIABLE Z 200;
+DAINI 3 1 0 N;
+X := 2+DA(1);
+Y := 1+0*DA(1); WRITE 6 'P0' CONS(Y) Y|1;
+Y := X; WRITE 6 'P1' CONS(Y) Y|1;
+Y := X*X*X; WRITE 6 'P3' CONS(Y) Y|1 Y|2 Y|3;
+Y := X; LOOP I 2 255; Y := Y*X; ENDLOOP; S := 2^250; WRITE 6 'P255/2^250' CONS(Y)/S (Y|1)/S (Y|2)/S (Y|3)/S;
+Y := X*X; WRITE 6 'ARG' CONS(Y) Y|1 Y|2 Y|3;
+Z := CM(1&1)+DA(1); Z := Z*Z; WRITE 6 'CD2' Z|0 Z|1 Z|2;
+END;

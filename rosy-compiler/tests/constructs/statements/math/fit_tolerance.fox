@@ -1,0 +1,61 @@
+{ FIT (simplex, algorithm 1) runs until the objective no longer decreases
+  by more than the tolerance (COSY manual 3.4; rosy-team/rosy#123 finding
+  17). Rosy stopped when its last two trial points sat symmetrically about
+  the minimum: X = 2.99975, OBJ = 6.25E-8 with tolerance 1E-10. Intel COSY
+  10.2 reaches X = 2.999998290347424, OBJ = 2.9E-12. The digits of X depend
+  on the algorithm, so the case prints X rounded and whether OBJ is below
+  the tolerance. Expected: Intel COSY 10.2, the fox section (probe
+  fx_runtime_fit): A (tolerance 1E-10) and B (1E-6) reach X = 3 with OBJ
+  under the tolerance; C has a minimum of 1, not 0 (the "no longer
+  decreasing" branch); E minimizes ABS(X-3) from 5. }
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE X 1; VARIABLE OBJ 1;
+    X := 0;
+    FIT X; OBJ := (X-3)*(X-3); ENDFIT 1E-10 1000 1 OBJ;
+    WRITE 6 'A' NINT(X*10000)/10000 OBJ<1E-10;
+    X := 0;
+    FIT X; OBJ := (X-3)*(X-3); ENDFIT 1E-6 1000 1 OBJ;
+    WRITE 6 'B' NINT(X*100)/100 OBJ<1E-6;
+    X := 0;
+    FIT X; OBJ := (X-3)*(X-3)+1; ENDFIT 1E-10 1000 1 OBJ;
+    WRITE 6 'C' NINT(X*1000)/1000 NINT(OBJ*1E8)/1E8;
+    X := 5;
+    FIT X; OBJ := ABS(X-3); ENDFIT 1E-8 1000 1 OBJ;
+    WRITE 6 'E' NINT(X*1E6)/1E6;
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+A
+  3.000000000000000
+ TRUE
+B
+  3.000000000000000
+ TRUE
+C
+  3.000000000000000
+  1.000000000000000
+E
+  3.000000000000000
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE X 1; VARIABLE OBJ 1;
+    X := 0;
+    FIT X; OBJ := (X-3)*(X-3); ENDFIT 1E-10 1000 1 OBJ;
+    WRITE 6 'A' NINT(X*10000)/10000 OBJ<1E-10;
+    X := 0;
+    FIT X; OBJ := (X-3)*(X-3); ENDFIT 1E-6 1000 1 OBJ;
+    WRITE 6 'B' NINT(X*100)/100 OBJ<1E-6;
+    X := 0;
+    FIT X; OBJ := (X-3)*(X-3)+1; ENDFIT 1E-10 1000 1 OBJ;
+    WRITE 6 'C' NINT(X*1000)/1000 NINT(OBJ*1E8)/1E8;
+    X := 5;
+    FIT X; OBJ := ABS(X-3); ENDFIT 1E-8 1000 1 OBJ;
+    WRITE 6 'E' NINT(X*1E6)/1E6;
+ENDPROCEDURE;
+RUN;
+END;

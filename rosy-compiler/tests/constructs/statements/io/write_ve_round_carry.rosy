@@ -1,0 +1,29 @@
+{
+  A vector element whose 7-digit mantissa rounds up to 1.0000000 must carry
+  into the exponent (rosy-team/rosy#123 finding 54): 99999999 is
+  0.1000000E+009. Rosy printed 0.0000000E+008 (read back as 0), and the same
+  for 0.0999999999 (0.0000000E-001) and 0.00999999999 (0.0000000E-002);
+  0.99999999 printed with one decimal too many (1.0000000).
+  Reference: Intel COSY 10.2 (the fox section below, probe
+  fx_format_chk_write_ve_round_carry) prints 0.1000000E+009, 0.1000000,
+  0.1000000E-001 and 1.000000, in the layout of the expect section (byte for
+  byte, apart from trailing blanks); by hand, 99999999 = 0.99999999E+008
+  rounds at 7 digits to 0.1000000E+009. For 0.0999999999 COSY switches to
+  the fixed form, as for 0.1. More rounding boundaries: write_ve_format.fox.
+}
+BEGIN;
+    VARIABLE (VE) V;
+    V := 99999999 & 0.0999999999 & 0.00999999999 & 0.99999999; WRITE 6 V;
+END;
+
+======= expect
+  0.1000000E+009 0.1000000      0.1000000E-001  1.000000
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE V 10;
+    V := 99999999 & 0.0999999999 & 0.00999999999 & 0.99999999; WRITE 6 V;
+ENDPROCEDURE;
+RUN;
+END;

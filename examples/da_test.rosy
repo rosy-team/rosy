@@ -20,6 +20,6 @@ y := DA(2);
 { Test basic addition: result = x + y }
 result := x + y;
 WRITE 6 "x + y =";
-WRITE 6 ST(result);
+WRITE 6 result;
 
 END;

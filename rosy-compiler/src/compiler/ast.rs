@@ -20,7 +20,8 @@
 //! | 2 | `&` `=` `#` `<` `>` `<=` `>=` |
 //! | 3 | `+` `-` |
 //! | 4 | `*` `/` |
-//! | 5 | `^` (right-assoc) |
+//! | 4 | unary `-` (COSY syntax: the tokens `-1 *`; Rosy syntax: prefix, below `^`) |
+//! | 5 | `^` (left-assoc, like COSY) |
 //! | 6 | `\|` `%` |
 //!
 //! ## FromRule Trait
@@ -42,9 +43,11 @@ use rosy_lib::{RosyBaseType, RosyType};
 pub struct CosyParser;
 
 /// Rosy sources must be `BEGIN…END`. COSY mains and INCLUDE bodies are fragments.
+/// COSY syntax parses through `fox_fragment`, which yields the same
+/// `fragment` pair but turns off the Rosy-only AND/OR operators.
 pub fn parse_source(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error<Rule>> {
     let rule = if syntax_config::is_cosy_syntax() {
-        Rule::fragment
+        Rule::fox_fragment
     } else {
         Rule::program
     };
@@ -52,22 +55,36 @@ pub fn parse_source(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error<
 }
 
 pub fn parse_include(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error<Rule>> {
-    CosyParser::parse(Rule::fragment, source)
+    let rule = if syntax_config::is_cosy_syntax() {
+        Rule::fox_fragment
+    } else {
+        Rule::plain_fragment
+    };
+    CosyParser::parse(rule, source)
 }
 
-// Create a static PrattParser for expressions
-pub static PRATT_PARSER: std::sync::LazyLock<PrattParser<Rule>> = std::sync::LazyLock::new(|| {
+/// Parse a lone expression in the current file's syntax (yields an `expr`).
+pub fn parse_expr(source: &str) -> Result<Pairs<'_, Rule>, pest::error::Error<Rule>> {
+    let rule = if syntax_config::is_cosy_syntax() {
+        Rule::fox_expr
+    } else {
+        Rule::expr
+    };
+    CosyParser::parse(rule, source)
+}
+
+/// Operator table. Unary minus is `neg_op` (see `neg_expr` in rosy.pest).
+/// COSY syntax: COSY reads `-` as the tokens `-1 *`, so `neg_op` is an
+/// infix `*` after the `neg_sign` primary (-1): `X/-Y` = `X/-1*Y` = -6 and
+/// `2^-2` = `2^-1*2` = 1 for X=3, Y=2 (Intel COSY 10.2).
+/// Rosy syntax: `neg_op` is a prefix operator between `*` and `^`, the
+/// usual rule (`X/-Y` = -1.5, `2^-2` = 0.25). In both, `-X^2` = -(X^2)
+/// and `^` groups left to right as in COSY (`2^3^2` = 64).
+fn build_pratt_parser(cosy_syntax: bool) -> PrattParser<Rule> {
     use Rule::*;
     use pest::pratt_parser::{Assoc::*, Op};
 
-    // Precedence is defined from lowest to highest priority
-    // Following COSY INFINITY priorities:
-    // - Priority 2: Concatenation (&), Equality (=), Not-Equals (#), Less/Greater, comparison
-    // - Priority 3: Addition (+), Subtraction (-)
-    // - Priority 4: Multiplication (*), Division (/)
-    // - Priority 5: Exponentiation (^) - right-associative
-    // - Priority 6: Extraction (|), Derivation (%)
-    PrattParser::new()
+    let parser = PrattParser::new()
         // Lowest precedence (Priority 0): logical OR
         .op(Op::infix(or_op, Left))
         // Priority 1: logical AND (binds tighter than OR)
@@ -81,14 +98,38 @@ pub static PRATT_PARSER: std::sync::LazyLock<PrattParser<Rule>> = std::sync::Laz
             | Op::infix(lte, Left)
             | Op::infix(gte, Left))
         // Priority 3: Addition and Subtraction
-        .op(Op::infix(add, Left) | Op::infix(sub, Left))
-        // Priority 4: Multiplication and Division
-        .op(Op::infix(mult, Left) | Op::infix(div, Left))
-        // Priority 5: Exponentiation (right-associative, like math convention)
-        .op(Op::infix(pow, Right))
+        .op(Op::infix(add, Left) | Op::infix(sub, Left));
+    // Priority 4: Multiplication and Division (and COSY's unary `-1 *`)
+    let parser = if cosy_syntax {
+        parser.op(Op::infix(mult, Left) | Op::infix(div, Left) | Op::infix(neg_op, Left))
+    } else {
+        parser
+            .op(Op::infix(mult, Left) | Op::infix(div, Left))
+            .op(Op::prefix(neg_op))
+    };
+    parser
+        // Priority 5: Exponentiation, left to right like COSY: 2^3^2 = 64
+        .op(Op::infix(pow, Left))
         // Priority 6: Extraction (|) and Derivation (%)
         .op(Op::infix(extract, Left) | Op::infix(derive, Left))
-});
+}
+
+/// Pratt parser for Rosy syntax (`.rosy`).
+pub static PRATT_PARSER: std::sync::LazyLock<PrattParser<Rule>> =
+    std::sync::LazyLock::new(|| build_pratt_parser(false));
+
+/// Pratt parser for COSY syntax (`.fox`).
+pub static PRATT_PARSER_COSY: std::sync::LazyLock<PrattParser<Rule>> =
+    std::sync::LazyLock::new(|| build_pratt_parser(true));
+
+/// The operator table for the current file's syntax.
+pub fn pratt_parser() -> &'static PrattParser<Rule> {
+    if syntax_config::is_cosy_syntax() {
+        &PRATT_PARSER_COSY
+    } else {
+        &PRATT_PARSER
+    }
+}
 
 pub trait FromRule: Sized {
     fn from_rule(pair: pest::iterators::Pair<Rule>) -> Result<Option<Self>>;
@@ -166,5 +207,67 @@ mod intrinsic_name_sync {
             pest, expected,
             "build.rs should rewrite `intrinsic_name` from rosy_lib::INTRINSICS"
         );
+    }
+}
+
+#[cfg(test)]
+mod keyword_raw_order {
+    use super::{CosyParser, Rule};
+    use pest::Parser as _;
+
+    fn keyword_words() -> Vec<String> {
+        let pest = include_str!("../../assets/rosy.pest");
+        let line = pest
+            .lines()
+            .find(|l| l.starts_with("keyword_raw"))
+            .expect("keyword_raw rule");
+        line.split('|')
+            .filter_map(|part| {
+                let start = part.find('"')? + 1;
+                let end = part[start..].find('"')? + start;
+                Some(part[start..end].to_ascii_uppercase())
+            })
+            .collect()
+    }
+
+    /// An earlier word that is a prefix of a later one hides the later one
+    /// (rosy-team/rosy#123 finding 23: WRITE hid WRITEM, READ hid READM).
+    #[test]
+    fn no_keyword_is_a_prefix_of_a_later_one() {
+        let words = keyword_words();
+        assert!(words.len() > 100, "parsed {} keywords", words.len());
+        for (i, a) in words.iter().enumerate() {
+            for b in &words[i + 1..] {
+                assert!(
+                    !b.starts_with(a.as_str()),
+                    "keyword_raw lists {a} before {b}, so {b} is never a keyword"
+                );
+            }
+        }
+    }
+
+    fn whole_keyword(word: &str) -> bool {
+        CosyParser::parse(Rule::keyword, word).is_ok_and(|p| p.as_str() == word)
+    }
+
+    #[test]
+    fn longer_keywords_are_keywords() {
+        for w in ["WRITEM", "READM", "TANH", "WRITE", "READ", "TAN", "writem"] {
+            assert!(whole_keyword(w), "{w} should be a keyword");
+        }
+        for w in ["WRITEMX", "WRITE_PART", "READMORE", "TANHX"] {
+            assert!(!whole_keyword(w), "{w} should not be a keyword");
+        }
+    }
+
+    #[test]
+    fn writem_and_readm_parse_as_their_statements() {
+        let src = "WRITEM X VI 20 DP IN DPAR; READM Y VI 20 DP IN DPAR;";
+        let frag = CosyParser::parse(Rule::plain_fragment, src)
+            .expect("parses")
+            .next()
+            .expect("fragment");
+        let rules: Vec<Rule> = frag.into_inner().map(|p| p.as_rule()).collect();
+        assert_eq!(rules, vec![Rule::writem, Rule::readm, Rule::EOI]);
     }
 }

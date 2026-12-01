@@ -1,0 +1,88 @@
+{ Typed array elements as the outputs of LSLINE (both results), LDET,
+  LINV (its error flag) and POLVAL (a one-result call into RE2(2))
+  (rosy-team/rosy#123 finding 61): COSY passes the element as a copy, so
+  Z keeps 11, 12, 13 and RE2 keeps 21, 22, while the plain destinations
+  U, V, E and the whole array R (the controls) receive the values.
+  Expected values: Intel COSY 10.2 on Metis running the fox section,
+  the same output line for line (up to trailing blanks). }
+BEGIN;
+    DAINI 3 2 0 0;
+    VARIABLE (RE 3) Z;
+    VARIABLE (RE 4) XS;
+    VARIABLE (RE 4) YS;
+    VARIABLE (RE 2 2) M;
+    VARIABLE (RE 2 2) INV;
+    VARIABLE (DA 2) P;
+    VARIABLE (RE 2) A;
+    VARIABLE (RE 2) R;
+    VARIABLE (RE 2) RE2;
+    VARIABLE (RE) U;
+    VARIABLE (RE) V;
+    VARIABLE (RE) E;
+    Z(1) := 11; Z(2) := 12; Z(3) := 13;
+    XS(1) := 1; XS(2) := 2; XS(3) := 3; XS(4) := 4;
+    YS(1) := 3; YS(2) := 5; YS(3) := 7; YS(4) := 9;
+    M(1, 1) := 2; M(1, 2) := 1; M(2, 1) := 1; M(2, 2) := 3;
+    P(1) := 1 + DA(1); P(2) := 1 + DA(2);
+    A(1) := 2; A(2) := 3;
+    RE2(1) := 21; RE2(2) := 22;
+    LSLINE XS YS 4 U V;
+    WRITE 6 'lsline' U V;
+    LSLINE XS YS 4 Z(1) Z(3);
+    LDET M 2 2 U;
+    LINV M INV 2 2 E;
+    WRITE 6 'ldet linv' U E INV(1, 1);
+    LDET M 2 2 Z(2);
+    LINV M INV 2 2 Z(3);
+    WRITE 6 'elems' Z(1) Z(2) Z(3);
+    POLVAL 1 P 1 A 2 R 1;
+    WRITE 6 'polval' R(1);
+    POLVAL 1 P 1 A 2 RE2(2) 1;
+    WRITE 6 'polval elem' RE2(1) RE2(2);
+END;
+
+======= expect
+lsline
+  2.000000000000000
+  1.000000000000000
+ldet linv
+  5.000000000000000
+  0.000000000000000
+ 0.6000000000000000
+elems
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+polval
+  3.000000000000000
+polval elem
+  21.00000000000000
+  22.00000000000000
+
+======= fox
+BEGIN;
+VARIABLE Z 1 3; VARIABLE XS 1 4; VARIABLE YS 1 4; VARIABLE M 1 2 2; VARIABLE INV 1 2 2;
+VARIABLE P 100 2; VARIABLE A 1 2; VARIABLE R 1 2; VARIABLE RE2 1 2;
+VARIABLE U 1; VARIABLE V 1; VARIABLE E 1; VARIABLE NM 1;
+DAINI 3 2 0 NM;
+Z(1) := 11; Z(2) := 12; Z(3) := 13;
+XS(1) := 1; XS(2) := 2; XS(3) := 3; XS(4) := 4;
+YS(1) := 3; YS(2) := 5; YS(3) := 7; YS(4) := 9;
+M(1,1) := 2; M(1,2) := 1; M(2,1) := 1; M(2,2) := 3;
+P(1) := 1+DA(1); P(2) := 1+DA(2);
+A(1) := 2; A(2) := 3;
+RE2(1) := 21; RE2(2) := 22;
+LSLINE XS YS 4 U V;
+WRITE 6 'lsline' U V;
+LSLINE XS YS 4 Z(1) Z(3);
+LDET M 2 2 U;
+LINV M INV 2 2 E;
+WRITE 6 'ldet linv' U E INV(1,1);
+LDET M 2 2 Z(2);
+LINV M INV 2 2 Z(3);
+WRITE 6 'elems' Z(1) Z(2) Z(3);
+POLVAL 1 P 1 A 2 R 1;
+WRITE 6 'polval' R(1);
+POLVAL 1 P 1 A 2 RE2(2) 1;
+WRITE 6 'polval elem' RE2(1) RE2(2);
+END;

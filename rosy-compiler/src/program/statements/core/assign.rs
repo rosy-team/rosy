@@ -847,6 +847,22 @@ impl Transpile for AssignStatement {
         } else {
             value_output.as_owned(&variable_type)
         };
+        // COSY copies the value into the variable (foxy's COPY: DACOP for a
+        // DA, CDCOP for a CD), which drops the terms above the momentary
+        // DANOT order and, for a DA, the coefficients below DAEPS.
+        // A value that cannot hold such terms (see `expr_is_copy_clean`)
+        // skips the check: PHAD's SIMO loop assigns products of array
+        // elements on every pair.
+        let copies_series = ((variable_type.dimensions == 0
+            && matches!(variable_type.base_type, RosyBaseType::DA | RosyBaseType::CD))
+            || ((variable_type.is_any() || (num_indices > 0 && container_rosyvalue))
+                && !serialized_value.starts_with("vec![")))
+            && !expr_is_copy_clean(value, context);
+        let serialized_value = if copies_series {
+            format!("rosy_lib::rosy_cosy_copy({serialized_value})")
+        } else {
+            serialized_value
+        };
 
         // Serialize the entire assignment
         let var_scope = context
@@ -913,10 +929,11 @@ impl Transpile for AssignStatement {
                 VariableScope::Local => format!("&mut {rust_name}"),
                 VariableScope::Arg | VariableScope::Higher => rust_name,
             };
+            let get_mut = mut_index_fn(context, &self.identifier.name);
             let mut result = mut_ref;
             for idx_expr in &idx_exprs {
                 result = format!(
-                    "rosy_get_mut({result}, {expr}, \"{name}\")",
+                    "{get_mut}({result}, {expr}, \"{name}\")",
                     result = result,
                     expr = idx_expr,
                     name = self.identifier.name,
@@ -953,6 +970,69 @@ impl Transpile for AssignStatement {
         } else {
             Err(errors)
         }
+    }
+}
+
+/// Whether COSY's copy (DACOP / CDCOP, `rosy_lib::rosy_cosy_copy`) would
+/// leave the value of `expr` unchanged however the program got here: no
+/// term above the momentary DANOT order and no DA coefficient below DAEPS.
+/// An array element read is itself such a copy (`rosy_get`), and every DA
+/// operation keeps a clean operand clean: a sum cuts matched terms at DAEPS
+/// and copies the rest, a product or quotient cuts at DANOT and DAEPS, a
+/// product with a real cuts at DAEPS, a derivative only lowers orders and
+/// multiplies by whole numbers, an integral cuts at DANOT and DAEPS, and
+/// SQRT, EXP, LOG, SIN, COS, SINH and COSH fill only orders up to DANOT. A
+/// bare series variable (computed before DANOT was lowered, say), a user
+/// function's result, DA(i) and anything else may not be clean.
+pub(crate) fn expr_is_copy_clean(expr: &Expr, context: &TranspilationInputContext) -> bool {
+    use crate::program::expressions::core::var_expr::VarExprKind;
+    let series = |ty: Result<RosyType>| match ty {
+        Ok(t) => t.is_any() || matches!(t.base_type, RosyBaseType::DA | RosyBaseType::CD),
+        Err(_) => true,
+    };
+    let ident_clean = |ident: &VariableIdentifier| {
+        if !ident.paren_groups.is_empty() || !ident.bracket_indices.is_empty() {
+            // An element: the read is a copy; its indices are numbers.
+            true
+        } else {
+            !series(ident.type_of(context))
+        }
+    };
+    match &expr.inner {
+        ExprKind::Number(_) | ExprKind::Boolean(_) | ExprKind::String(_) => true,
+        ExprKind::Not(_) => true,
+        ExprKind::Neg(n) => expr_is_copy_clean(&n.operand, context),
+        ExprKind::Binary(b) => match b.op {
+            rosy_lib::BinaryOp::Add
+            | rosy_lib::BinaryOp::Sub
+            | rosy_lib::BinaryOp::Mult
+            | rosy_lib::BinaryOp::Div
+            | rosy_lib::BinaryOp::Derive => {
+                expr_is_copy_clean(&b.left, context) && expr_is_copy_clean(&b.right, context)
+            }
+            rosy_lib::BinaryOp::Extract
+            | rosy_lib::BinaryOp::Eq
+            | rosy_lib::BinaryOp::Neq
+            | rosy_lib::BinaryOp::Lt
+            | rosy_lib::BinaryOp::Gt
+            | rosy_lib::BinaryOp::Lte
+            | rosy_lib::BinaryOp::Gte
+            | rosy_lib::BinaryOp::And
+            | rosy_lib::BinaryOp::Or => true,
+            rosy_lib::BinaryOp::Pow | rosy_lib::BinaryOp::Concat => false,
+        },
+        ExprKind::Intrinsic(call) => {
+            matches!(
+                call.name.to_uppercase().as_str(),
+                "SQRT" | "EXP" | "LOG" | "SIN" | "COS" | "SINH" | "COSH" | "CONS"
+            ) && call.args.iter().all(|a| expr_is_copy_clean(a, context))
+        }
+        ExprKind::Var(v) => match v.classify(context) {
+            Ok(VarExprKind::Variable) => ident_clean(&v.identifier),
+            _ => false,
+        },
+        ExprKind::Ident(ident) => ident_clean(ident),
+        ExprKind::Da(_) | ExprKind::Cd(_) => false,
     }
 }
 
@@ -1066,12 +1146,29 @@ fn assignment_append_dest(
             Some(VariableScope::Local) | None => format!("&mut {rust_name}"),
             Some(VariableScope::Arg | VariableScope::Higher) => rust_name,
         };
+        let get_mut = mut_index_fn(context, &ident.name);
         for idx in &idx_serials {
-            cell = format!("rosy_get_mut({cell}, {idx}, \"{name}\")", name = ident.name);
+            cell = format!("{get_mut}({cell}, {idx}, \"{name}\")", name = ident.name);
         }
         cell
     };
     Ok((dest, idx_serials, requested_variables))
+}
+
+/// The runtime call for a write to `name(I...)`. Past the end of an array
+/// declared with a size, COSY stops (`ARRAY INDEX ... OUT OF BOUND`), and
+/// `rosy_get_mut` does too. An array declared without a size (`VARIABLE X;`,
+/// no dimensions) grows, and so does a procedure argument or loop variable,
+/// whose declaration isn't known here: `rosy_get_mut_grow`.
+fn mut_index_fn(context: &TranspilationInputContext, name: &str) -> &'static str {
+    match context
+        .variables
+        .get(name)
+        .and_then(|v| v.data.declared_dims)
+    {
+        Some(dims) if dims > 0 => "rosy_get_mut",
+        _ => "rosy_get_mut_grow",
+    }
 }
 
 #[cfg(test)]
@@ -1704,5 +1801,237 @@ END ;
         );
         let bx_ty = bx.and_then(|(_, n)| n.resolved);
         assert_eq!(bx_ty, Some(RosyType::DA()), "BX was {bx_ty:?}");
+    }
+
+    /// rosy-team/rosy#123 finding 14: a cell that holds a real at one time
+    /// and a DA or vector at another becomes ANY when its kind shows (it is
+    /// printed). A real start value that is never printed stays a static DA
+    /// (PHAD's `Y(I) := source_x(P)` before the Taylor step).
+    #[test]
+    fn fox_kind_change_is_any_only_when_printed() {
+        let resolver = resolve_fox(
+            r#"
+BEGIN ;
+PROCEDURE RUN ;
+VARIABLE NM 1 ; VARIABLE Y 100 ; VARIABLE V 100 ; VARIABLE S 100 ;
+VARIABLE A 100 3 ; VARIABLE B 100 3 ; VARIABLE I 1 ; VARIABLE C 100 ;
+DAINI 2 1 0 NM ;
+Y := 6 ; Y := DA(1) ; Y := 7 ; WRITE 6 Y ;
+V := 5 ; V := 1&2 ; V := 4 ; WRITE 6 V+1 ;
+S := 3 ; S := S*DA(1) ; WRITE 6 CONS(S) ;
+LOOP I 1 3 ; A(I) := I ; A(I) := A(I)+DA(1) ; B(I) := A(I) ; ENDLOOP ;
+WRITE 6 CONS(A(1)) ;
+C := DA(1) ; C := 'x' ;
+ENDPROCEDURE ;
+RUN ;
+END ;
+"#,
+        );
+        assert_eq!(slot_type(&resolver, "Y"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "V"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "S"), RosyType::DA());
+        assert_eq!(
+            slot_type(&resolver, "A"),
+            RosyType::new(RosyBaseType::DA, 1)
+        );
+        assert_eq!(slot_type(&resolver, "C"), RosyType::ANY());
+    }
+
+    /// rosy-team/rosy#123 findings 21 and 49: statements that store a value
+    /// of a known kind type an untyped destination. READ stores a real or a
+    /// string (ANY), except into a `VARIABLE name 1` cell or a cell used in
+    /// arithmetic: those stay reals so read parameters stay off the dynamic
+    /// path.
+    #[test]
+    fn fox_statement_destinations_take_their_kind() {
+        let resolver = resolve_fox(
+            r#"
+BEGIN ;
+VARIABLE P 1 ; VARIABLE Q 80 ; VARIABLE QQ 80 ; VARIABLE R 80 ;
+VARIABLE S 80 ; VARIABLE T 80 ; VARIABLE U 80 ; VARIABLE L 2 ; VARIABLE M 2 ;
+VARIABLE K 80 ;
+READ 5 P ; READ 5 Q ; QQ := Q*2 ; READ 5 R ; WRITE 6 R ;
+READS 5 S ; ARGGET 1 T ; SUBSTR 'abc' 1 2 U ;
+LTRUE L ; LFALSE M ;
+K := 1 ; READS 5 K ;
+END ;
+"#,
+        );
+        assert_eq!(slot_type(&resolver, "P"), RosyType::RE());
+        assert_eq!(slot_type(&resolver, "Q"), RosyType::RE());
+        assert_eq!(slot_type(&resolver, "R"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "S"), RosyType::ST());
+        assert_eq!(slot_type(&resolver, "T"), RosyType::ST());
+        assert_eq!(slot_type(&resolver, "U"), RosyType::ST());
+        assert_eq!(slot_type(&resolver, "L"), RosyType::LO());
+        assert_eq!(slot_type(&resolver, "M"), RosyType::LO());
+        assert_eq!(slot_type(&resolver, "K"), RosyType::ANY());
+    }
+
+    fn resolve_rosy(src: &str) -> TypeResolver {
+        syntax_config::with_path(Some(Path::new("t.rosy")), || {
+            let program = ast::parse_source(src).unwrap().next().expect("program");
+            let mut ast = Program::from_rule_with_includes(
+                program,
+                Some(Path::new("t.rosy")),
+                &mut IncludeTracker::default(),
+            )
+            .unwrap()
+            .expect("ast");
+            TypeResolver::resolve(&mut ast).unwrap().0
+        })
+    }
+
+    /// READ keeps its destination a real when some assignment uses the
+    /// value in arithmetic (COSY would stop there on a string). One cell
+    /// per kind of use. A read cell that reaches only LENGTH, or is only
+    /// printed, is ANY. These are resolver-only checks: a READ of a number
+    /// prints the same from a real and from an ANY cell, and the cases that
+    /// differ (a non-number line) stop the program in a real cell.
+    #[test]
+    fn fox_read_dest_kinds_of_arithmetic_use() {
+        let resolver = resolve_fox(
+            r#"
+BEGIN ;
+PROCEDURE RUN ;
+VARIABLE A 80 ; VARIABLE B 80 ; VARIABLE C 80 ; VARIABLE D 80 ;
+VARIABLE E 80 ; VARIABLE F 80 ; VARIABLE G 80 ;
+VARIABLE R1 80 ; VARIABLE R2 80 ; VARIABLE R3 80 ; VARIABLE R4 80 ;
+VARIABLE R5 80 ; VARIABLE R6 80 ;
+READ 5 A ; READ 5 B ; READ 5 C ; READ 5 D ; READ 5 E ; READ 5 F ; READ 5 G ;
+R1 := A*2 ;
+R2 := 1 + 2*B ;
+R3 := 0 & (C+1) ;
+R4 := SQRT(D) ;
+R5 := SIN(E*2) ;
+R6 := LENGTH(F) & SQRT(2) ;
+WRITE 6 G ;
+ENDPROCEDURE ;
+RUN ;
+END ;
+"#,
+        );
+        for name in ["A", "B", "C", "D", "E"] {
+            assert_eq!(slot_type(&resolver, name), RosyType::RE(), "{name}");
+        }
+        assert_eq!(slot_type(&resolver, "F"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "G"), RosyType::ANY());
+    }
+
+    /// Destination stores and the cell's other stores, in a procedure (a
+    /// top-level array is explicit ANY): a string stored into a string cell
+    /// stays a string; an indexed destination is left to the array rules
+    /// (an unassigned fox array is ANY cells, not one string); a read cell
+    /// assigned and used as a real stays a real; a mixed cell printed on the
+    /// right of an operator is ANY. Resolver-only for S, AR and N (they print
+    /// the same either way); Y is also covered by retype_kinds_print.fox.
+    #[test]
+    fn fox_dest_store_against_other_stores() {
+        let resolver = resolve_fox(
+            r#"
+BEGIN ;
+PROCEDURE RUN ;
+VARIABLE S 80 ; VARIABLE AR 80 3 ; VARIABLE N 80 ; VARIABLE M 80 ;
+VARIABLE Y 100 ; VARIABLE NM 1 ;
+DAINI 2 1 0 NM ;
+S := 'a' ; READS 5 S ;
+READS 5 AR(2) ;
+N := 0 ; READ 5 N ; M := N*2 ;
+Y := 6 ; Y := DA(1) ; Y := 7 ; WRITE 6 1+Y ;
+ENDPROCEDURE ;
+RUN ;
+END ;
+"#,
+        );
+        assert_eq!(slot_type(&resolver, "S"), RosyType::ST());
+        assert_eq!(
+            slot_type(&resolver, "AR"),
+            RosyType::new(RosyBaseType::ANY, 1)
+        );
+        assert_eq!(slot_type(&resolver, "N"), RosyType::RE());
+        assert_eq!(slot_type(&resolver, "Y"), RosyType::ANY());
+    }
+
+    /// Rosy syntax has no fallback to ANY: a cell inferred as a real keeps
+    /// that type when LTRUE stores into it (the transpiler stores 1.0).
+    #[test]
+    fn rosy_dest_store_keeps_the_inferred_type() {
+        let resolver = resolve_rosy(
+            r#"
+BEGIN;
+    VARIABLE X;
+    X := 1;
+    LTRUE X;
+    WRITE 6 X;
+END;
+"#,
+        );
+        assert_eq!(slot_type(&resolver, "X"), RosyType::RE());
+    }
+}
+
+/// `X := X & E` and `X := X + E` are done in place (a push or an add into
+/// X) instead of building a new value. The output is the same either way,
+/// so the construct cases can't tell; these check the generated code: the
+/// in-place form is used, on the right destination (plain, indexed, sized
+/// or unsized, captured from an enclosing procedure).
+#[cfg(test)]
+mod inplace_append_tests {
+    use crate::api::{TranspileOptions, transpile_source};
+
+    fn body(src: &str) -> String {
+        transpile_source(src, None, TranspileOptions::default())
+            .expect("transpiles")
+            .body
+    }
+
+    #[test]
+    fn plain_vector_push() {
+        let b = body(
+            "BEGIN; VARIABLE (VE) X; VARIABLE (RE) I; X := 1 & 2; \
+             LOOP I 1 3; X := X & I; ENDLOOP; WRITE 6 ST(X); END;",
+        );
+        assert!(b.contains("(X).push(__v)"), "{b}");
+    }
+
+    #[test]
+    fn indexed_push_on_sized_and_unsized_arrays() {
+        let b = body(
+            "BEGIN; VARIABLE (VE 2) A; A(1) := 1 & 2; A(1) := A(1) & 3; \
+             WRITE 6 ST(A(1)); END;",
+        );
+        assert!(
+            b.contains(r#"rosy_get_mut(&mut A, 1f64, "A").push(__v)"#),
+            "{b}"
+        );
+        let b = body("BEGIN; VARIABLE A; A(2) := 1 & 2; A(2) := A(2) & 3; WRITE 6 ST(A(2)); END;");
+        assert!(
+            b.contains(r#"rosy_get_mut_grow(&mut A, 2f64, "A").push(__v)"#),
+            "{b}"
+        );
+    }
+
+    #[test]
+    fn captured_vector_push_requests_the_variable() {
+        let b = body(
+            "BEGIN; PROCEDURE OUTER; VARIABLE (VE) V; \
+             PROCEDURE INNER; V := V & 4; ENDPROCEDURE; \
+             V := 1 & 2; INNER; WRITE 6 ST(V); ENDPROCEDURE; OUTER; END;",
+        );
+        assert!(b.contains("(*V).push(__v)"), "{b}");
+        let inner = b
+            .lines()
+            .find(|l| l.contains("fn INNER"))
+            .unwrap_or_else(|| panic!("{b}"));
+        assert!(inner.contains("V: &mut"), "{inner}");
+    }
+
+    #[test]
+    fn da_add_in_place() {
+        let b = body(
+            "BEGIN; DAINI 2 2 0 0; VARIABLE (DA) X; X := DA(1); \
+             X := X + DA(1)*DA(2); WRITE 6 X; END;",
+        );
+        assert!(b.contains("(X)).add_assign_exact(&__rhs)"), "{b}");
     }
 }

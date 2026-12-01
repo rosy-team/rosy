@@ -1,0 +1,74 @@
+{
+  SINH and COSH of a DA with a nonzero constant part, order 4 in 2 variables.
+  Each result minus its Taylor series built by hand must vanish:
+    sinh(a+f) = sh + ch f + sh f^2/2 + ch f^3/6 + sh f^4/24 + O(5),
+    cosh(a+f) = ch + sh f + ch f^2/2 + sh f^3/6 + ch f^4/24 + O(5),
+  with a = 0.5, f = x + 2y, sh = SINH(0.5), ch = COSH(0.5) (reals). DAEPS
+  1E-12 drops the rounding residue (about 1E-16; COSY's default cutoff drops
+  it, Rosy's default 1E-20 doesn't). Reference: the identity above, and Intel
+  COSY 10.2 (probe mutants/probes/m_sinh_res2.fox, the fox section) prints the
+  same. The two constants are SINH(0.5) and COSH(0.5), also COSY's values.
+  Then EXP(X)*EXP(-X) - 1 and SIN^2 + COS^2 - 1 vanish (identities; these
+  intrinsics go through the Horner path, multiply_truncated_into).
+  Kills: taylor/compose.rs compose_sinh_cosh 263 (/ to * or %), 268 (* to / or
+  +), 269 and 270 (- to / or +).
+}
+BEGIN;
+    DAINI 4 2 0 0;
+    DAEPS 1E-12;
+    VARIABLE (DA) X;
+    VARIABLE (DA) F;
+    VARIABLE (DA) S;
+    VARIABLE (DA) C;
+    VARIABLE (RE) SH;
+    VARIABLE (RE) CH;
+    F := DA(1) + 2*DA(2);
+    X := 0.5 + F;
+    SH := SINH(0.5);
+    CH := COSH(0.5);
+    S := SINH(X) - (SH + CH*F + SH/2*F*F + CH/6*F*F*F + SH/24*F*F*F*F);
+    C := COSH(X) - (CH + SH*F + CH/2*F*F + SH/6*F*F*F + CH/24*F*F*F*F);
+    WRITE 6 S;
+    WRITE 6 C;
+    WRITE 6 CONS(SINH(X));
+    WRITE 6 CONS(COSH(X));
+    S := EXP(X)*EXP(0-X) - 1;
+    WRITE 6 S;
+    S := SIN(X)*SIN(X) + COS(X)*COS(X) - 1;
+    WRITE 6 S;
+END;
+
+======= expect
+     ALL COMPONENTS ZERO
+     -------------------
+     ALL COMPONENTS ZERO
+     -------------------
+ 0.5210953054937474
+  1.127625965206381
+     ALL COMPONENTS ZERO
+     -------------------
+     ALL COMPONENTS ZERO
+     -------------------
+
+======= fox
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NM 1; VARIABLE X 100; VARIABLE F 100; VARIABLE S 100; VARIABLE C 100;
+    VARIABLE SH 1; VARIABLE CH 1;
+    DAINI 4 2 0 NM;
+    DAEPS 1E-12;
+    F := DA(1) + 2*DA(2);
+    X := 0.5 + F;
+    SH := SINH(0.5); CH := COSH(0.5);
+    S := SINH(X) - (SH + CH*F + SH/2*F*F + CH/6*F*F*F + SH/24*F*F*F*F);
+    C := COSH(X) - (CH + SH*F + CH/2*F*F + SH/6*F*F*F + CH/24*F*F*F*F);
+    WRITE 6 S; WRITE 6 C;
+    WRITE 6 CONS(SINH(X));
+    WRITE 6 CONS(COSH(X));
+    S := EXP(X)*EXP(0-X) - 1;
+    WRITE 6 S;
+    S := SIN(X)*SIN(X) + COS(X)*COS(X) - 1;
+    WRITE 6 S;
+ENDPROCEDURE;
+RUN;
+END;

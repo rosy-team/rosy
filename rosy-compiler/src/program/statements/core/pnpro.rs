@@ -59,25 +59,6 @@ impl Transpile for PnproStatement {
         })?;
         requested_variables.extend(output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
         // Returns the total number of MPI processes. In serial mode (no
         // `mpirun`), MPI initializes with size = 1, so this still yields 1.0.
         // Fox procedure arguments are ANY cells, so the real has to be boxed.
@@ -94,8 +75,8 @@ impl Transpile for PnproStatement {
         } else {
             "rosy_mpi_context.size as f64"
         };
-        requested_variables.insert("rosy_mpi_context".to_string());
-        let serialization = format!("{dereference}{} = {rhs};", output.serialization);
+        requested_variables.insert(crate::transpile::MPI_CONTEXT_KEY.to_string());
+        let serialization = format!("{} = {rhs};", output.as_place());
 
         Ok(TranspilationOutput {
             serialization,

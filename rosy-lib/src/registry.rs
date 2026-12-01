@@ -173,7 +173,7 @@ impl Intrinsic {
                 "LO" => RosyType::LO(),
                 "CM" => RosyType::CM(),
                 "RE" => RosyType::RE(),
-                "VE" => RosyType::VE(),
+                // VE of a real is the real: a cell's result is a cell.
                 "LENGTH" | "TYPE" | "NINT" | "INT" | "ABS" | "NORM" | "CONS" => RosyType::RE(),
                 _ => RosyType::ANY(),
             });
@@ -387,21 +387,12 @@ pub static INTRINSICS: &[Intrinsic] = &[
         intrinsics::isrt3::get_return_type
     ),
     unary!("CM", 1, "RosyCM::rosy_cm", intrinsics::cm::get_return_type),
-    unary!(
-        "ST",
-        1,
-        "RosyST::rosy_st",
-        intrinsics::st::get_return_type,
-        None,
-        false
-    ),
+    unary!("ST", 1, "RosyST::rosy_st", intrinsics::st::get_return_type),
     unary!(
         "LO",
         1,
         "RosyLO::rosy_to_logical",
-        intrinsics::lo::get_return_type,
-        None,
-        false
+        intrinsics::lo::get_return_type
     ),
     unary!(
         "RE",

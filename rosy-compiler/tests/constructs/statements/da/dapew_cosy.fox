@@ -1,0 +1,103 @@
+{
+  DAPEW's layout, byte for byte as COSY writes it (a follow-up to
+  rosy-team/rosy#123, found by an earlier fix agent; mpi_dafox.f
+  SUBROUTINE DAPEW). Three variables, DAINI order 4. Checks: the header
+  (8X,A5,I4,A11,I5); the column header written only once a term is; each
+  row as WRITE's (I6,2X,G22.16,I4,2X,8(2I2,1X)) with the exponent of the
+  chosen column written as 0; terms in WRITE's order; a term below DAEPS
+  left out (1E-25 x^2 y at DAEPS 1E-20) and shown at DAEPS 1E-30; the
+  dash line as WRITE's for three variables; no term: ALL COMPONENTS ZERO;
+  power 4 at the top order; I and N rounded (1.6 -> 2, 0.5 -> 1); a
+  series passed through a procedure argument; after DANOT 1 only orders
+  N..N+1. Rosy printed its own layout (other column widths, the real
+  exponent of the column, a fixed 35-dash line, small terms shown).
+  Expected: Intel COSY 10.2 running this program (probe fx_conv_pew1.fox),
+  line for line.
+}
+BEGIN; VARIABLE NM 1; VARIABLE F 400; VARIABLE G 400; VARIABLE X 400; VARIABLE Y 400; VARIABLE Z 400; VARIABLE I 1;
+PROCEDURE PW U; DAPEW 6 U 3 1; ENDPROCEDURE;
+DAINI 4 3 0 NM;
+DAEPS 1E-30;
+X := DA(1); Y := DA(2); Z := DA(3);
+F := 2 + 3*X - 4*Y + 5*Z + 6*X*Y + 7*X*Z - 8*Y*Z + 1E-25*X*X*Y + 9*X*X*Z + 10*Y*Y*Z*X - 1.5*Z*Z;
+F := F + 11*X*Y*Z*Z + 12*Y*Y + 13*X*X*X*X + 14*Z*Z*Z*Y;
+DAEPS 1E-20;
+WRITE 6 'col 1 pow 1'; DAPEW 6 F 1 1;
+WRITE 6 'col 2 pow 2'; DAPEW 6 F 2 2;
+WRITE 6 'col 3 pow 0'; DAPEW 6 F 3 0;
+WRITE 6 'col 1 pow 4'; DAPEW 6 F 1 4;
+WRITE 6 'col 2 pow 3'; DAPEW 6 F 2 3;
+WRITE 6 'col 1.6 pow 0.5'; DAPEW 6 F 1.6 0.5;
+WRITE 6 'arg'; PW F;
+DAEPS 1E-30;
+WRITE 6 'eps 1E-30 col 1 pow 2'; DAPEW 6 F 1 2;
+DANOT 1;
+WRITE 6 'danot 1 col 1 pow 1'; DAPEW 6 F 1 1;
+END;
+
+======= expect
+col 1 pow 1
+        ORDER   1  IN COLUMN    1
+     I  COEFFICIENT          ORDER EXPONENTS
+     1   3.000000000000000       1   0 0  0
+     2   6.000000000000000       2   0 1  0
+     3   7.000000000000000       2   0 0  1
+     4   10.00000000000000       4   0 2  1
+     5   11.00000000000000       4   0 1  2
+     --------------------------------------
+col 2 pow 2
+        ORDER   2  IN COLUMN    2
+     I  COEFFICIENT          ORDER EXPONENTS
+     1   12.00000000000000       2   0 0  0
+     2   10.00000000000000       4   1 0  1
+     --------------------------------------
+col 3 pow 0
+        ORDER   0  IN COLUMN    3
+     I  COEFFICIENT          ORDER EXPONENTS
+     1   2.000000000000000       0   0 0  0
+     2   3.000000000000000       1   1 0  0
+     3  -4.000000000000000       1   0 1  0
+     4   6.000000000000000       2   1 1  0
+     5   12.00000000000000       2   0 2  0
+     6   13.00000000000000       4   4 0  0
+     --------------------------------------
+col 1 pow 4
+        ORDER   4  IN COLUMN    1
+     I  COEFFICIENT          ORDER EXPONENTS
+     1   13.00000000000000       4   0 0  0
+     --------------------------------------
+col 2 pow 3
+        ORDER   3  IN COLUMN    2
+     ALL COMPONENTS ZERO 
+     ------------------- 
+col 1.6 pow 0.5
+        ORDER   1  IN COLUMN    2
+     I  COEFFICIENT          ORDER EXPONENTS
+     1  -4.000000000000000       1   0 0  0
+     2   6.000000000000000       2   1 0  0
+     3  -8.000000000000000       2   0 0  1
+     4   11.00000000000000       4   1 0  2
+     5   14.00000000000000       4   0 0  3
+     --------------------------------------
+arg
+        ORDER   1  IN COLUMN    3
+     I  COEFFICIENT          ORDER EXPONENTS
+     1   5.000000000000000       1   0 0  0
+     2   7.000000000000000       2   1 0  0
+     3  -8.000000000000000       2   0 1  0
+     4   9.000000000000000       3   2 0  0
+     5   10.00000000000000       4   1 2  0
+     --------------------------------------
+eps 1E-30 col 1 pow 2
+        ORDER   2  IN COLUMN    1
+     I  COEFFICIENT          ORDER EXPONENTS
+     1  0.1000000000000000E-24   3   0 1  0
+     2   9.000000000000000       3   0 0  1
+     --------------------------------------
+danot 1 col 1 pow 1
+        ORDER   1  IN COLUMN    1
+     I  COEFFICIENT          ORDER EXPONENTS
+     1   3.000000000000000       1   0 0  0
+     2   6.000000000000000       2   0 1  0
+     3   7.000000000000000       2   0 0  1
+     --------------------------------------

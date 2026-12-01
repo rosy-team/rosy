@@ -24,7 +24,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        VariableScope, add_context_to_all,
+        add_context_to_all,
     },
 };
 
@@ -83,25 +83,6 @@ impl Transpile for VeunitStatement {
         })?;
         requested_variables.extend(output_id_output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.output_var.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.output_var.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.output_var.name.clone());
-                "*"
-            }
-        };
-
         let dest_any = context
             .variables
             .get(&self.output_var.name)
@@ -113,10 +94,9 @@ impl Transpile for VeunitStatement {
             "rosy_lib::rosy_veunit(&__src)"
         };
         let serialization = format!(
-            "{{ let __src = {vec}; {deref}{dest} = {rhs}; }}",
+            "{{ let __src = {vec}; {dest} = {rhs}; }}",
             vec = vec_output.as_value(),
-            deref = dereference,
-            dest = output_id_output.serialization,
+            dest = output_id_output.as_place(),
             rhs = rhs,
         );
 

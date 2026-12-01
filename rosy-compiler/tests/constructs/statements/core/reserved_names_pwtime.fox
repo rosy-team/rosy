@@ -1,0 +1,32 @@
+{ A variable named rosy_elapsed_seconds next to PWTIME, at the top level
+  and in a procedure (rosy-team/rosy#123 finding 52): the variable used to
+  shadow the generated program's timer function. PWTIME's value varies,
+  so the case prints whether it is negative.
+  Expected values: Intel COSY 10.2 on Metis, this program (fox section),
+  line for line (trailing blanks aside). }
+BEGIN;
+VARIABLE rosy_elapsed_seconds 1; VARIABLE T 1;
+PROCEDURE PT; VARIABLE U 1; PWTIME U; WRITE 6 'PT' U<0 rosy_elapsed_seconds; ENDPROCEDURE;
+rosy_elapsed_seconds := 3;
+PWTIME T;
+WRITE 6 'T' T<0 rosy_elapsed_seconds;
+PT;
+END;
+
+======= expect
+T
+ FALSE
+  3.000000000000000
+PT
+ FALSE
+  3.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE rosy_elapsed_seconds 1; VARIABLE T 1;
+PROCEDURE PT; VARIABLE U 1; PWTIME U; WRITE 6 'PT' U<0 rosy_elapsed_seconds; ENDPROCEDURE;
+rosy_elapsed_seconds := 3;
+PWTIME T;
+WRITE 6 'T' T<0 rosy_elapsed_seconds;
+PT;
+END;

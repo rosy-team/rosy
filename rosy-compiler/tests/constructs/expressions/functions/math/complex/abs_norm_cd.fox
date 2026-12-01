@@ -1,0 +1,53 @@
+{
+  ABS and NORM of a CD are the larger of the max norms of the real and the
+  imaginary parts (manual A.3), not the largest complex modulus, and they
+  are reals. rosy-team/rosy#123 finding 30: Rosy gave |3+4i| = 5 and typed
+  the result as a DA.
+  Reference: Intel COSY 10.2 prints exactly this (probe fx_da_abscd.fox;
+  this file is that program). By hand:
+    1 + (3+4i)x1:            max(max(1,3), max(0,4)) = 4 (modulus would be 5)
+    (-7+2i) + (1-5i)x2:      max(max(7,1), max(2,5)) = 7 (modulus 7.28)
+    -6i + 5 x1x2:            max(5, 6) = 6 (largest part imaginary)
+    the zero CD:             0
+  Controls: ABS/NORM of the DA 2 - 9x1 is 9; ABS of the complex number
+  3+4i is its modulus 5.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE Z 400; VARIABLE A 1; VARIABLE X 200;
+DAINI 3 2 0 NM;
+Z := CM(3&4)*CD(1) + 1;
+A := ABS(Z); WRITE 6 'A1' A; A := NORM(Z); WRITE 6 'N1' A;
+Z := CM(-7&2) + CM(1&-5)*CD(2);
+A := ABS(Z); WRITE 6 'A2' A; A := NORM(Z); WRITE 6 'N2' A;
+Z := CM(0&-6) + CM(5&0)*CD(1)*CD(2);
+A := ABS(Z); WRITE 6 'A3' A; A := NORM(Z); WRITE 6 'N3' A;
+Z := CM(0&0) + 0*CD(1);
+A := ABS(Z); WRITE 6 'A4' A; A := NORM(Z); WRITE 6 'N4' A;
+X := 2 - 9*DA(1);
+A := ABS(X); WRITE 6 'ADA' A; A := NORM(X); WRITE 6 'NDA' A;
+A := ABS(CM(3&4)); WRITE 6 'ACM' A;
+END;
+
+======= expect
+A1
+  4.000000000000000
+N1
+  4.000000000000000
+A2
+  7.000000000000000
+N2
+  7.000000000000000
+A3
+  6.000000000000000
+N3
+  6.000000000000000
+A4
+  0.000000000000000
+N4
+  0.000000000000000
+ADA
+  9.000000000000000
+NDA
+  9.000000000000000
+ACM
+  5.000000000000000

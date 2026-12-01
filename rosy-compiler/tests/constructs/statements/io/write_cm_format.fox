@@ -1,0 +1,43 @@
+{
+  CM parts that are NaN or infinite, from 1E9 up (G17.9E3 switches to the
+  exponent form there: 999999999.9 still prints as 1000000000., 1E9 as
+  0.100000000E+010), from 1E16 up, and negative zero
+  (rosy-team/rosy#123 findings 10 and 16, parts a and c).
+  Expected: Intel COSY 10.2 (this program, run as is, probe fx_format_c_cm).
+  Every line is COSY's text byte for byte (trailing blanks aside): each
+  part is right-justified in 17 columns (G17.9E3), so
+  ( 0.100000000E+017,-0.150000000E+017). Rosy wrote
+  (  0.100000000E+017, -.150000000E+017) until rosy-team/rosy#123
+  finding 16's CM spacing was fixed (more: write_cm_layout.fox; exact
+  bytes: rosy-macros/tests/write_bytes.rs).
+}
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE X 1; VARIABLE Y 1; VARIABLE Z 1; VARIABLE W 1;
+    X := SQRT(-1); Y := LOG(0); W := EXP(1000); Z := -1E-200*1E-200;
+    WRITE 6 CM(X&Y); WRITE 6 CM(-Y&1); WRITE 6 CM(-1&X); WRITE 6 CM(W&-W);
+    WRITE 6 CM(1&0.25);
+    WRITE 6 CM(1E16&-1.5E16);
+    WRITE 6 CM(999999999.4&-999999999.4);
+    WRITE 6 CM(999999999.9&1E9);
+    WRITE 6 CM(-1E9&1E100);
+    WRITE 6 CM(9.999999999999998E15&-9.999999999999998E15);
+    WRITE 6 CM(Z&Z);
+    WRITE 6 CM(1&Z);
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+ (              NaN,        -Infinity)
+ (         Infinity,  1.00000000     )
+ ( -1.00000000     ,              NaN)
+ (         Infinity,        -Infinity)
+ (  1.00000000     , 0.250000000     )
+ ( 0.100000000E+017,-0.150000000E+017)
+ (  999999999.     , -999999999.     )
+ ( 1000000000.     , 0.100000000E+010)
+ (-0.100000000E+010, 0.100000000E+101)
+ ( 0.100000000E+017,-0.100000000E+017)
+ (  0.00000000     ,  0.00000000     )
+ (  1.00000000     ,  0.00000000     )

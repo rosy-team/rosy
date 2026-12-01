@@ -67,7 +67,9 @@ impl Transpile for EpsminStatement {
 
         let result_ref = result_output.as_mut_ref();
 
-        let serialization = format!("*{result_ref} = f64::MIN_POSITIVE;");
+        let serialization = format!(
+            "rosy_lib::SetF64::set_f64({result_ref}, rosy_lib::taylor::config::rosy_epsmin());"
+        );
 
         Ok(TranspilationOutput {
             serialization,

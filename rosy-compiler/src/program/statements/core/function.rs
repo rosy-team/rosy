@@ -109,6 +109,11 @@ impl FromRule for FunctionStatement {
             (return_type, name, args)
         };
 
+        // Arguments and locals shadow intrinsics inside the body (finding 46).
+        let _names = crate::syntax_config::enter_name_scope();
+        for arg in &args {
+            crate::syntax_config::declare_name(&arg.name);
+        }
         let body = {
             let mut statements = vec![Statement {
                 inner: VarDeclStatement {
@@ -323,6 +328,7 @@ impl Transpile for FunctionStatement {
             data
         };
 
+        let decl_id = format!("{}/F:{}", context.decl_path, self.name);
         let existed = context
             .functions
             .insert(
@@ -334,6 +340,7 @@ impl Transpile for FunctionStatement {
                     requested_types: Default::default(),
                     loc_shadows: BTreeMap::new(),
                     inner_shadows: BTreeSet::new(),
+                    decl_id: decl_id.clone(),
                 },
             )
             .is_some();
@@ -347,6 +354,7 @@ impl Transpile for FunctionStatement {
         // Define and raise the level of any existing variables
         let mut inner_context: TranspilationInputContext = context.clone();
         inner_context.in_loop = false;
+        inner_context.decl_path = decl_id.clone();
         let mut requested_variables = BTreeSet::new();
         let mut serialized_statements = Vec::new();
         let mut errors = Vec::new();
@@ -382,75 +390,115 @@ impl Transpile for FunctionStatement {
             }
         }
 
-        // Transpile each inner statement
-        for stmt in &self.body {
-            match stmt.transpile(&mut inner_context) {
-                Ok(output) => {
-                    serialized_statements.push(output.serialization);
-                    requested_variables.extend(output.requested_variables);
-                }
-                Err(stmt_errors) => {
-                    for e in stmt_errors {
-                        errors.push(e.context(format!(
-                            "...while transpiling statement in function '{}'",
-                            self.name
-                        )));
+        // Alias variants start from the same state as the body. Variants
+        // asked for while this body is transpiled (recursion) are emitted
+        // on the next pass.
+        let patterns = context.aliases.borrow().requested_for(&decl_id);
+        let mut body_base = inner_context.clone();
+        let errors_before_body = errors.len();
+        let mut loc_shadows: BTreeMap<String, RosyType> = BTreeMap::new();
+
+        // A body that calls back into this function through a routine
+        // nested in it transpiled that call with the captures known so far,
+        // none on the first round. Transpile it again with the captures it
+        // asked for until they stop changing (rosy-team/rosy#123 finding 57).
+        for round in 0.. {
+            inner_context = body_base.clone();
+            requested_variables = BTreeSet::new();
+            serialized_statements = Vec::new();
+            errors.truncate(errors_before_body);
+            context.take_call(&decl_id);
+
+            // Transpile each inner statement
+            for stmt in &self.body {
+                match stmt.transpile(&mut inner_context) {
+                    Ok(output) => {
+                        serialized_statements.push(output.serialization);
+                        requested_variables.extend(output.requested_variables);
+                    }
+                    Err(stmt_errors) => {
+                        for e in stmt_errors {
+                            errors.push(e.context(format!(
+                                "...while transpiling statement in function '{}'",
+                                self.name
+                            )));
+                        }
                     }
                 }
             }
-        }
 
-        requested_variables.retain(|var| {
-            let Some(var_data) = inner_context.variables.get(var) else {
-                return true;
-            };
-            if !matches!(var_data.scope, VariableScope::Local | VariableScope::Arg) {
-                return true;
+            requested_variables.retain(|var| {
+                let Some(var_data) = inner_context.variables.get(var) else {
+                    return true;
+                };
+                if !matches!(var_data.scope, VariableScope::Local | VariableScope::Arg) {
+                    return true;
+                }
+                inner_context.uses_loc_ident(var)
+            });
+            {
+                let mut seen = BTreeSet::new();
+                requested_variables
+                    .retain(|name| seen.insert(inner_context.capture_param_name(name)));
             }
-            inner_context.uses_loc_ident(var)
-        });
-        {
-            let mut seen = BTreeSet::new();
-            requested_variables.retain(|name| seen.insert(inner_context.capture_param_name(name)));
-        }
 
-        // Update the function context with the requested variables
-        let loc_shadows: BTreeMap<String, RosyType> = requested_variables
-            .iter()
-            .filter_map(|n| inner_context.higher_shadow_type(n).map(|t| (n.clone(), t)))
-            .collect();
-        let inner_shadows: BTreeSet<String> = requested_variables
-            .iter()
-            .filter(|n| inner_context.closes_over_visible_shadow(n))
-            .cloned()
-            .collect();
-
-        if let Some(func_context) = context.functions.get_mut(&self.name) {
-            func_context.requested_variables = requested_variables.clone();
-            func_context.requested_types = requested_variables
+            // Update the function context with the requested variables
+            loc_shadows = requested_variables
                 .iter()
-                .filter_map(|n| {
-                    let inner = inner_context.variables.get(n);
-                    let outer = inner_context.outer_bindings.get(n);
-                    let slot = if inner_context.uses_loc_ident(n) {
-                        outer.or(inner)
-                    } else {
-                        inner.or(outer)
-                    };
-                    slot.map(|v| (n.clone(), v.data.r#type))
-                })
+                .filter_map(|n| inner_context.higher_shadow_type(n).map(|t| (n.clone(), t)))
                 .collect();
-            func_context.loc_shadows = loc_shadows.clone();
-            func_context.inner_shadows = inner_shadows;
-        } else {
-            errors.push(
-                anyhow!(
-                    "Function '{}' was not found in context after being inserted!",
-                    self.name
-                )
-                .context("...while updating function context"),
-            );
+            let inner_shadows: BTreeSet<String> = requested_variables
+                .iter()
+                .filter(|n| inner_context.closes_over_visible_shadow(n))
+                .cloned()
+                .collect();
+
+            if let Some(func_context) = context.functions.get_mut(&self.name) {
+                func_context.requested_variables = requested_variables.clone();
+                func_context.requested_types = requested_variables
+                    .iter()
+                    .filter_map(|n| {
+                        let inner = inner_context.variables.get(n);
+                        let outer = inner_context.outer_bindings.get(n);
+                        let slot = if inner_context.uses_loc_ident(n) {
+                            outer.or(inner)
+                        } else {
+                            inner.or(outer)
+                        };
+                        slot.map(|v| (n.clone(), v.data.r#type))
+                    })
+                    .collect();
+                func_context.loc_shadows = loc_shadows.clone();
+                func_context.inner_shadows = inner_shadows;
+            } else {
+                errors.push(
+                    anyhow!(
+                        "Function '{}' was not found in context after being inserted!",
+                        self.name
+                    )
+                    .context("...while updating function context"),
+                );
+            }
+
+            let recursed = context.take_call(&decl_id);
+            let (Some(seen), Some(now)) = (
+                body_base.functions.get_mut(&self.name),
+                context.functions.get(&self.name),
+            ) else {
+                break;
+            };
+            // The types and shadows are computed from the captured names
+            // and from a context that is the same on every round, so a new
+            // name list is the only change that matters.
+            let stale = seen.requested_variables != now.requested_variables;
+            *seen = now.clone();
+            if !(recursed && stale) || round >= 8 {
+                break;
+            }
         }
+
+        // Alias variants see this function's final captures too.
+        let variant_base = (!patterns.is_empty()).then(|| body_base.clone());
 
         // Serialize arguments
         let serialized_args: Vec<String> = {
@@ -459,6 +507,12 @@ impl Transpile for FunctionStatement {
                 if resolved_arg_data.iter().any(|a| a.name == *var_name)
                     && !inner_context.uses_loc_ident(var_name)
                 {
+                    continue;
+                }
+                // The MPI context (PNPRO, PROOT, PLOOP) threads through
+                // functions as it does through procedures (procedure.rs).
+                if var_name == crate::transpile::MPI_CONTEXT_KEY {
+                    serialized_args.push("rosy_mpi_context: &mut RosyMPIContext".to_string());
                     continue;
                 }
                 let Some(var_data) = inner_context.variables.get(var_name) else {
@@ -491,15 +545,18 @@ impl Transpile for FunctionStatement {
                     ty.as_rust_type()
                 ));
             }
-            for arg_data in &resolved_arg_data {
-                serialized_args.push(format!(
+            serialized_args
+        };
+        let formal_params: Vec<String> = resolved_arg_data
+            .iter()
+            .map(|arg_data| {
+                format!(
                     "{}: &mut {}",
                     inner_context.rust_ident(&arg_data.name),
                     arg_data.r#type.as_rust_type()
-                ));
-            }
-            serialized_args
-        };
+                )
+            })
+            .collect();
 
         // Serialize return type
         let serialized_return_type = resolved_return_type.as_rust_type();
@@ -510,14 +567,75 @@ impl Transpile for FunctionStatement {
         // This allows recursive calls like `FIB(N-1)` to resolve to the
         // function `__fn_FIB` rather than trying to index the local `FIB: f64`.
         let rust_fn_name = format!("__fn_{}", self.name);
-        let serialization = format!(
-            "fn {} ( {} ) -> Result<{}> {{\n{}\n\tOk({})\n}}",
-            rust_fn_name,
-            serialized_args.join(", "),
-            serialized_return_type,
-            indent(serialized_statements.join("\n")),
-            self.name
+        let emit = |name: &str, formals: Vec<&String>, statements: &[String]| {
+            let params: Vec<&str> = serialized_args
+                .iter()
+                .chain(formals)
+                .map(|p| p.as_str())
+                .collect();
+            format!(
+                "fn {} ( {} ) -> Result<{}> {{\n{}\n\tOk({})\n}}",
+                name,
+                params.join(", "),
+                serialized_return_type,
+                indent(statements.join("\n")),
+                self.name
+            )
+        };
+        let mut serialization = emit(
+            &rust_fn_name,
+            formal_params.iter().collect(),
+            &serialized_statements,
         );
+
+        // Alias variants: see the matching block in procedure.rs.
+        if let Some(variant_base) = variant_base.filter(|_| errors.is_empty()) {
+            let capture_types = context
+                .functions
+                .get(&self.name)
+                .map(|c| c.requested_types.clone())
+                .unwrap_or_default();
+            for pattern in patterns {
+                let Some(mut vctx) = alias_variant_context(
+                    &variant_base,
+                    &resolved_arg_data,
+                    &capture_types,
+                    &pattern,
+                ) else {
+                    continue;
+                };
+                let mut statements = Vec::new();
+                let mut ok = true;
+                for stmt in &self.body {
+                    match stmt.transpile(&mut vctx) {
+                        Ok(output) => statements.push(output.serialization),
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                let formals = formal_params
+                    .iter()
+                    .zip(&pattern)
+                    .filter(|(_, t)| **t == AliasTarget::Own)
+                    .map(|(p, _)| p)
+                    .collect();
+                serialization.push('\n');
+                serialization.push_str(&emit(
+                    &format!("{rust_fn_name}{}", alias_suffix(&pattern)),
+                    formals,
+                    &statements,
+                ));
+                context
+                    .aliases
+                    .borrow_mut()
+                    .mark_emitted(&decl_id, &pattern);
+            }
+        }
         if errors.is_empty() {
             Ok(TranspilationOutput {
                 serialization,

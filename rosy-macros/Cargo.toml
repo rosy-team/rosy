@@ -1,0 +1,23 @@
+[package]
+name = "rosy-macros"
+version = "1.17.0"
+edition = "2024"
+authors = ["hiibolt <rust@hiibolt.com>"]
+license = "MIT"
+description = "Embed Rosy programs in Rust: rosy! and include_rosy! transpile at compile time and return the program's output"
+repository = "https://github.com/rosy-team/rosy"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+rosy-compiler = { version = "1.16.1", path = "../rosy-compiler" }
+syn = { version = "2", default-features = false, features = ["parsing", "proc-macro"] }
+proc-macro2 = "1"
+
+[build-dependencies]
+rosy-compiler = { version = "1.16.1", path = "../rosy-compiler" }
+
+[dev-dependencies]
+rosy-lib = { version = "1.16.1", path = "../rosy-lib" }

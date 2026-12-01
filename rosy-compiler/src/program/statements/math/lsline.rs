@@ -27,7 +27,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        ValueKind, add_context_to_all,
+        add_context_to_all,
     },
 };
 
@@ -131,26 +131,22 @@ impl Transpile for LslineStatement {
         })?;
         requested_variables.extend(b_output.requested_variables.clone());
 
-        fn make_lvalue(ser: &str, value_kind: ValueKind, rhs: &str) -> String {
-            if value_kind == ValueKind::Owned {
-                format!("{ser} = {rhs}")
-            } else if let Some(bare) = ser.strip_prefix('&') {
-                format!("{bare} = {rhs}")
-            } else {
-                format!("*{ser} = {rhs}")
-            }
+        fn make_lvalue(out: &TranspilationOutput, rhs: &str) -> String {
+            format!("{} = {rhs}", out.as_place())
         }
 
-        let a_assign = make_lvalue(
-            &a_output.serialization,
-            a_output.value_kind,
-            "rosy_lsline_a",
-        );
-        let b_assign = make_lvalue(
-            &b_output.serialization,
-            b_output.value_kind,
-            "rosy_lsline_b",
-        );
+        // An ANY destination (an untyped cell or an element of an ANY array)
+        // takes a RosyValue.
+        let rhs = |var: &VariableIdentifier, value: &str| {
+            if crate::transpile::TranspileableExpr::type_of(var, context).is_ok_and(|t| t.is_any())
+            {
+                format!("RosyValue::from({value})")
+            } else {
+                value.to_string()
+            }
+        };
+        let a_assign = make_lvalue(&a_output, &rhs(&self.a_var, "rosy_lsline_a"));
+        let b_assign = make_lvalue(&b_output, &rhs(&self.b_var, "rosy_lsline_b"));
 
         let serialization = format!(
             "{{ let (rosy_lsline_a, rosy_lsline_b) = rosy_lib::core::lsline::rosy_lsline({x}, {y}, rosy_as_usize(&({n})))?; {a_assign}; {b_assign}; }}",

@@ -26,8 +26,8 @@ use crate::{
     ast::*,
     program::expressions::Expr,
     transpile::{
-        TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, ValueKind, add_context_to_all,
+        TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
+        add_context_to_all,
     },
 };
 
@@ -126,32 +126,17 @@ impl Transpile for MblockStatement {
             .map_err(|e| add_context_to_all(e, "...while transpiling n in MBLOCK".to_string()))?;
         requested_variables.extend(n_output.requested_variables.iter().cloned());
 
-        fn make_lvalue(ser: &str, value_kind: ValueKind, rhs: &str) -> String {
-            if value_kind == ValueKind::Owned {
-                format!("{ser} = {rhs}")
-            } else if let Some(bare) = ser.strip_prefix('&') {
-                format!("{bare} = {rhs}")
-            } else {
-                format!("*{ser} = {rhs}")
-            }
-        }
-
-        let wrap_mat = |expr: &Expr, name: &str| {
-            if expr.type_of(context).map(|t| t.is_any()).unwrap_or(false) {
-                format!("RosyValue::from({name}).expect_arr2()?")
-            } else {
-                name.to_string()
-            }
-        };
-        let transform_assign = make_lvalue(
-            &transform_output.serialization,
-            transform_output.value_kind,
-            &wrap_mat(&self.transform_expr, "rosy_mblock_t"),
+        // Only the leading N x N blocks of T and TI are written; COSY leaves
+        // the rest of larger arrays as they were.
+        let transform_assign = format!(
+            "rosy_lib::rosy_store_re_block({}, &rosy_mblock_t, rosy_as_usize(&({})))",
+            transform_output.as_mut_ref(),
+            n_output.as_value(),
         );
-        let inverse_assign = make_lvalue(
-            &inverse_output.serialization,
-            inverse_output.value_kind,
-            &wrap_mat(&self.inverse_expr, "rosy_mblock_ti"),
+        let inverse_assign = format!(
+            "rosy_lib::rosy_store_re_block({}, &rosy_mblock_ti, rosy_as_usize(&({})))",
+            inverse_output.as_mut_ref(),
+            n_output.as_value(),
         );
 
         let serialization = format!(

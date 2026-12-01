@@ -1,0 +1,65 @@
+{ COSY passes function arguments by reference too (rosy-team/rosy#123
+  finding 9). F(H,H): A:=A+1 makes H 2 and F:=B returns 2. F2 copies B into
+  its result BEFORE the write, so it returns 1 while H becomes 2. F3 writes
+  in the other order (B:=B*10 -> 10, A:=A+1 -> 11, F3:=A+B -> 22). FG(G)
+  and FG2(G): the argument is also a global the function writes, directly
+  or through procedure INC. PF passes its own argument twice to F (one
+  level down). Each aliased call has a non-aliased control.
+  Expected values: Intel COSY 10.2 run of this program (Metis, Nov 27 2026),
+  line for line (trailing blanks aside). }
+BEGIN;
+VARIABLE H 1; VARIABLE K 1; VARIABLE G 1; VARIABLE R 1;
+FUNCTION F A B; A := A+1; F := B; ENDFUNCTION;
+FUNCTION F2 A B; F2 := B; A := A+1; ENDFUNCTION;
+FUNCTION F3 A B; B := B*10; A := A+1; F3 := A+B; ENDFUNCTION;
+FUNCTION FG A; G := G+1; FG := A; ENDFUNCTION;
+PROCEDURE INC; G := G+1; ENDPROCEDURE;
+FUNCTION FG2 A; INC; A := A*10; FG2 := G; ENDFUNCTION;
+PROCEDURE PF Z; R := F(Z,Z); ENDPROCEDURE;
+H := 1; R := F(H,H); WRITE 6 'F_HH' R H;
+H := 1; K := 1; R := F(H,K); WRITE 6 'F_HK' R H K;
+H := 1; R := F2(H,H); WRITE 6 'F2_HH' R H;
+H := 1; R := F3(H,H); WRITE 6 'F3_HH' R H;
+H := 1; K := 1; R := F3(H,K); WRITE 6 'F3_HK' R H K;
+G := 1; R := FG(G); WRITE 6 'FG_G' R G;
+G := 1; H := 1; R := FG(H); WRITE 6 'FG_H' R G H;
+G := 1; R := FG2(G); WRITE 6 'FG2_G' R G;
+G := 1; H := 1; R := FG2(H); WRITE 6 'FG2_H' R G H;
+H := 1; PF H; WRITE 6 'PF_H' R H;
+END;
+
+======= expect
+F_HH
+  2.000000000000000
+  2.000000000000000
+F_HK
+  1.000000000000000
+  2.000000000000000
+  1.000000000000000
+F2_HH
+  1.000000000000000
+  2.000000000000000
+F3_HH
+  22.00000000000000
+  11.00000000000000
+F3_HK
+  12.00000000000000
+  2.000000000000000
+  10.00000000000000
+FG_G
+  2.000000000000000
+  2.000000000000000
+FG_H
+  1.000000000000000
+  2.000000000000000
+  1.000000000000000
+FG2_G
+  20.00000000000000
+  20.00000000000000
+FG2_H
+  2.000000000000000
+  2.000000000000000
+  10.00000000000000
+PF_H
+  2.000000000000000
+  2.000000000000000

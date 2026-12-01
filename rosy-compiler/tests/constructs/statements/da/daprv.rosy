@@ -6,19 +6,14 @@ BEGIN;
 END;
 
 ======= expect
-   2.000000     000000
-   1.000000     100000
+   2.000000000000     000000
+   1.000000000000     100000
  ------------------------------------------------------------------------------
 
 ======= fox
 BEGIN;
-PROCEDURE RUN;
-    VARIABLE NM 1;
-    VARIABLE A 2000 1;
-    DAINI 3 2 0 NM;
-    A(1) := DA(1) + 2;
-    DAPRV A 1 6 2 6;
-    WRITE 6 'daprv ok';
-ENDPROCEDURE;
-RUN;
+VARIABLE NM 1; VARIABLE A 2000 1;
+DAINI 3 2 0 NM;
+A(1) := DA(1) + 2;
+DAPRV A 1 6 2 6;
 END;

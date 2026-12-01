@@ -58,30 +58,11 @@ impl Transpile for LtrueStatement {
         })?;
         requested_variables.extend(output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
-        let dest_ty = context
-            .variables
-            .get(&self.identifier.name)
-            .map(|v| v.data.r#type)
-            .unwrap_or_else(rosy_lib::RosyType::LO);
+        // The element's type for an array element.
+        let dest_ty = self
+            .identifier
+            .type_of(context)
+            .unwrap_or_else(|_| rosy_lib::RosyType::LO());
         let rhs = if dest_ty.is_any() {
             "RosyValue::from(true)"
         } else if dest_ty == rosy_lib::RosyType::RE() {
@@ -89,7 +70,7 @@ impl Transpile for LtrueStatement {
         } else {
             "true"
         };
-        let serialization = format!("{}{} = {};", dereference, output.serialization, rhs);
+        let serialization = format!("{} = {};", output.as_place(), rhs);
 
         Ok(TranspilationOutput {
             serialization,
@@ -99,4 +80,21 @@ impl Transpile for LtrueStatement {
     }
 }
 
-impl TranspileableStatement for LtrueStatement {}
+impl TranspileableStatement for LtrueStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.identifier.name,
+            self.identifier.num_index_dimensions(),
+            rosy_lib::RosyType::LO(),
+            "LTRUE dest: a logical",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

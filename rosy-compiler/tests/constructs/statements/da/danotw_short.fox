@@ -1,0 +1,46 @@
+{
+  DANOTW with fewer weights than DA variables: COSY gives the missing
+  variables weight 1. rosy-team/rosy#123 finding 32: Rosy panicked with
+  "index out of bounds" (monomial.rs:192).
+  DANOTW W 1 with W = (2,5) uses only W(1): x1 has weight 2, x2 weight 1.
+  Reference: Intel COSY 10.2 prints exactly this (probe fx_da_danotw2.fox;
+  this file is that program). By hand:
+  monomials with 2a + b <= 4: 5 + 3 + 1 = 9. F = x1 + x2 + x1x2 + x2^2 +
+  x2^3 + x1^3 keeps x2 (order 1), x1 and x2^2 (2), x1x2 and x2^3 (3); x1^3
+  has order 6. dF/dx2 = 1 + 2x2 + x1 + 3x2^2, dF/dx1 = 1 + x2.
+}
+BEGIN;
+VARIABLE W 10 2; VARIABLE NM 1; VARIABLE F 200; VARIABLE G 200;
+W(1) := 2; W(2) := 5;
+DANOTW W 1;
+DAINI 4 2 0 NM;
+WRITE 6 'NM' NM;
+F := DA(1) + DA(2) + DA(1)*DA(2) + DA(2)*DA(2) + DA(2)*DA(2)*DA(2) + DA(1)*DA(1)*DA(1);
+WRITE 6 'F' F;
+G := F%2; WRITE 6 'DX2' G;
+G := F%1; WRITE 6 'DX1' G;
+END;
+
+======= expect
+NM
+  9.000000000000000
+F
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   0 1
+     2   1.000000000000000       2   2 0
+     3   1.000000000000000       2   0 2
+     4   1.000000000000000       3   2 1
+     5   1.000000000000000       3   0 3
+     -----------------------------------
+DX2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   2.000000000000000       1   0 1
+     3   1.000000000000000       2   2 0
+     4   3.000000000000000       2   0 2
+     -----------------------------------
+DX1
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   1.000000000000000       1   0 1
+     -----------------------------------

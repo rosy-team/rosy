@@ -185,7 +185,7 @@ impl Transpile for PstoreStatement {
         &self,
         context: &mut TranspilationInputContext,
     ) -> Result<TranspilationOutput, Vec<Error>> {
-        let mut requested_variables = BTreeSet::from(["rosy_mpi_context".to_string()]);
+        let mut requested_variables = BTreeSet::from([crate::transpile::MPI_CONTEXT_KEY.to_string()]);
         let cells: Vec<String> = mutable_places(&self.name, &self.args, context, &mut requested_variables)?
             .into_iter()
             .map(|place| format!("{place} as &mut dyn PsCell"))

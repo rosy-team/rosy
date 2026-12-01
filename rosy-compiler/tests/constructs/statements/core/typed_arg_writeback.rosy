@@ -1,0 +1,84 @@
+{ An untyped variable passed to a typed argument goes in as a converted
+  copy; what the procedure or function stores there must come back to the
+  variable, as COSY passes the variable itself (rosy-team/rosy#123, final
+  typing round; same family as finding 9). On the dynamic path every
+  variable is untyped, so P C left C at 1 (the typed path gave 3).
+  Covered: STCRE into a (RE) argument (P C; P D with D declared RE), a
+  procedure that doubles its argument, called twice (PS F: 4 -> 16), a
+  function that stores into its argument (FS G: G = 1, result 0), a
+  global reached through a procedure (PW; P H), a procedure's own
+  argument handed on (PA J; P Y), and the control PQ E: a (DA) argument
+  that is only read, so E keeps its real 5 (a write-back of the
+  converted copy would turn it into a DA).
+  Expected values: Intel COSY 10.2 run of the fox section (probe
+  fx_cdtype_wb2, Metis, Nov 29 2026), where the arguments are untyped,
+  byte for byte. }
+BEGIN;
+    VARIABLE C; VARIABLE (RE) D; VARIABLE E; VARIABLE F; VARIABLE G;
+    VARIABLE H; VARIABLE J; VARIABLE X; VARIABLE (RE) NM;
+    PROCEDURE P K (RE);
+        STCRE '3' K;
+    ENDPROCEDURE;
+    PROCEDURE PQ K (DA);
+        WRITE 6 'PQ';
+    ENDPROCEDURE;
+    PROCEDURE PS K (RE);
+        K := K*2;
+    ENDPROCEDURE;
+    PROCEDURE PW;
+        P H;
+    ENDPROCEDURE;
+    PROCEDURE PA Y;
+        P Y;
+    ENDPROCEDURE;
+    FUNCTION FS K (RE);
+        K := K + 1;
+        FS := 0;
+    ENDFUNCTION;
+    DAINI 2 1 0 NM;
+    C := 1; P C; WRITE 6 'P_C' C;
+    D := 1; P D; WRITE 6 'P_D' D;
+    E := 5; PQ E; WRITE 6 'PQ_E' E;
+    F := 4; PS F; PS F; WRITE 6 'PS_F' F;
+    G := 0; X := FS(G); WRITE 6 'FS_G' G X;
+    H := 1; PW; WRITE 6 'PW_H' H;
+    J := 1; PA J; WRITE 6 'PA_J' J;
+END;
+
+======= expect
+P_C
+  3.000000000000000     
+P_D
+  3.000000000000000     
+PQ
+PQ_E
+  5.000000000000000     
+PS_F
+  16.00000000000000     
+FS_G
+  1.000000000000000     
+  0.000000000000000     
+PW_H
+  3.000000000000000     
+PA_J
+  3.000000000000000     
+
+======= fox
+BEGIN;
+VARIABLE C 100; VARIABLE D 1; VARIABLE E 100; VARIABLE F 100; VARIABLE G 100;
+VARIABLE H 100; VARIABLE J 100; VARIABLE X 100; VARIABLE NM 1;
+PROCEDURE P K; STCRE '3' K; ENDPROCEDURE;
+PROCEDURE PQ K; WRITE 6 'PQ'; ENDPROCEDURE;
+PROCEDURE PS K; K := K*2; ENDPROCEDURE;
+PROCEDURE PW; P H; ENDPROCEDURE;
+PROCEDURE PA Y; P Y; ENDPROCEDURE;
+FUNCTION FS K; K := K + 1; FS := 0; ENDFUNCTION;
+DAINI 2 1 0 NM;
+C := 1; P C; WRITE 6 'P_C' C;
+D := 1; P D; WRITE 6 'P_D' D;
+E := 5; PQ E; WRITE 6 'PQ_E' E;
+F := 4; PS F; PS F; WRITE 6 'PS_F' F;
+G := 0; X := FS(G); WRITE 6 'FS_G' G X;
+H := 1; PW; WRITE 6 'PW_H' H;
+J := 1; PA J; WRITE 6 'PA_J' J;
+END;

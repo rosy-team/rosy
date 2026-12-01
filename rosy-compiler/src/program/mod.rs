@@ -100,6 +100,10 @@ impl Program {
         source_path: Option<&Path>,
         tracker: &mut IncludeTracker,
     ) -> Result<Option<Program>> {
+        // A fresh tracker means a top-level program (INCLUDEs reuse theirs).
+        if tracker.in_progress.is_empty() && tracker.completed.is_empty() {
+            crate::syntax_config::reset_declared_names();
+        }
         crate::syntax_config::with_path(source_path, || {
             Self::from_rule_with_includes_inner(pair, source_path, tracker)
         })
@@ -551,6 +555,52 @@ impl Transpile for Program {
         &self,
         context: &mut TranspilationInputContext,
     ) -> Result<TranspilationOutput, Vec<Error>> {
+        // A call that aliases one cell to two names asks its callee for an
+        // alias variant; the declaration, earlier in the program, emits it
+        // on the next pass (see `AliasRegistry`). Without aliased calls this
+        // is one pass.
+        let mut last = None;
+        let (result, _) = repeat_passes(MAX_ALIAS_PASSES, || {
+            let mut ctx = context.clone();
+            let result = self.transpile_once(&mut ctx);
+            let again = ctx.aliases.borrow_mut().end_pass();
+            last = Some(ctx);
+            (result, again)
+        });
+        if let Some(ctx) = last {
+            *context = ctx;
+        }
+        result
+    }
+}
+
+/// Cap on transpile passes. Variants only accumulate and there are finitely
+/// many, so the passes end on their own long before this (a call nested
+/// one level deeper in variant bodies costs one more pass); even a capped
+/// run is consistent, since each call names only variants already emitted.
+const MAX_ALIAS_PASSES: usize = 16;
+
+/// Run `pass` until it fails, says no other pass is needed, or has run
+/// `max` times. Returns the last result and the number of passes run.
+fn repeat_passes<T, E>(
+    max: usize,
+    mut pass: impl FnMut() -> (Result<T, E>, bool),
+) -> (Result<T, E>, usize) {
+    let mut count = 0;
+    loop {
+        let (result, again) = pass();
+        count += 1;
+        if result.is_err() || !again || count >= max {
+            return (result, count);
+        }
+    }
+}
+
+impl Program {
+    fn transpile_once(
+        &self,
+        context: &mut TranspilationInputContext,
+    ) -> Result<TranspilationOutput, Vec<Error>> {
         let mut serialization = Vec::new();
         let mut errors = Vec::new();
         for statement in &self.statements {
@@ -583,6 +633,126 @@ mod tests {
     use super::*;
     use crate::ast;
     use crate::program::statements::StmtKind;
+
+    #[test]
+    fn repeat_passes_stops_when_no_pass_is_needed() {
+        let mut calls = 0;
+        let (r, n) = repeat_passes(16, || {
+            calls += 1;
+            (Ok::<u32, ()>(calls), false)
+        });
+        assert_eq!((r, n), (Ok(1), 1));
+    }
+
+    #[test]
+    fn repeat_passes_runs_while_needed() {
+        let mut calls = 0;
+        let (r, n) = repeat_passes(16, || {
+            calls += 1;
+            (Ok::<u32, ()>(calls), calls < 3)
+        });
+        assert_eq!((r, n), (Ok(3), 3));
+    }
+
+    #[test]
+    fn repeat_passes_stops_on_error() {
+        let mut calls = 0;
+        let (r, n) = repeat_passes(16, || {
+            calls += 1;
+            (Err::<(), u32>(calls), true)
+        });
+        assert_eq!((r, n), (Err(1), 1));
+    }
+
+    #[test]
+    fn repeat_passes_stops_at_the_cap() {
+        let mut calls = 0;
+        let (r, n) = repeat_passes(16, || {
+            calls += 1;
+            assert!(calls <= 100, "repeat_passes ignored its cap");
+            (Ok::<u32, ()>(calls), true)
+        });
+        assert_eq!((r, n), (Ok(16), 16));
+    }
+
+    /// Transpile `.fox` source; return the Rust and the number of passes.
+    fn transpile_fox_passes(src: &str) -> (String, usize) {
+        syntax_config::with_path(Some(Path::new("alias.fox")), || {
+            let pair = ast::parse_source(src).unwrap().next().unwrap();
+            let mut prog = Program::from_rule_with_includes(
+                pair,
+                Some(Path::new("alias.fox")),
+                &mut IncludeTracker::default(),
+            )
+            .unwrap()
+            .unwrap();
+            crate::resolve::TypeResolver::resolve(&mut prog).unwrap();
+            let mut ctx = TranspilationInputContext::default();
+            let out = prog
+                .transpile(&mut ctx)
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .serialization;
+            let passes = ctx.aliases.borrow().passes();
+            (out, passes)
+        })
+    }
+
+    #[test]
+    fn alias_passes_one_without_aliasing() {
+        let (code, passes) = transpile_fox_passes(
+            "BEGIN; VARIABLE X 1; VARIABLE Y 1;\n\
+             PROCEDURE P A B; A := A+1; B := B*10; ENDPROCEDURE;\n\
+             P X Y; END;\n",
+        );
+        assert_eq!(passes, 1, "{code}");
+        assert!(!code.contains("__alias_"), "{code}");
+    }
+
+    #[test]
+    fn alias_passes_two_for_one_aliased_call() {
+        // Pass 1 asks for P's variant; pass 2 emits it before the call,
+        // which uses it; nothing new is asked for, so pass 2 is final.
+        let (code, passes) = transpile_fox_passes(
+            "BEGIN; VARIABLE X 1;\n\
+             PROCEDURE P A B; A := A+1; B := B*10; ENDPROCEDURE;\n\
+             P X X; END;\n",
+        );
+        assert_eq!(passes, 2, "{code}");
+        assert!(code.contains("__proc_P__alias_n_f0("), "{code}");
+        assert!(!code.contains("__rosy_dup_arg"), "{code}");
+    }
+
+    #[test]
+    fn alias_passes_three_for_aliasing_inside_a_variant() {
+        // `W2 G` asks for W2's variant (Z is G). Only inside that variant
+        // does `P Z G` alias, so P's variant is first asked for on pass 2
+        // and emitted on pass 3, when the variant's call uses it.
+        let (code, passes) = transpile_fox_passes(
+            "BEGIN; VARIABLE G 1;\n\
+             PROCEDURE P A B; A := A+1; B := B*10; ENDPROCEDURE;\n\
+             PROCEDURE W2 Z; P Z G; ENDPROCEDURE;\n\
+             W2 G; END;\n",
+        );
+        assert_eq!(passes, 3, "{code}");
+        assert!(code.contains("__proc_W2__alias_cG("), "{code}");
+        assert!(code.contains("__proc_P__alias_n_f0("), "{code}");
+        assert!(!code.contains("__rosy_dup_arg"), "{code}");
+    }
+
+    #[test]
+    fn alias_passes_recursive_variant_used_on_the_next_pass() {
+        // RECS's own body asks for RECS's variant (A A). The declaration
+        // emits it after the body, so the recursive calls fall back on the
+        // pass that first emits it and use it one pass later.
+        let (code, passes) = transpile_fox_passes(
+            "BEGIN; VARIABLE X 1; VARIABLE Y 1;\n\
+             PROCEDURE RECS N A B; IF N>0; A := A+1; B := B*10;\n\
+             RECS N-1 A A; ENDIF; ENDPROCEDURE;\n\
+             RECS 2 X Y; END;\n",
+        );
+        assert_eq!(passes, 3, "{code}");
+        assert!(!code.contains("__rosy_dup_arg"), "{code}");
+    }
 
     #[test]
     fn nested_procedure_keeps_source_file() {
@@ -681,6 +851,42 @@ mod tests {
                 .file
                 .as_ref()
                 .is_some_and(|p| p.ends_with("lib.fox"))
+        );
+    }
+
+    /// rosy-team/rosy#123 finding 46: names declared before an INCLUDE stay
+    /// visible inside the included file (the include does not reset them),
+    /// and the next top-level program starts afresh.
+    #[test]
+    fn declared_names_survive_include_and_reset_per_program() {
+        let dir = include_scratch("declared");
+        let lib = dir.join("lib.fox");
+        let main = dir.join("main.fox");
+        let other = dir.join("other.fox");
+        std::fs::write(&lib, "PROCEDURE P;\nWRITE 6 RE(2);\nENDPROCEDURE;\n").unwrap();
+        std::fs::write(&main, "VARIABLE RE 1 3;\nINCLUDE 'lib.fox';\n").unwrap();
+        std::fs::write(&other, "WRITE 6 RE(2);\n").unwrap();
+        let build = |path: &Path| {
+            let src = std::fs::read_to_string(path).unwrap();
+            let pair = crate::syntax_config::with_path(Some(path), || {
+                ast::parse_source(&src).unwrap().next().unwrap()
+            });
+            let prog =
+                Program::from_rule_with_includes(pair, Some(path), &mut IncludeTracker::default())
+                    .unwrap()
+                    .unwrap();
+            format!("{:?}", prog.statements)
+        };
+        let main_ast = build(&main);
+        assert!(
+            main_ast.contains("VarExpr"),
+            "RE(2) in lib.fox is the array: {main_ast}"
+        );
+        assert!(!main_ast.contains("IntrinsicCallExpr"), "{main_ast}");
+        let other_ast = build(&other);
+        assert!(
+            other_ast.contains("IntrinsicCallExpr"),
+            "no RE declared in this program: {other_ast}"
         );
     }
 }

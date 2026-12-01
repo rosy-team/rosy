@@ -1,0 +1,103 @@
+{ A cell that can hold a CD must not be narrowed to a DA by type
+  inference (rosy-team/rosy#123, final typing round, item "a CD reduced
+  to a DA through type inference"; DADER's COSY form with a CD through a
+  procedure argument is finding 36's). A fox formal was made a DA when
+  every call passed a series, and an untyped cell copied from a CD cell
+  was made a DA because it holds a series; the ANY-to-DA conversion then
+  kept only the real constant part of the CD (0 here, so ALL COMPONENTS
+  ZERO, and PKC Z 1 printed the real 0).
+  Covered: a formal read as G|K given a CD (PKC: index 1, 1.5 rounding to
+  2, 0.4 rounding to the constant) and one given a DA in one call and a
+  CD in another (PKM); a formal given a CD cell (SHOW); an array element
+  (SHOWE V(2), a control); an untyped local copying the formal, given a DA
+  element and then a CD element (SC); a formal that stores a CD into the
+  caller's variable, empty (MK W) and holding a DA before (MK W2); a
+  global that a procedure fills from a CD cell and that is only written
+  (PG, G1); a function given a CD cell (FC E); DADER through procedure
+  arguments on a CD (PD); controls that stay DA: a formal given only DA
+  cells (PDA R) and the function given a DA (FC R).
+  Expected values: Intel COSY 10.2 run of this program, unchanged (probe
+  fx_cdtype_c, Metis, Nov 29 2026), byte for byte. }
+BEGIN;
+VARIABLE N 1; VARIABLE Z 100; VARIABLE C 100; VARIABLE W 100;
+VARIABLE G1 100; VARIABLE D 100; VARIABLE V 100 3; VARIABLE Y 100;
+VARIABLE E 100; VARIABLE H 100; VARIABLE Q 100; VARIABLE W2 100;
+VARIABLE A 100 2; VARIABLE R 100; VARIABLE Z2 100; VARIABLE F 100;
+PROCEDURE PKC G K; WRITE 6 'PKC' G|K; ENDPROCEDURE;
+PROCEDURE PKM G K; WRITE 6 'PKM' G|K; ENDPROCEDURE;
+PROCEDURE SHOW X; WRITE 6 'SHOW' X; ENDPROCEDURE;
+PROCEDURE SHOWE X; WRITE 6 'SHOWE' X; ENDPROCEDURE;
+PROCEDURE SC X; VARIABLE Y2 100; Y2 := X; WRITE 6 'SC' Y2; ENDPROCEDURE;
+PROCEDURE MK X; X := CD(1)*2; ENDPROCEDURE;
+PROCEDURE PG; G1 := C; ENDPROCEDURE;
+FUNCTION FC X; FC := X*3; ENDFUNCTION;
+PROCEDURE PD I X Y; DADER I X Y; ENDPROCEDURE;
+PROCEDURE PDA G K; WRITE 6 'PDA' G|K; ENDPROCEDURE;
+DAINI 2 2 0 N;
+Z := 3*CD(1) + 5; PKC Z 1; PKC Z 1.5; PKC Z 0.4;
+Y := 2*DA(1); Z2 := 4*CD(2); PKM Y 1; PKM Z2 2;
+C := CD(1); SHOW C;
+V(2) := CD(2); SHOWE V(2);
+A(1) := DA(1); A(2) := 3*CD(2); SC A(1); SC A(2);
+MK W; WRITE 6 'MK' W;
+W2 := DA(1); MK W2; WRITE 6 'MK_W2' W2;
+PG; WRITE 6 'G1' G1;
+E := CD(2)+1; D := FC(E); WRITE 6 'FC' D;
+H := CM(1&2)*CD(1)*CD(2); PD 1 H Q; WRITE 6 'DADER' Q;
+R := 2*DA(1); PDA R 1; F := FC(R); WRITE 6 'FC_DA' F;
+END;
+
+======= expect
+PKC
+ (  3.00000000     ,  0.00000000     )
+PKC
+ (  0.00000000     ,  0.00000000     )
+PKC
+ (  5.00000000     ,  0.00000000     )
+PKM
+  2.000000000000000     
+PKM
+ (  0.00000000     ,  0.00000000     )
+SHOW
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      0.000000000000000       1   1 0
+                                      
+SHOWE
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      0.000000000000000       1   0 1
+                                      
+SC
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   1 0
+     -----------------------------------
+SC
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  3.000000000000000      0.000000000000000       1   0 1
+                                      
+MK
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  2.000000000000000      0.000000000000000       1   1 0
+                                      
+MK_W2
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  2.000000000000000      0.000000000000000       1   1 0
+                                      
+G1
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      0.000000000000000       1   1 0
+                                      
+FC
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  3.000000000000000      0.000000000000000       0   0 0
+     2  3.000000000000000      0.000000000000000       1   0 1
+                                      
+DADER
+     I  COEFFICIENTS                           ORDER EXPONENTS
+     1  1.000000000000000      2.000000000000000       1   0 1
+                                      
+PDA
+  2.000000000000000     
+FC_DA
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   6.000000000000000       1   1 0
+     -----------------------------------

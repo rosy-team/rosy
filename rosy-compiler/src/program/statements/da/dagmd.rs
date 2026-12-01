@@ -124,4 +124,16 @@ impl Transpile for DagmdStatement {
     }
 }
 
-impl TranspileableStatement for DagmdStatement {}
+impl TranspileableStatement for DagmdStatement {
+    // The output cell holds a DA (an ANY cell in COSY syntax), so an
+    // untyped destination is not left a real that silently drops it.
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::resolve::TypeResolver,
+        ctx: &mut crate::resolve::ScopeContext,
+        _source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        super::wire_da_result_cell(&self.result, resolver, ctx, "DAGMD");
+        Some(Ok(()))
+    }
+}

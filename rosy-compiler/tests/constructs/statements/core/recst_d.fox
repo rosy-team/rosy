@@ -1,0 +1,34 @@
+{
+  RECST with a D format is Fortran's Dw.d: the same layout as Ew.d, with D
+  as the exponent letter, and the mantissa kept in [0.1, 1). A mantissa that
+  rounds up to 1 carries into the exponent. Rosy used to split the number
+  with log10 and then format the mantissa, so 0.9999999996 came out as
+  1.000000000D+00 and 999.99999996 as 1.000000000D+03.
+  Expected: Intel COSY 10.2, this program (Metis, Dec 1 2026).
+}
+BEGIN;
+PROCEDURE RUN;
+VARIABLE R 1; VARIABLE S 80;
+R := 1;             RECST R '(D16.9)' S; WRITE 6 'one      |'&S&'|';
+R := 0.1;           RECST R '(D16.9)' S; WRITE 6 'tenth    |'&S&'|';
+R := 0;             RECST R '(D16.9)' S; WRITE 6 'zero     |'&S&'|';
+R := 0.9999999996;  RECST R '(D16.9)' S; WRITE 6 'near1    |'&S&'|';
+R := -0.9999999996; RECST R '(D16.9)' S; WRITE 6 'neg      |'&S&'|';
+R := 999.99999996;  RECST R '(D16.9)' S; WRITE 6 'near1000 |'&S&'|';
+R := 1E-10;         RECST R '(D16.9)' S; WRITE 6 'em10     |'&S&'|';
+R := 1E99;          RECST R '(D16.9)' S; WRITE 6 'e99      |'&S&'|';
+R := 1E100;         RECST R '(D16.9)' S; WRITE 6 'e100     |'&S&'|';
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+one      | 0.100000000D+01|
+tenth    | 0.100000000D+00|
+zero     | 0.000000000D+00|
+near1    | 0.100000000D+01|
+neg      |-0.100000000D+01|
+near1000 | 0.100000000D+04|
+em10     | 0.100000000D-09|
+e99      | 0.100000000+100|
+e100     | 0.100000000+101|

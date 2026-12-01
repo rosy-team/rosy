@@ -22,6 +22,20 @@ pub enum RosyValue {
 }
 
 impl RosyValue {
+    /// The rank of the array an untyped ENDPLOOP variable holds: 0 for a
+    /// single value (which COSY doesn't exchange), 1 for a vector,
+    /// otherwise how deeply its cells nest.
+    pub fn endploop_rank(&self) -> usize {
+        match self {
+            Self::VE(_) => 1,
+            Self::Arr(cells) => match cells.first() {
+                Some(first @ Self::Arr(_)) => 1 + first.endploop_rank(),
+                _ => 1,
+            },
+            _ => 0,
+        }
+    }
+
     pub fn kind_name(&self) -> &'static str {
         match self {
             Self::RE(_) => "RE",
@@ -70,6 +84,10 @@ impl RosyValue {
     pub fn expect_da(self) -> Result<DA> {
         match self {
             Self::DA(v) => Ok(v),
+            Self::CD(_) => {
+                crate::strict::lossy(|| "CD read as a DA (imaginary parts dropped)".into());
+                Ok(DA::constant(self.as_f64()))
+            }
             // ponytail: needs DAINI, same as any other DA ctor
             other => Ok(DA::constant(other.as_f64())),
         }
@@ -84,7 +102,14 @@ impl RosyValue {
             Self::CD(v) => v.clone(),
             Self::DA(v) => CD::from_da(v),
             Self::CM(v) => CD::complex_constant(*v),
-            Self::Arr(v) => v.first().map(|x| x.as_cd()).unwrap_or_else(CD::zero),
+            Self::Arr(v) => {
+                if v.len() != 1 {
+                    crate::strict::lossy(|| {
+                        format!("array of {} cells read as one CD (its first cell)", v.len())
+                    });
+                }
+                v.first().map(|x| x.as_cd()).unwrap_or_else(CD::zero)
+            }
             other => CD::constant(other.as_f64()),
         }
     }
@@ -104,6 +129,14 @@ impl RosyValue {
                 other => vec![other],
             })
             .collect())
+    }
+    /// A 3-D array of cells, as a procedure hands back an untyped 3-D
+    /// argument.
+    pub fn expect_arr3(self) -> Result<Vec<Vec<Vec<RosyValue>>>> {
+        self.expect_arr()?
+            .into_iter()
+            .map(|plane| plane.expect_arr2())
+            .collect()
     }
     pub fn expect_re2(self) -> Result<Vec<Vec<f64>>> {
         Ok(self
@@ -153,6 +186,11 @@ impl From<Vec<RosyValue>> for RosyValue {
 impl From<Vec<Vec<RosyValue>>> for RosyValue {
     fn from(v: Vec<Vec<RosyValue>>) -> Self {
         Self::Arr(v.into_iter().map(RosyValue::Arr).collect())
+    }
+}
+impl From<Vec<Vec<Vec<RosyValue>>>> for RosyValue {
+    fn from(v: Vec<Vec<Vec<RosyValue>>>) -> Self {
+        Self::Arr(v.into_iter().map(RosyValue::from).collect())
     }
 }
 impl From<&Vec<RosyValue>> for RosyValue {
@@ -226,6 +264,13 @@ impl RosyDisplay for &RosyValue {
             RosyValue::VE(v) => v.rosy_display(),
             RosyValue::DA(v) => v.rosy_display(),
             RosyValue::CD(v) => v.rosy_display(),
+            // A VE held in an ANY cell is an `Arr` of reals (`From<VE>`):
+            // print it as the vector it is.
+            RosyValue::Arr(v) if v.iter().all(|x| matches!(x, RosyValue::RE(_))) => v
+                .iter()
+                .map(RosyValue::as_f64)
+                .collect::<Vec<f64>>()
+                .rosy_display(),
             RosyValue::Arr(v) => format!(
                 "[{}]",
                 v.iter()
@@ -244,14 +289,39 @@ impl RosyST for &RosyValue {
             other => other.rosy_display(),
         }
     }
+
+    fn rosy_st(self) -> anyhow::Result<String> {
+        match self {
+            RosyValue::RE(v) => v.rosy_st(),
+            RosyValue::ST(v) => v.rosy_st(),
+            RosyValue::LO(v) => v.rosy_st(),
+            RosyValue::CM(v) => v.rosy_st(),
+            RosyValue::VE(v) => v.rosy_st(),
+            RosyValue::DA(v) => v.rosy_st(),
+            RosyValue::CD(v) => v.rosy_st(),
+            // A VE held in an ANY cell is an `Arr` of reals (`From<VE>`).
+            RosyValue::Arr(v) if v.iter().all(|x| matches!(x, RosyValue::RE(_))) => {
+                Err(crate::intrinsics::st::st_wrong_type("VE"))
+            }
+            other => Ok(other.rosy_to_string()),
+        }
+    }
+
+    fn rosy_write_text(self) -> String {
+        match self {
+            RosyValue::RE(v) => v.rosy_write_text(),
+            RosyValue::LO(v) => v.rosy_write_text(),
+            other => other.rosy_to_string(),
+        }
+    }
 }
 
 impl RosyLO for &RosyValue {
-    fn rosy_to_logical(self) -> LO {
+    fn rosy_to_logical(self) -> anyhow::Result<LO> {
         match self {
             RosyValue::RE(v) => v.rosy_to_logical(),
             RosyValue::LO(v) => v.rosy_to_logical(),
-            other => other.as_f64() != 0.0,
+            other => (&other.as_f64()).rosy_to_logical(),
         }
     }
 }
@@ -353,12 +423,45 @@ impl RosyValue {
                     0.0
                 }
             }
-            Self::CM(c) => c.re,
-            Self::VE(v) => v.first().copied().unwrap_or(0.0),
-            Self::DA(d) => d.constant_part(),
-            Self::CD(d) => d.constant_part().re,
-            Self::ST(s) => s.trim().replace(['D', 'd'], "E").parse().unwrap_or(0.0),
-            Self::Arr(v) => v.first().map(|x| x.as_f64()).unwrap_or(0.0),
+            Self::CM(c) => {
+                if c.im != 0.0 {
+                    crate::strict::lossy(|| format!("complex {c} read as its real part"));
+                }
+                c.re
+            }
+            Self::VE(v) => {
+                if v.len() != 1 {
+                    crate::strict::lossy(|| {
+                        format!("vector of length {} read as its first entry", v.len())
+                    });
+                }
+                v.first().copied().unwrap_or(0.0)
+            }
+            Self::DA(d) => {
+                let c = d.constant_part();
+                if d.coeffs.iter().skip(1).any(|&x| x != 0.0) {
+                    crate::strict::lossy(|| {
+                        "DA with non-constant terms read as its constant part".into()
+                    });
+                }
+                c
+            }
+            Self::CD(d) => {
+                crate::strict::lossy(|| "CD read as the real part of its constant term".into());
+                d.constant_part().re
+            }
+            Self::ST(s) => crate::rosy_parse_real(s).unwrap_or_else(|| {
+                crate::strict::lossy(|| format!("string {s:?} read as the number 0"));
+                0.0
+            }),
+            Self::Arr(v) => {
+                if v.len() != 1 {
+                    crate::strict::lossy(|| {
+                        format!("array of {} cells read as its first cell", v.len())
+                    });
+                }
+                v.first().map(|x| x.as_f64()).unwrap_or(0.0)
+            }
         }
     }
 
@@ -401,6 +504,12 @@ impl RosyValue {
         match self {
             Self::VE(v) => v.clone().into_iter(),
             Self::RE(v) => vec![*v].into_iter(),
+            // A VE stored in an ANY cell is an `Arr` of reals (`From<VE>`).
+            Self::Arr(v) => v
+                .iter()
+                .map(RosyValue::as_f64)
+                .collect::<Vec<_>>()
+                .into_iter(),
             _ => Vec::new().into_iter(),
         }
     }
@@ -409,14 +518,14 @@ impl RosyValue {
 impl std::ops::Neg for RosyValue {
     type Output = RosyValue;
     fn neg(self) -> Self {
-        rosy_dyn_binary(BinaryOp::Sub, &RosyValue::RE(0.0), &self).unwrap_or(RosyValue::RE(0.0))
+        self.rosy_neg().unwrap_or(RosyValue::RE(0.0))
     }
 }
 
 impl std::ops::Neg for &RosyValue {
     type Output = RosyValue;
     fn neg(self) -> RosyValue {
-        rosy_dyn_binary(BinaryOp::Sub, &RosyValue::RE(0.0), self).unwrap_or(RosyValue::RE(0.0))
+        self.rosy_neg().unwrap_or(RosyValue::RE(0.0))
     }
 }
 
@@ -572,6 +681,9 @@ rosy_value_unary!(RosyTANH, rosy_tanh, RE, VE, DA);
 rosy_value_unary!(RosyACOS, rosy_acos, RE, VE, DA);
 rosy_value_unary!(RosyASIN, rosy_asin, RE, VE, DA);
 rosy_value_unary!(RosyISRT, rosy_isrt, RE, VE, DA);
+// ISRT3 read the cell as a vector, so a real gave a one-element vector and
+// a DA the ISRT3 of its constant part (rosy-team/rosy#123 finding 60).
+rosy_value_unary!(RosyISRT3, rosy_isrt3, RE, VE, DA);
 rosy_value_unary!(RosyINT, rosy_int, RE, VE);
 rosy_value_unary!(RosyNINT, rosy_nint, RE, VE);
 
@@ -621,6 +733,7 @@ impl crate::intrinsics::conj::RosyCONJ for RosyValue {
         match self {
             Self::CM(v) => Ok(RosyValue::from(v.rosy_conj()?)),
             Self::CD(v) => Ok(RosyValue::from(v.rosy_conj()?)),
+            Self::DA(v) => Ok(RosyValue::DA(v.clone())),
             Self::RE(v) => Ok(RosyValue::RE(*v)),
             other => bail!("CONJ not defined for {}", other.kind_name()),
         }
@@ -643,8 +756,17 @@ impl RosyVMIN for RosyValue {
 }
 
 impl RosyREConvert for RosyValue {
+    /// As the typed RE(): a vector gives the average of its entries (COSY,
+    /// manual A.3). Reading the cell as one real took the first entry
+    /// (rosy-team/rosy#123 finding 60).
     fn rosy_re_convert(&self) -> Result<RE> {
-        Ok(self.as_f64())
+        match self {
+            Self::VE(v) => v.rosy_re_convert(),
+            // A list of one gives that entry; an empty one is an error, as
+            // the typed RE() of an empty vector.
+            Self::Arr(_) => self.clone().expect_ve()?.rosy_re_convert(),
+            other => Ok(other.as_f64()),
+        }
     }
 }
 
@@ -790,9 +912,7 @@ impl ToRosy for crate::CD {
         Cow::Owned(RosyValue::CD(self.clone()))
     }
     fn index_re(&self, i: f64) -> Option<RosyValue> {
-        crate::operators::extract::RosyExtract::rosy_extract(self, &i)
-            .ok()
-            .map(RosyValue::CM)
+        crate::operators::extract::RosyExtract::rosy_extract(self, &i).ok()
     }
 }
 impl ToRosy for Vec<RosyValue> {
@@ -1196,6 +1316,27 @@ pub fn rosy_dyn_binary(op: BinaryOp, lhs: &impl ToRosy, rhs: &impl ToRosy) -> Re
 mod tests {
     use super::*;
 
+    /// rosy-team/rosy#123 finding 47: an ANY cell holding a vector is a list
+    /// of reals and prints as that vector. A list holding anything else (an
+    /// ANY array of strings or of DAs, or a mix) keeps the list layout.
+    #[test]
+    fn arr_of_reals_prints_as_a_vector_and_other_lists_do_not() {
+        let reals = RosyValue::Arr(vec![RosyValue::RE(9.0), RosyValue::RE(2.0)]);
+        assert_eq!(reals.rosy_display(), vec![9.0, 2.0].rosy_display());
+        let strings = RosyValue::Arr(vec![
+            RosyValue::ST("5".to_string()),
+            RosyValue::ST("x".to_string()),
+        ]);
+        assert_eq!(strings.rosy_display(), "[5,x]");
+        let mixed = RosyValue::Arr(vec![RosyValue::RE(1.0), RosyValue::ST("x".to_string())]);
+        assert_eq!(
+            mixed.rosy_display(),
+            format!("[{},x]", RosyValue::RE(1.0).rosy_display())
+        );
+        let logicals = RosyValue::Arr(vec![RosyValue::LO(true)]);
+        assert_eq!(logicals.rosy_display(), "[TRUE]");
+    }
+
     #[test]
     fn add_and_st_roundtrip() {
         let a = RosyValue::RE(2.0);
@@ -1322,6 +1463,97 @@ mod tests {
 }
 
 /// The borrowing fast paths must answer exactly as the full path did.
+/// rosy-team/rosy#123 finding 60: the dynamic paths of unary minus, RE()
+/// and ERF. Expected values by hand: IEEE negation flips the sign bit of a
+/// zero; RE() of a vector is the mean of its entries; erf(0.5) is libm's.
+#[cfg(test)]
+mod finding60_tests {
+    use super::*;
+
+    fn neg_zero(x: f64) -> bool {
+        x == 0.0 && x.is_sign_negative()
+    }
+
+    #[test]
+    fn negating_a_cell_flips_the_sign_of_zero() {
+        let z = RosyValue::RE(0.0);
+        assert!(neg_zero(z.rosy_neg().unwrap().as_f64()));
+        assert!(neg_zero((-z.clone()).as_f64()));
+        assert!(neg_zero((-&z).as_f64()));
+        // std Neg on a nonzero complex number: both parts flip.
+        match -RosyValue::CM(CM::new(1.0, -2.0)) {
+            RosyValue::CM(c) => assert_eq!((c.re, c.im), (-1.0, 2.0)),
+            other => panic!("expected CM, got {}", other.kind_name()),
+        }
+        match RosyValue::CM(CM::new(0.0, 0.0)).rosy_neg().unwrap() {
+            RosyValue::CM(c) => assert!(neg_zero(c.re) && neg_zero(c.im)),
+            other => panic!("expected CM, got {}", other.kind_name()),
+        }
+        let v = RosyValue::VE(vec![0.0, 3.0]).rosy_neg().unwrap();
+        let v = v.expect_ve().unwrap();
+        assert!(neg_zero(v[0]) && v[1] == -3.0);
+        // A list of reals is a vector.
+        let l = RosyValue::Arr(vec![RosyValue::RE(0.0), RosyValue::RE(2.0)]);
+        let l = l.rosy_neg().unwrap().expect_ve().unwrap();
+        assert!(neg_zero(l[0]) && l[1] == -2.0);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn negating_series_keeps_the_subtraction() {
+        crate::taylor::config::cleanup_taylor();
+        crate::taylor::config::init_taylor(2, 1).unwrap();
+        // -( (1+2i) + (3-4i) x ) = (-1-2i) + (-3+4i) x
+        let x1 = crate::taylor::monomial::Monomial::variable(0); // 0-based: x1
+        let mut re = DA::constant(1.0);
+        re.set_coeff(x1, 3.0);
+        let mut im = DA::constant(2.0);
+        im.set_coeff(x1, -4.0);
+        let z = CD::from_da_parts(&re, &im);
+        let n = match RosyValue::CD(z).rosy_neg().unwrap() {
+            RosyValue::CD(n) => n,
+            other => panic!("expected CD, got {}", other.kind_name()),
+        };
+        assert_eq!(n.constant_part(), CM::new(-1.0, -2.0));
+        let lin = crate::operators::extract::RosyExtract::rosy_extract(&n, &1.0).unwrap();
+        assert_eq!(lin, RosyValue::CM(CM::new(-3.0, 4.0)));
+        // A list of series is not a vector: as before, the subtraction
+        // rejects it rather than reading each series as its constant part.
+        let d = DA::variable(1).unwrap();
+        let list = RosyValue::Arr(vec![RosyValue::DA(d.clone()), RosyValue::DA(d)]);
+        assert!(list.rosy_neg().is_err());
+        crate::taylor::config::cleanup_taylor();
+    }
+
+    #[test]
+    fn re_of_a_list_cell_is_the_mean() {
+        let re = |v: RosyValue| v.rosy_re_convert();
+        assert_eq!(re(RosyValue::VE(vec![1.0, 2.0, 4.0])).unwrap(), 7.0 / 3.0);
+        let l = |xs: &[f64]| RosyValue::Arr(xs.iter().map(|&x| RosyValue::RE(x)).collect());
+        assert_eq!(re(l(&[1.0, 2.0, 4.0])).unwrap(), 7.0 / 3.0);
+        assert_eq!(re(l(&[5.0])).unwrap(), 5.0);
+        assert!(re(l(&[])).is_err());
+    }
+
+    #[test]
+    fn erf_of_a_list_cell() {
+        let one = RosyValue::Arr(vec![RosyValue::RE(0.5)]);
+        assert_eq!(one.rosy_erf().unwrap().as_f64(), libm::erf(0.5));
+        let two = RosyValue::Arr(vec![RosyValue::RE(0.5), RosyValue::RE(1.0)]);
+        assert!(two.rosy_erf().is_err());
+        assert!(RosyValue::ST("0.5".into()).rosy_erf().is_err());
+    }
+
+    #[test]
+    fn plain_values_unwrap_to_themselves() {
+        use crate::{ExpectCmExt, ExpectLoExt, ExpectVeExt};
+        assert!(!false.expect_lo().unwrap());
+        assert!(true.expect_lo().unwrap());
+        assert_eq!(CM::new(1.0, -2.0).expect_cm().unwrap(), CM::new(1.0, -2.0));
+        assert_eq!(vec![3.0, 0.5].expect_ve().unwrap(), vec![3.0, 0.5]);
+    }
+}
+
 #[cfg(test)]
 mod fast_path_tests {
     use super::*;
@@ -1395,5 +1627,57 @@ mod fast_path_tests {
         let got = rosy_dyn_binary(BinaryOp::Extract, &one, &re(2.0)).unwrap();
         assert_eq!(got.as_f64(), 1.0);
         crate::taylor::config::cleanup_taylor();
+    }
+}
+
+#[cfg(test)]
+mod endploop_rank_tests {
+    use super::RosyValue;
+
+    /// The rank an untyped ENDPLOOP variable is gathered with
+    /// (rosy-team/rosy#123 finding 43).
+    #[test]
+    fn rank_of_untyped_cells() {
+        let re = RosyValue::RE(1.0);
+        let row = |n: usize| RosyValue::Arr(vec![RosyValue::RE(0.0); n]);
+        assert_eq!(re.endploop_rank(), 0);
+        assert_eq!(RosyValue::ST("x".into()).endploop_rank(), 0);
+        assert_eq!(RosyValue::VE(vec![1.0, 2.0]).endploop_rank(), 1);
+        assert_eq!(row(4).endploop_rank(), 1);
+        assert_eq!(RosyValue::Arr(Vec::new()).endploop_rank(), 1);
+        // A cell holding a vector is still one element of a 1-D array.
+        assert_eq!(
+            RosyValue::Arr(vec![RosyValue::VE(vec![1.0])]).endploop_rank(),
+            1
+        );
+        assert_eq!(
+            RosyValue::Arr(vec![row(4), row(4), row(4)]).endploop_rank(),
+            2
+        );
+        let plane = || RosyValue::Arr(vec![row(4), row(4)]);
+        assert_eq!(RosyValue::Arr(vec![plane(), plane()]).endploop_rank(), 3);
+    }
+
+    /// A 3-D array of cells round-trips through one cell, as a procedure
+    /// argument does.
+    #[test]
+    fn three_d_cells_round_trip() {
+        let grid: Vec<Vec<Vec<RosyValue>>> = (0..2)
+            .map(|p| {
+                (0..3)
+                    .map(|r| {
+                        (0..4)
+                            .map(|c| RosyValue::RE((100 * p + 10 * r + c) as f64))
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        let back = RosyValue::from(grid.clone()).expect_arr3().unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[1].len(), 3);
+        assert_eq!(back[1][2].len(), 4);
+        assert_eq!(back[1][2][3].as_f64(), 123.0);
+        assert_eq!(back[0][1][0].as_f64(), 10.0);
     }
 }

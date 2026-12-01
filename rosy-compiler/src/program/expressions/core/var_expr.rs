@@ -35,8 +35,9 @@ use crate::ast::{FromRule, Rule};
 use crate::program::expressions::Expr;
 use crate::transpile::TranspileableExpr;
 use crate::transpile::{
-    TranspilationInputContext, TranspilationOutput, Transpile, ValueKind, VariableScope,
-    emit_unwrap_rosy_value, needs_box_as_any, types_compatible,
+    AliasTarget, TranspilationInputContext, TranspilationOutput, Transpile, ValueKind,
+    VariableScope, alias_suffix, detect_alias_pattern, emit_unwrap_rosy_value, needs_box_as_any,
+    types_compatible,
 };
 use anyhow::{Context, Error, Result, anyhow};
 use rosy_lib::RosyType;
@@ -427,6 +428,7 @@ impl Transpile for VarExpr {
                     serialization: format!("{}{}", reference, ident_output.serialization),
                     requested_variables: ident_output.requested_variables,
                     value_kind,
+                    element: ident_output.element,
                 })
             }
         }
@@ -451,6 +453,7 @@ pub fn function_call_transpile_helper(
         }
     }
     .clone();
+    context.note_call(&func_context.decl_id);
 
     // Check that the number of arguments is correct
     if func_context.args.len() != args.len() {
@@ -468,6 +471,11 @@ pub fn function_call_transpile_helper(
     for var in &func_context.requested_variables {
         // Loc-split: name in requested_variables is the outer cell even
         // when the function also has an arg of that name.
+        // The MPI context is passed bare, as at a procedure call.
+        if var == crate::transpile::MPI_CONTEXT_KEY {
+            serialized_args.push("rosy_mpi_context".to_string());
+            continue;
+        }
         let var_data = context.variables.get(var).ok_or(vec![anyhow!(
             "Could not find variable '{}' requested by function '{}'",
             var,
@@ -529,6 +537,28 @@ pub fn function_call_transpile_helper(
     // `&mut <temp>`. Bare-var first-occurrences keep their original `&mut`
     // (so a function that genuinely mutates the arg still propagates that
     // mutation back to the caller's binding).
+    // By-reference aliasing (`F(H,H)`, or `FG(G)` where FG captures G):
+    // see the matching block in procedure_call.rs.
+    let alias_pattern = detect_alias_pattern(
+        context,
+        &func_context.requested_variables,
+        &func_context.requested_types,
+        &func_context.inner_shadows,
+        &func_context.args,
+        args,
+    )
+    .filter(|pattern| {
+        context
+            .aliases
+            .borrow_mut()
+            .request(&func_context.decl_id, pattern)
+    });
+    let is_aliased = |i: usize| {
+        alias_pattern
+            .as_ref()
+            .is_some_and(|p| p[i] != AliasTarget::Own)
+    };
+
     let mut first_occurrence: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut prelude_decls: Vec<String> = Vec::new();
@@ -563,6 +593,9 @@ pub fn function_call_transpile_helper(
 
     // Pass 1 — record (a) bare-variable duplicates.
     for (i, arg_expr) in args.iter().enumerate() {
+        if is_aliased(i) {
+            continue;
+        }
         if let Some(arg_name) = arg_expr.as_bare_variable_name() {
             if first_occurrence.contains_key(arg_name) {
                 if let Some(var_data) = context.variables.get(arg_name) {
@@ -590,6 +623,10 @@ pub fn function_call_transpile_helper(
     // Add the manual arguments
     for (i, arg_expr) in args.iter().enumerate() {
         match arg_expr.transpile(context) {
+            Ok(arg_output) if is_aliased(i) => {
+                // The variant reaches this cell through another name.
+                requested_variables.extend(arg_output.requested_variables);
+            }
             Ok(arg_output) => {
                 // Check the type is correct
                 let provided_type = arg_expr.type_of(context).map_err(|e| vec![e])?;
@@ -639,6 +676,20 @@ pub fn function_call_transpile_helper(
                     ));
                     serialized_args.push(format!("&mut {}", temp_name));
                     requested_variables.extend(arg_output.requested_variables);
+                    if let Some(vname) = arg_expr.as_bare_variable_name() {
+                        let star = match context.variables.get(vname).map(|v| v.scope.clone()) {
+                            Some(VariableScope::Local) | None => "",
+                            Some(VariableScope::Arg | VariableScope::Higher) => "*",
+                        };
+                        let (pre, wb) =
+                            crate::program::statements::core::procedure_call::unany_writeback(
+                                &temp_name,
+                                &format!("{star}{}", context.rust_ident(vname)),
+                                &expected_type,
+                            );
+                        prelude_decls.extend(pre);
+                        writeback_decls.extend(wb);
+                    }
                 } else if let Some(override_serialization) = prelude_overrides.remove(&i) {
                     // (a) bare-variable duplicate: use the pre-staged temp.
                     serialized_args.push(override_serialization);
@@ -683,7 +734,10 @@ pub fn function_call_transpile_helper(
         .functions
         .declared_key(name)
         .unwrap_or(name.as_str());
-    let rust_fn_name = format!("__fn_{declared}");
+    let mut rust_fn_name = format!("__fn_{declared}");
+    if let Some(pattern) = &alias_pattern {
+        rust_fn_name.push_str(&alias_suffix(pattern));
+    }
     let raw_call = format!("{}({})?", rust_fn_name, serialized_args.join(", "));
     let call = if func_context.return_type.is_any() {
         format!("RosyValue::from({raw_call})")
@@ -714,6 +768,7 @@ pub fn function_call_transpile_helper(
             serialization,
             requested_variables,
             value_kind: ValueKind::Owned,
+            element: None,
         })
     } else {
         Err(errors)

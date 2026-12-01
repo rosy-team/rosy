@@ -63,25 +63,6 @@ impl Transpile for ImunitStatement {
         })?;
         requested_variables.extend(output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
         let dest_ty = context
             .variables
             .get(&self.identifier.name)
@@ -92,7 +73,7 @@ impl Transpile for ImunitStatement {
         } else {
             "num_complex::Complex64::new(0.0, 1.0)"
         };
-        let serialization = format!("{}{} = {};", dereference, output.serialization, rhs);
+        let serialization = format!("{} = {};", output.as_place(), rhs);
 
         Ok(TranspilationOutput {
             serialization,

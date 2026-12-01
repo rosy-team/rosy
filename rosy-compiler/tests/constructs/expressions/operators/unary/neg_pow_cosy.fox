@@ -1,0 +1,94 @@
+{ Unary minus and ^ in COSY syntax (rosy-team/rosy#123 finding 11).
+  COSY reads a unary minus as the two tokens "-1 *": -X^2 is -1*X^2 = -9,
+  X/-Y is X/-1*Y = -6, 2^-2 is 2^-1*2 = 1, and ^ groups left to right:
+  2^3^2 = (2^3)^2 = 64. A negative number next to another argument stays
+  its own argument (WRITE 6 X -Y, P X -Y).
+  Expected values: Intel COSY 10.2 on Metis, this program (fox section).
+  The expect section is COSY's output line for line (trailing blanks
+  aside). }
+BEGIN;
+VARIABLE X 1; VARIABLE Y 1; VARIABLE Z 1;
+PROCEDURE P A B; WRITE 6 'P' A B; ENDPROCEDURE;
+X := 3; Y := 2;
+WRITE 6 'neg' -X^2 -2^2 -X*Y -X^2^2 X-Y^2 (-X)^2 -Y^2*X -X|1;
+WRITE 6 'chain' 2^3^2 2^2^3 3^2^0.5 -2^3^2 1-X^2;
+WRITE 6 'after' 2^-2 2^-3 X^-1 X^-2 X^-0.5 X^-Y X^-Y^2 2^-X^2 -2^-2;
+WRITE 6 'div' X/-Y 1/-2 X/-Y*2 -X/Y 2*-3 X*-Y^2;
+Z := - X ^ 2; WRITE 6 'spaced' Z;
+Z := -X^2+1; WRITE 6 'plus' Z;
+Z := 2 * - X ^ 2; WRITE 6 'times' Z;
+WRITE 6 'args' X -Y;
+P X -Y;
+P -X^2 -2^2;
+P -X Y^2^0.5;
+END;
+
+======= expect
+neg
+ -9.000000000000000
+ -4.000000000000000
+ -6.000000000000000
+ -81.00000000000000
+ -1.000000000000000
+  9.000000000000000
+ -12.00000000000000
+ -3.000000000000000
+chain
+  64.00000000000000
+  64.00000000000000
+  3.000000000000000
+ -64.00000000000000
+ -8.000000000000000
+after
+  1.000000000000000
+  1.500000000000000
+ 0.3333333333333333
+ 0.6666666666666666
+ 0.1666666666666667
+ 0.6666666666666666
+  1.333333333333333
+  4.500000000000000
+ -1.000000000000000
+div
+ -6.000000000000000
+ -2.000000000000000
+ -12.00000000000000
+ -1.500000000000000
+ -6.000000000000000
+ -12.00000000000000
+spaced
+ -9.000000000000000
+plus
+ -8.000000000000000
+times
+ -18.00000000000000
+args
+  3.000000000000000
+ -2.000000000000000
+P
+  3.000000000000000
+ -2.000000000000000
+P
+ -9.000000000000000
+ -4.000000000000000
+P
+ -3.000000000000000
+  2.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE X 1; VARIABLE Y 1; VARIABLE Z 1;
+PROCEDURE P A B; WRITE 6 'P' A B; ENDPROCEDURE;
+X := 3; Y := 2;
+WRITE 6 'neg' -X^2 -2^2 -X*Y -X^2^2 X-Y^2 (-X)^2 -Y^2*X -X|1;
+WRITE 6 'chain' 2^3^2 2^2^3 3^2^0.5 -2^3^2 1-X^2;
+WRITE 6 'after' 2^-2 2^-3 X^-1 X^-2 X^-0.5 X^-Y X^-Y^2 2^-X^2 -2^-2;
+WRITE 6 'div' X/-Y 1/-2 X/-Y*2 -X/Y 2*-3 X*-Y^2;
+Z := - X ^ 2; WRITE 6 'spaced' Z;
+Z := -X^2+1; WRITE 6 'plus' Z;
+Z := 2 * - X ^ 2; WRITE 6 'times' Z;
+WRITE 6 'args' X -Y;
+P X -Y;
+P -X^2 -2^2;
+P -X Y^2^0.5;
+END;

@@ -1,0 +1,44 @@
+{ Names that collided with Rosy's own (rosy-team/rosy#123 finding 52):
+  TRUEX and FALSEPOS (read as TRUE then X before), and variables named
+  rosy_mpi_context and rosy_elapsed_seconds next to PNPRO, also inside a
+  procedure that calls PNPRO (PP); they used to shadow the generated
+  program's bindings (PWTIME: reserved_names_pwtime.fox).
+  Expected values: Intel COSY 10.2 on Metis, this program (fox section),
+  line for line (trailing blanks aside). }
+BEGIN;
+VARIABLE TRUEX 1; VARIABLE FALSEPOS 1;
+VARIABLE rosy_mpi_context 1; VARIABLE rosy_elapsed_seconds 1; VARIABLE N 1;
+PROCEDURE PP; VARIABLE M 1; PNPRO M; WRITE 6 'PP' M rosy_mpi_context+1; ENDPROCEDURE;
+TRUEX := 2; FALSEPOS := 5;
+WRITE 6 'tf' TRUEX FALSEPOS+1 TRUEX*FALSEPOS;
+rosy_mpi_context := 7; rosy_elapsed_seconds := 3;
+PNPRO N;
+WRITE 6 'gen' rosy_mpi_context N rosy_elapsed_seconds;
+PP;
+END;
+
+======= expect
+tf
+  2.000000000000000
+  6.000000000000000
+  10.00000000000000
+gen
+  7.000000000000000
+  1.000000000000000
+  3.000000000000000
+PP
+  1.000000000000000
+  8.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE TRUEX 1; VARIABLE FALSEPOS 1;
+VARIABLE rosy_mpi_context 1; VARIABLE rosy_elapsed_seconds 1; VARIABLE N 1;
+PROCEDURE PP; VARIABLE M 1; PNPRO M; WRITE 6 'PP' M rosy_mpi_context+1; ENDPROCEDURE;
+TRUEX := 2; FALSEPOS := 5;
+WRITE 6 'tf' TRUEX FALSEPOS+1 TRUEX*FALSEPOS;
+rosy_mpi_context := 7; rosy_elapsed_seconds := 3;
+PNPRO N;
+WRITE 6 'gen' rosy_mpi_context N rosy_elapsed_seconds;
+PP;
+END;

@@ -1,0 +1,91 @@
+{ da_copy_add_assign.fox with typed DA cells, so that Rosy runs
+  `X := X + E` and `A(I) := A(I) + E` in place (add_assign_exact,
+  add_assign_element). COSY reads A(I) through its copy (DACOP), which
+  drops A(I)'s coefficient below DAEPS before the sum; X's takes part.
+  rosy-team/rosy#123, the DACOP finding. EP = 2^-30; set at DAEPS 1E-30:
+  X = A(1) = A(2) = EP/2 x + x^2 + 2x^3, H = EP/2 x, K = XS = EP/2 x + x^2;
+  then DAEPS EP. X := X + (H+0) keeps EP x (exactly DAEPS); A(1) := A(1)
+  + (H+0) drops it; with equal term lists XS keeps EP x + 2x^2 and A(2)
+  only 2x^2; at DANOT 2, A(1) := A(1) + T is x + x^2 (x^3 cut). Expected:
+  Intel COSY 10.2 running the fox section (probe fx_dacop_g.fox),
+  identical line for line. }
+BEGIN;
+    VARIABLE (DA) X; VARIABLE (DA) T; VARIABLE (DA) H; VARIABLE (DA) K; VARIABLE (DA) XS;
+    VARIABLE (DA 2) A;
+    VARIABLE (VE) VI; VARIABLE (VE) DPAR; VARIABLE (RE 20) DP; VARIABLE (RE 20) IN;
+    VARIABLE (RE) I; VARIABLE (RE) EP;
+    DAINI 3 1 0 0;
+    EP := 1; LOOP I 1 30; EP := EP/2; ENDLOOP;
+    DAEPS 1E-30;
+    T := DA(1);
+    X := 0.5*EP*T + T*T + 2*T*T*T;
+    A(1) := X; A(2) := X; H := 0.5*EP*T;
+    K := 0.5*EP*T + T*T; XS := K;
+    DAEPS EP;
+    X := X + (H+0);
+    WRITEM X VI 20 DP IN DPAR; WRITE 6 'X:=X+(H+0) cells '&ST(VI|2);
+    LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+    A(1) := A(1) + (H+0);
+    WRITEM A(1) VI 20 DP IN DPAR; WRITE 6 'A1:=A1+(H+0) cells '&ST(VI|2);
+    LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+    XS := XS + (K+0);
+    WRITEM XS VI 20 DP IN DPAR; WRITE 6 'XS:=XS+(K+0) cells '&ST(VI|2);
+    LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+    DAEPS 1E-30; A(2) := K; DAEPS EP;
+    A(2) := A(2) + (K+0);
+    WRITEM A(2) VI 20 DP IN DPAR; WRITE 6 'A2:=A2+(K+0) cells '&ST(VI|2);
+    LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+    DANOT 2;
+    A(1) := A(1) + T;
+    WRITEM A(1) VI 20 DP IN DPAR; WRITE 6 'A1:=A1+T at 2 cells '&ST(VI|2);
+    LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+END;
+
+======= expect
+X:=X+(H+0) cells  3.000000000000000
+ 0.9313225746154785E-009 2.000000000000000
+  1.000000000000000 3.000000000000000
+  2.000000000000000 4.000000000000000
+A1:=A1+(H+0) cells  2.000000000000000
+  1.000000000000000 3.000000000000000
+  2.000000000000000 4.000000000000000
+XS:=XS+(K+0) cells  2.000000000000000
+ 0.9313225746154785E-009 2.000000000000000
+  2.000000000000000 3.000000000000000
+A2:=A2+(K+0) cells  1.000000000000000
+  2.000000000000000 3.000000000000000
+A1:=A1+T at 2 cells  2.000000000000000
+  1.000000000000000 2.000000000000000
+  1.000000000000000 3.000000000000000
+
+======= fox
+BEGIN;
+VARIABLE NM 1; VARIABLE X 100; VARIABLE T 100; VARIABLE H 100; VARIABLE K 100; VARIABLE XS 100;
+VARIABLE A 100 2; VARIABLE VI 10; VARIABLE DP 1 20; VARIABLE IN 1 20; VARIABLE DPAR 10;
+VARIABLE I 1; VARIABLE EP 1;
+DAINI 3 1 0 NM;
+EP := 1; LOOP I 1 30; EP := EP/2; ENDLOOP;
+DAEPS 1E-30;
+T := DA(1);
+X := 0.5*EP*T + T*T + 2*T*T*T;
+A(1) := X; A(2) := X; H := 0.5*EP*T;
+K := 0.5*EP*T + T*T; XS := K;
+DAEPS EP;
+X := X + (H+0);
+WRITEM X VI 20 DP IN DPAR; WRITE 6 'X:=X+(H+0) cells '&ST(VI|2);
+LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+A(1) := A(1) + (H+0);
+WRITEM A(1) VI 20 DP IN DPAR; WRITE 6 'A1:=A1+(H+0) cells '&ST(VI|2);
+LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+XS := XS + (K+0);
+WRITEM XS VI 20 DP IN DPAR; WRITE 6 'XS:=XS+(K+0) cells '&ST(VI|2);
+LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+DAEPS 1E-30; A(2) := K; DAEPS EP;
+A(2) := A(2) + (K+0);
+WRITEM A(2) VI 20 DP IN DPAR; WRITE 6 'A2:=A2+(K+0) cells '&ST(VI|2);
+LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+DANOT 2;
+A(1) := A(1) + T;
+WRITEM A(1) VI 20 DP IN DPAR; WRITE 6 'A1:=A1+T at 2 cells '&ST(VI|2);
+LOOP I 1 VI|2; WRITE 6 ' '&ST(DP(I))&ST(IN(I)); ENDLOOP;
+END;

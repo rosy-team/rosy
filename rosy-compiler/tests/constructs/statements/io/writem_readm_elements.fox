@@ -1,0 +1,48 @@
+{ WRITEM and READM with array elements as outputs (rosy-team/rosy#123
+  finding 23): CELLS(2) as VI, PARS(1) as DPAR, Y(3) as READM's
+  destination. The arrays must stay arrays (an element as output must
+  not retype the whole variable as one cell), so their other elements
+  are still read and written afterwards.
+  COSY does not keep what an intrinsic procedure writes into an array
+  element (CELLS(2), PARS(1), Y(3) stay 0 in COSY; the same for STCRE and
+  VELGET into Z(2)). Rosy now does the same (finding 61); those elements
+  are printed by elemcopy_file.fox.
+  Expected values: Intel COSY 10.2 on Metis, this program (fox section),
+  line for line (trailing blanks aside). }
+BEGIN;
+VARIABLE X 1; VARIABLE CELLS 10 2; VARIABLE Y 10 3; VARIABLE VI 10; VARIABLE DPAR 10;
+VARIABLE DP 1 20; VARIABLE IN 1 20; VARIABLE PARS 10 2;
+X := 2.5; CELLS(1) := 7; PARS(2) := 8; Y(1) := 9;
+WRITEM X CELLS(2) 20 DP IN PARS(1);
+WRITE 6 'a' DP(1) CELLS(1) PARS(2);
+WRITEM X VI 20 DP IN DPAR;
+READM Y(3) VI 20 DP IN DPAR;
+CELLS(1) := CELLS(1)+1; PARS(2) := PARS(2)+1; Y(2) := Y(1)+1;
+WRITE 6 'b' CELLS(1) PARS(2) Y(1) Y(2) VI|1 VI|3;
+END;
+
+======= expect
+a
+  2.500000000000000
+  7.000000000000000
+  8.000000000000000
+b
+  8.000000000000000
+  9.000000000000000
+  9.000000000000000
+  10.00000000000000
+  1.000000000000000
+  201309.0000000000
+
+======= fox
+BEGIN;
+VARIABLE X 1; VARIABLE CELLS 10 2; VARIABLE Y 10 3; VARIABLE VI 10; VARIABLE DPAR 10;
+VARIABLE DP 1 20; VARIABLE IN 1 20; VARIABLE PARS 10 2;
+X := 2.5; CELLS(1) := 7; PARS(2) := 8; Y(1) := 9;
+WRITEM X CELLS(2) 20 DP IN PARS(1);
+WRITE 6 'a' DP(1) CELLS(1) PARS(2);
+WRITEM X VI 20 DP IN DPAR;
+READM Y(3) VI 20 DP IN DPAR;
+CELLS(1) := CELLS(1)+1; PARS(2) := PARS(2)+1; Y(2) := Y(1)+1;
+WRITE 6 'b' CELLS(1) PARS(2) Y(1) Y(2) VI|1 VI|3;
+END;

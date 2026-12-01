@@ -7,7 +7,19 @@ COMMENT = _{ "{" ~ (COMMENT | (!("{" | "}") ~ ANY))* ~ "}" }
 // Rosy entry: optional leading INCLUDEs, then one BEGIN…END.
 program = { SOI ~ include_stmt* ~ begin ~ statement* ~ end ~ EOI }
 // INCLUDE targets and `.fox` mains (BEGIN/END may live in different files).
-fragment = { SOI ~ include_stmt* ~ begin? ~ statement* ~ end? ~ EOI }
+// Parse it through `plain_fragment` or `fox_fragment`, which skip leading
+// blanks and comments.
+fragment = { include_stmt* ~ begin? ~ statement* ~ end? ~ EOI }
+plain_fragment = _{ SOI ~ fragment }
+// COSY-syntax entry points (ast.rs picks them for `.fox`). They push an
+// empty string on the pest stack and yield the same `fragment` / `expr`
+// pair; `in_cosy_syntax` (a DROP inside a lookahead: it fails on an empty
+// stack and leaves the stack as it was; PEEK would panic there) then holds
+// only while parsing COSY syntax. COSY has no AND/OR operators, so there
+// AND and OR are ordinary names (rosy-team/rosy#123 finding 50).
+fox_fragment = _{ SOI ~ PUSH("") ~ fragment }
+fox_expr = _{ PUSH("") ~ expr }
+in_cosy_syntax = _{ &DROP }
 statement   = _{ 
   // A call comes before the keyword statements, so a procedure named
   // WRITE_PART is not read as WRITE with argument _PART. Keywords are not
@@ -183,8 +195,14 @@ longer_loop = @{ ^"LOOP" ~ (ASCII_ALPHANUMERIC | "_") }
 longer_ploop = @{ ^"PLOOP" ~ (ASCII_ALPHANUMERIC | "_") }
 longer_while = @{ ^"WHILE" ~ (ASCII_ALPHANUMERIC | "_") }
 
+// keyword_raw is an ordered choice, and `keyword` does not backtrack into it
+// when the boundary check fails: WRITE listed before WRITEM made WRITEM no
+// keyword, so WRITEM/READM statements parsed as procedure calls
+// (rosy-team/rosy#123 finding 23). Keep it longest first; the
+// keyword_raw_order test in ast.rs checks that no word is a prefix of a
+// later one.
 keyword = @{ keyword_raw ~ !(ASCII_ALPHANUMERIC | "_") }
-keyword_raw = { ^"EXTERN" | ^"PSREMOVE" | ^"PSWRITE" | ^"RANSEED" | ^"PSSLICE" | ^"PSLEAFLOC" | ^"PSSCALED" | ^"PSBOUNDS" | ^"PSLISTS" | ^"PSBUILD" | ^"PSMSYNC" | ^"PSLSYNC" | ^"PSSIZES" | ^"PSDOWN" | ^"PSLOAD" | ^"PSHALO" | ^"PSCOST" | ^"COULSUM" | ^"PSPREV" | ^"PSGET" | ^"PSPUT" | ^"PSPOS" | ^"PSSUM" | ^"PSMAX" | ^"PSALL" | ^"PSUP" | ^"ENDPROCEDURE" | ^"ENDFUNCTION" | ^"ENDWHILE" | ^"ENDLOOP" | ^"ENDPLOOP" | ^"ENDFIT" | ^"ENDIF" | ^"ELSEIF" | ^"ELSE" | ^"BEGIN" | ^"END" | ^"WRITEB" | ^"WRITE" | ^"READS" | ^"READB" | ^"READ" | ^"VARIABLE" | ^"PROCEDURE" | ^"EXP" | ^"TAN" | ^"IF" | ^"WHILE" | ^"DAINI" | ^"DAPRV" | ^"DAREV" | ^"DANOTW" | ^"DANOT" | ^"DAEPSM" | ^"DAEPS" | ^"DATRN" | ^"DASCL" | ^"DASGN" | ^"DADER" | ^"DAINT" | ^"DANORO" | ^"DANORS" | ^"DAREA" | ^"DAPEW" | ^"DAPEE" | ^"DAPEA" | ^"DAPEP" | ^"DAEST" | ^"DAPLU" | ^"DADIU" | ^"DADMU" | ^"DACLIW" | ^"DACQLC" | ^"EPSMIN" | ^"DAFSET" | ^"DAFILT" | ^"DAFLO" | ^"CDFLO" | ^"DAGMD" | ^"DANOW" | ^"CDF2" | ^"CDNFDS" | ^"CDNFDA" | ^"CDNF" | ^"DARAN" | ^"DACODE" | ^"LENGTH" | ^"SINH" | ^"SIN" | ^"COSH" | ^"COS" | ^"ASIN" | ^"ACOS" | ^"ATAN" | ^"TANH" | ^"SQRT" | ^"SQR" | ^"VMAX" | ^"VMIN" | ^"ABS" | ^"NORM" | ^"CONS" | ^"INTPOL" | ^"INT" | ^"NINT" | ^"TYPE" | ^"REAL" | ^"IMAG" | ^"TRIM" | ^"LTRIM" | ^"ISRT3" | ^"ISRT" | ^"CMPLX" | ^"CONJ" | ^"LST" | ^"LCM" | ^"LCD" | ^"LRE" | ^"LLO" | ^"LVE" | ^"LDA" | ^"LOG" | ^"BREAK" | ^"QUIT" | ^"SCRLEN" | ^"CPUSEC" | ^"OS" | ^"LINV" | ^"LDET" | ^"SUBSTR" | ^"VELSET" | ^"VELGET" | ^"INTPOL" | ^"CPOLVAL" | ^"POLVAL" | ^"VEDOT" | ^"VEUNIT" | ^"VEZERO" | ^"STCRE" | ^"RECST" | ^"RERAN" | ^"PWTIME" | ^"PNPRO" | ^"PROOT" | ^"IMUNIT" | ^"LEV" | ^"MBLOCK" | ^"MTREE" | ^"LSLINE" | ^"RKCO" | ^"WRITEM" | ^"READM" | ^"ERF" | ^"WERF" | ^"FIT" | ^"OPENFB" | ^"OPENF" | ^"CLOSEF" | ^"REWF" | ^"BACKF" | ^"FUNCTION" | ^"LOOP" | ^"PLOOP" | ^"VARMEM" | ^"VARPOI" | ^"SLEEPM" | ^"ARGGET" | ^"MEMDPV" | ^"MEMFRE" | ^"MEMALL" | ^"MEMWRT" | ^"LTRUE" | ^"LFALSE" | "rosy_universe" | "rosy_world" | "rosy_size" | "rosy_rank" | ^"AND" | ^"OR" | ^"POSITION" | ^"INCLUDE" | ^"SAVE" | ^"MODULE" }
+keyword_raw = { "rosy_universe" | ^"ENDPROCEDURE" | ^"ENDFUNCTION" | "rosy_world" | ^"PSLEAFLOC" | ^"PROCEDURE" | "rosy_size" | "rosy_rank" | ^"PSREMOVE" | ^"PSSCALED" | ^"PSBOUNDS" | ^"ENDWHILE" | ^"ENDPLOOP" | ^"VARIABLE" | ^"FUNCTION" | ^"POSITION" | ^"PSWRITE" | ^"RANSEED" | ^"PSSLICE" | ^"PSLISTS" | ^"PSBUILD" | ^"PSMSYNC" | ^"PSLSYNC" | ^"PSSIZES" | ^"COULSUM" | ^"ENDLOOP" | ^"CPOLVAL" | ^"INCLUDE" | ^"EXTERN" | ^"PSDOWN" | ^"PSLOAD" | ^"PSHALO" | ^"PSCOST" | ^"PSPREV" | ^"ENDFIT" | ^"ELSEIF" | ^"WRITEB" | ^"DANOTW" | ^"DAEPSM" | ^"DANORO" | ^"DANORS" | ^"DACLIW" | ^"DACQLC" | ^"EPSMIN" | ^"DAFSET" | ^"DAFILT" | ^"CDNFDS" | ^"CDNFDA" | ^"DACODE" | ^"LENGTH" | ^"INTPOL" | ^"SCRLEN" | ^"CPUSEC" | ^"SUBSTR" | ^"VELSET" | ^"VELGET" | ^"POLVAL" | ^"VEUNIT" | ^"VEZERO" | ^"PWTIME" | ^"IMUNIT" | ^"MBLOCK" | ^"LSLINE" | ^"WRITEM" | ^"OPENFB" | ^"CLOSEF" | ^"VARMEM" | ^"VARPOI" | ^"SLEEPM" | ^"ARGGET" | ^"MEMDPV" | ^"MEMFRE" | ^"MEMALL" | ^"MEMWRT" | ^"LFALSE" | ^"MODULE" | ^"PSGET" | ^"PSPUT" | ^"PSPOS" | ^"PSSUM" | ^"PSMAX" | ^"PSALL" | ^"ENDIF" | ^"BEGIN" | ^"WRITE" | ^"READS" | ^"READB" | ^"WHILE" | ^"DAINI" | ^"DAPRV" | ^"DAREV" | ^"DANOT" | ^"DAEPS" | ^"DATRN" | ^"DASCL" | ^"DASGN" | ^"DADER" | ^"DAINT" | ^"DAREA" | ^"DAPEW" | ^"DAPEE" | ^"DAPEA" | ^"DAPEP" | ^"DAEST" | ^"DAPLU" | ^"DADIU" | ^"DADMU" | ^"DAFLO" | ^"CDFLO" | ^"DAGMD" | ^"DANOW" | ^"DARAN" | ^"LTRIM" | ^"ISRT3" | ^"CMPLX" | ^"BREAK" | ^"VEDOT" | ^"STCRE" | ^"RECST" | ^"RERAN" | ^"PNPRO" | ^"PROOT" | ^"MTREE" | ^"READM" | ^"OPENF" | ^"BACKF" | ^"PLOOP" | ^"LTRUE" | ^"PSUP" | ^"ELSE" | ^"READ" | ^"CDF2" | ^"CDNF" | ^"SINH" | ^"COSH" | ^"ASIN" | ^"ACOS" | ^"ATAN" | ^"TANH" | ^"SQRT" | ^"VMAX" | ^"VMIN" | ^"NORM" | ^"CONS" | ^"NINT" | ^"TYPE" | ^"REAL" | ^"IMAG" | ^"TRIM" | ^"ISRT" | ^"CONJ" | ^"QUIT" | ^"LINV" | ^"LDET" | ^"RKCO" | ^"WERF" | ^"REWF" | ^"LOOP" | ^"SAVE" | ^"END" | ^"EXP" | ^"TAN" | ^"SIN" | ^"COS" | ^"SQR" | ^"ABS" | ^"INT" | ^"LST" | ^"LCM" | ^"LCD" | ^"LRE" | ^"LLO" | ^"LVE" | ^"LDA" | ^"LOG" | ^"LEV" | ^"ERF" | ^"FIT" | ^"AND" | ^"IF" | ^"OS" | ^"OR" }
 
 /// [ IF / ELSEIF / ELSE / ENDIF ]
 if_statement = { if_clause ~ elseif_clause* ~ else_clause? ~ endif }
@@ -256,12 +274,14 @@ endif = { ^"ENDIF" ~ semicolon }
   danot = { ^"DANOT" ~ arg ~ semicolon }
   daeps = { ^"DAEPS" ~ arg ~ semicolon }
   datrn  = { ^"DATRN"  ~ arg ~ arg ~ arg ~ arg ~ arg ~ arg ~ semicolon }
-  dascl  = { ^"DASCL"  ~ arg ~ arg ~ semicolon }
-  dasgn  = { ^"DASGN"  ~ arg ~ semicolon }
-  dader  = { ^"DADER"  ~ arg ~ arg ~ semicolon }
+  // DASCL, DASGN, DADER, DANORO, DANORS: COSY's argument list in a .fox
+  // file, Rosy's in a .rosy file; the AST builder checks the count.
+  dascl  = { ^"DASCL"  ~ arg+ ~ semicolon }
+  dasgn  = { ^"DASGN"  ~ arg+ ~ semicolon }
+  dader  = { ^"DADER"  ~ arg+ ~ semicolon }
   daint  = { ^"DAINT"  ~ arg ~ arg ~ arg? ~ semicolon }
-  danoro = { ^"DANORO" ~ arg ~ semicolon }
-  danors = { ^"DANORS" ~ arg ~ arg ~ semicolon }
+  danoro = { ^"DANORO" ~ arg+ ~ semicolon }
+  danors = { ^"DANORS" ~ arg+ ~ semicolon }
   daplu  = { ^"DAPLU"  ~ arg ~ arg ~ arg ~ arg ~ semicolon }
   dadiu  = { ^"DADIU"  ~ arg ~ arg ~ arg ~ semicolon }
   dadmu  = { ^"DADMU"  ~ arg ~ arg ~ arg ~ arg ~ semicolon }
@@ -404,16 +424,18 @@ term = _{
     variable_identifier |
     "(" ~ WHITESPACE* ~ expr ~ WHITESPACE* ~ ")" }
 
-// Unary negation (prefix minus). Binds to a single term so that `-A*B + C`
-// parses as `(-A)*B + C`, matching standard math precedence and COSY
-// semantics. Expr::from_rule transparently handles both `expr` pairs
-// (with into_inner-yielded primaries+infixes) and bare primary pairs
-// (neg_expr's operand) by routing both through a single PRATT_PARSER call
-// — see expressions/mod.rs.
-neg_expr = { "-" ~ term }
+// Unary minus. COSY reads it as the two tokens `-1 *`, so it has the
+// priority of `*`: `-X^2` is -(X^2), and in COSY syntax `X/-Y` is
+// `X/-1*Y` and `2^-2` is `2^-1*2` (Intel COSY 10.2). `neg_sign` (empty,
+// standing for the -1) and `neg_op` (the `*`) are spliced into the
+// operator sequence by Expr::from_rule; in Rosy syntax `neg_op` is a
+// prefix operator between `*` and `^` instead (see ast.rs).
+neg_expr = { neg_sign ~ neg_op ~ term }
+neg_sign = { &"-" }
+neg_op = { "-" }
 
-// Boolean literals
-boolean = { ^"TRUE" | ^"FALSE" }
+// Boolean literals. A whole word: `TRUEX` and `FALSEPOS` are names.
+boolean = @{ (^"TRUE" | ^"FALSE") ~ !(ASCII_ALPHANUMERIC | "_") }
 
 // NOT expression (prefix unary operator) - ROSY extension
 // `!` sits against its operand. `NOT` is a whole word, so
@@ -444,8 +466,10 @@ gte         = { ">=" }
 // match the char *after* the trailing space instead of the immediate next
 // char, which previously caused `TRUE AND TRUE` to fail to parse because
 // the lookahead saw the leading T of the right-hand TRUE and rejected it.
-and_op      = @{ ^"AND" ~ !(ASCII_ALPHANUMERIC | "_") }
-or_op       = @{ ^"OR"  ~ !(ASCII_ALPHANUMERIC | "_") }
+// Rosy syntax only: in COSY syntax AND/OR are names (`WRITE 6 P OR Q` is
+// three arguments in COSY).
+and_op      = @{ !in_cosy_syntax ~ ^"AND" ~ !(ASCII_ALPHANUMERIC | "_") }
+or_op       = @{ !in_cosy_syntax ~ ^"OR"  ~ !(ASCII_ALPHANUMERIC | "_") }
 
 variable_identifier = { variable_name ~ paren_group* ~ bracket_index* }
 paren_group = { "(" ~ WHITESPACE* ~ expr ~ (WHITESPACE* ~ "," ~ WHITESPACE* ~ expr)* ~ WHITESPACE* ~ ")" }

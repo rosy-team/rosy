@@ -1,0 +1,126 @@
+{
+  LDET / LINV decide "zero pivot" relative to the size of the matrix
+  entries, so a well-conditioned matrix keeps its determinant and inverse at
+  any scale. rosy-team/rosy#123 finding 35: Rosy used absolute thresholds
+  (LDET 1e-15, LINV 1e-12) and gave LDET 0 for s*M at s = 1e-16 and LINV
+  error 132 with an all-zero inverse at s = 1e-13.
+  Reference: Intel COSY 10.2 prints these values (probe fx_da_linv3.fox;
+  this file is that program less one line whose huge value Rosy prints in a
+  different layout, finding 16). Scales are powers
+  of 2 so every elimination step is exact and the hand values are exact:
+    M = s*[[4,7,2],[3,6,1],[2,5,3]], det = 9 s^3: s = 2^-50 gives
+    9*2^-150 = 6.305843089461677e-45, s = 2^-70 9*2^-210, s = 1 gives 9.
+    B = s*[[4,2,0],[2,2,0],[0,0,2]], inverse (1/s)*[[.5,-.5,0],[-.5,1,0],
+    [0,0,.5]]: at s = 2^-43 (pivots ~1e-13, under the old LINV threshold)
+    MI(1,1) = 2^42 = 4398046511104, MI(2,2) = 2^43; also s = 2^70 and
+    s = 2^-70, where MI*s (0.5, -0.5, 0.5) is printed because 2^69 would
+    print in a different layout (finding 16).
+    NEAR = [[1,1,0],[1,1+2^-40,0],[0,0,2]]: second pivot 2^-40 = 9.1e-13,
+    a real but small pivot; inverse (1,1) = (1+2^-40)/2^-40 = 2^40 + 1,
+    det = 2^-39 = 1.818989403545856e-12.
+  Singular: row 3 = row 1 + row 2 (rounding leaves a tiny pivot, which
+  must still count as zero), at s = 1 and s = 2^-50, and the zero matrix:
+  LDET 0, LINV 132. On error COSY hands back the unit matrix, printed here.
+  COSY's own LINV also says 132 for s*M at s = 1e-25 (an absolute
+  threshold of its own); Rosy inverts that correctly, which is not tested
+  here.
+  P15, P24: diag(1, 1e-15) and diag(1, 1e-24) have small pivots that no
+  cancellation produced; COSY inverts both: 1/1e-15 = 999999999999999.9,
+  det 1e-15; for 1e-24 the inverse and det are printed times 1e-24 and
+  1e24, rounded (1, 1).
+}
+BEGIN;
+VARIABLE M 1 3 3; VARIABLE MI 1 3 3; VARIABLE E 1; VARIABLE D 1; VARIABLE I 1; VARIABLE J 1;
+PROCEDURE SETM S;
+  M(1,1) := 4*S; M(1,2) := 7*S; M(1,3) := 2*S;
+  M(2,1) := 3*S; M(2,2) := 6*S; M(2,3) := 1*S;
+  M(3,1) := 2*S; M(3,2) := 5*S; M(3,3) := 3*S;
+ENDPROCEDURE;
+PROCEDURE SETB S;
+  M(1,1) := 4*S; M(1,2) := 2*S; M(1,3) := 0;
+  M(2,1) := 2*S; M(2,2) := 2*S; M(2,3) := 0;
+  M(3,1) := 0; M(3,2) := 0; M(3,3) := 2*S;
+ENDPROCEDURE;
+SETM 2^(-50); LDET M 3 3 D; WRITE 6 'D50' D;
+SETM 2^(-70); LDET M 3 3 D; WRITE 6 'D70' D;
+SETM 1; LDET M 3 3 D; WRITE 6 'D1' D;
+SETB 2^(-43); LINV M MI 3 3 E; WRITE 6 'B43' E MI(1,1) MI(1,2) MI(2,2) MI(3,3);
+SETB 2^(-70); LINV M MI 3 3 E; WRITE 6 'B70' E MI(1,1)*2^(-70) MI(2,1)*2^(-70) MI(3,3)*2^(-70);
+SETB 2^70; LINV M MI 3 3 E; WRITE 6 'BP70' E MI(1,1) MI(2,2);
+SETB 1; M(2,2) := 1 + 2^(-40); M(1,1) := 1; M(1,2) := 1; M(2,1) := 1;
+LINV M MI 3 3 E; WRITE 6 'NEAR' E MI(1,1) MI(1,2) MI(2,2);
+LDET M 3 3 D; WRITE 6 'DNEAR' D;
+SETM 1; M(3,1) := 7; M(3,2) := 13; M(3,3) := 3;
+LDET M 3 3 D; WRITE 6 'DSING' D;
+LINV M MI 3 3 E; WRITE 6 'ESING' E;
+LOOP I 1 3; LOOP J 1 3; WRITE 6 MI(I,J); ENDLOOP; ENDLOOP;
+SETM 2^(-50); M(3,1) := 7*2^(-50); M(3,2) := 13*2^(-50); M(3,3) := 3*2^(-50);
+LDET M 3 3 D; WRITE 6 'DSINGS' D;
+LINV M MI 3 3 E; WRITE 6 'ESINGS' E;
+LOOP I 1 3; LOOP J 1 3; M(I,J) := 0; ENDLOOP; ENDLOOP;
+LDET M 3 3 D; WRITE 6 'DZERO' D;
+LINV M MI 3 3 E; WRITE 6 'EZERO' E;
+SETB 1; M(1,1) := 1; M(2,2) := 1E-15; M(1,2) := 0; M(2,1) := 0;
+LINV M MI 2 3 E; LDET M 2 3 D; WRITE 6 'P15' E MI(2,2) D;
+M(2,2) := 1E-24;
+LINV M MI 2 3 E; LDET M 2 3 D; WRITE 6 'P24' E NINT(MI(2,2)*1E-24) NINT(D*1E24);
+END;
+
+======= expect
+D50
+ 0.6305843089461677E-044
+D70
+ 0.5469447021557644E-062
+D1
+  9.000000000000000
+B43
+  0.000000000000000
+  4398046511104.000
+ -4398046511104.000
+  8796093022208.000
+  4398046511104.000
+B70
+  0.000000000000000
+ 0.5000000000000000
+ -.5000000000000000
+ 0.5000000000000000
+BP70
+  0.000000000000000
+ 0.4235164736271502E-021
+ 0.8470329472543003E-021
+NEAR
+  0.000000000000000
+  1099511627777.000
+ -1099511627776.000
+  1099511627776.000
+DNEAR
+ 0.1818989403545856E-011
+DSING
+  0.000000000000000
+ESING
+  132.0000000000000
+  1.000000000000000
+  0.000000000000000
+  0.000000000000000
+  0.000000000000000
+  1.000000000000000
+  0.000000000000000
+  0.000000000000000
+  0.000000000000000
+  1.000000000000000
+DSINGS
+  0.000000000000000
+ESINGS
+  132.0000000000000
+DZERO
+  0.000000000000000
+EZERO
+  132.0000000000000
+P15
+  0.000000000000000
+  999999999999999.9
+ 0.1000000000000000E-014
+P24
+  0.000000000000000
+  1.000000000000000
+  1.000000000000000

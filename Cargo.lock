@@ -881,16 +881,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6b947ae49db0d222b1dbc6b113ce7248a3fc3a6ca21b696717bfc000ba4484d8"
 
 [[package]]
-name = "memory-stats"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c73f5c649995a115e1a0220b35e4df0a1294500477f97a91d0660fb5abeb574a"
-dependencies = [
- "libc",
- "windows-sys 0.52.0",
-]
-
-[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1229,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "rosy-cli"
-version = "1.16.1"
+version = "1.17.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1240,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "rosy-compiler"
-version = "1.16.1"
+version = "1.17.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1259,18 +1249,27 @@ dependencies = [
 
 [[package]]
 name = "rosy-lib"
-version = "1.16.1"
+version = "1.17.0"
 dependencies = [
  "anyhow",
  "bincode",
  "libc",
  "libm",
- "memory-stats",
  "mpi",
  "num-complex",
  "rand",
  "rustc-hash",
  "serial_test",
+]
+
+[[package]]
+name = "rosy-macros"
+version = "1.17.0"
+dependencies = [
+ "proc-macro2",
+ "rosy-compiler",
+ "rosy-lib",
+ "syn 2.0.117",
 ]
 
 [[package]]

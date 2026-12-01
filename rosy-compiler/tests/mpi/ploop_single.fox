@@ -1,0 +1,14 @@
+{ ENDPLOOP into a procedure argument that holds a single value, in one PLOOP group
+  (rosy-team/rosy#123 finding 43). COSY 10.2 leaves the value alone on every rank:
+  the group's root keeps 17, the others 7. }
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE X 1; VARIABLE IR 1;
+    PROCEDURE GATHERS S; VARIABLE KK 1; VARIABLE R 1;
+        PLOOP KK 1 1; PROOT R; S := S+5+R*10; ENDPLOOP S; ENDPROCEDURE;
+    X := 2; GATHERS X;
+    PROOT IR;
+    WRITE 6 'SCAL root '&ST(IR)&' X '&ST(X);
+ENDPROCEDURE;
+RUN;
+END;

@@ -44,6 +44,15 @@ pub fn rosy_ldet(
     // Copy the relevant submatrix into a working buffer
     let mut a: Vec<Vec<f64>> = (0..n).map(|i| matrix[i][..n].to_vec()).collect();
 
+    // `mag[i][j]` bounds the size of the numbers that went into a[i][j];
+    // a pivot that is a rounding-level remainder of them counts as zero
+    // (see pivot_is_zero). No absolute threshold: a matrix at any scale
+    // keeps its determinant.
+    let mut mag: Vec<Vec<f64>> = a
+        .iter()
+        .map(|r| r.iter().map(|x| x.abs()).collect())
+        .collect();
+
     let mut det = 1.0f64;
     let mut sign = 1.0f64;
 
@@ -62,11 +71,12 @@ pub fn rosy_ldet(
         // Swap rows if necessary
         if max_row != col {
             a.swap(col, max_row);
+            mag.swap(col, max_row);
             sign = -sign;
         }
 
         let pivot = a[col][col];
-        if pivot.abs() < 1e-15 {
+        if pivot_is_zero(pivot, mag[col][col], n) {
             // Singular matrix — determinant is zero
             return Ok(0.0);
         }
@@ -79,9 +89,20 @@ pub fn rosy_ldet(
             for c in col..n {
                 let v = a[col][c];
                 a[row][c] -= factor * v;
+                mag[row][c] = mag[row][c].max(factor.abs() * mag[col][c]);
             }
         }
     }
 
     Ok(det * sign)
+}
+
+/// LDET/LINV: a pivot is zero when it is what is left after cancelling
+/// numbers of size `mag`, to within the rounding of `n` elimination steps
+/// (`4 n f64::EPSILON mag`). Dependent rows leave such a remainder (row
+/// 3 = row 1 + row 2 gives about 2 EPSILON times its operands), while a
+/// small pivot that no cancellation produced, like the 1e-15 of
+/// diag(1, 1e-15), is kept (COSY 10.2 inverts that too).
+pub(crate) fn pivot_is_zero(pivot: f64, mag: f64, n: usize) -> bool {
+    pivot.abs() <= 4.0 * n as f64 * f64::EPSILON * mag
 }

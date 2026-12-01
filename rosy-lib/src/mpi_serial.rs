@@ -18,25 +18,26 @@ impl RosyMPIContext {
         Ok(Self { size: 1, rank: 0 })
     }
 
-    pub fn ploop_enter(&mut self, _num_groups: RE, _line: u32) {}
+    /// `PLOOP I start end` on one process: only `PLOOP I 1 1` is allowed,
+    /// as in COSY's MPI build. Returns the index, 1.
+    pub fn ploop_enter(&mut self, start: RE, end: RE, _line: u32) -> Result<RE> {
+        ensure!(
+            start == 1.0,
+            "PLOOP index must start from 1 (got {start}), as in COSY"
+        );
+        ensure!(
+            end == 1.0,
+            "PLOOP end {end} is out of the allowed range: the 1 process of the enclosing \
+             group must split evenly into {end} group(s)"
+        );
+        Ok(1.0)
+    }
 
     pub fn ploop_exit(&mut self) {}
 
     /// COSY `PROOT`. One process is always the root.
     pub fn proot(&self) -> RE {
         1.0
-    }
-
-    pub fn get_group_num(&self, num_groups: &mut RE) -> Result<RE> {
-        let num_groups = *num_groups as i32;
-        ensure!(
-            num_groups != 0 && self.size % num_groups == 0,
-            "Total number of processes ({}) must be divisible by the number of groups ({})!",
-            self.size,
-            num_groups
-        );
-        let processes_per_group = self.size / num_groups;
-        Ok((self.rank / processes_per_group) as RE)
     }
 
     pub fn sync_extent(&self, len: usize) -> Result<usize> {
@@ -55,6 +56,16 @@ impl RosyMPIContext {
     pub fn coordinate_rows<T>(
         &self,
         _rows: &mut Vec<Vec<T>>,
+        _communication_standard: u8,
+        _num_groups: &mut RE,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// ENDPLOOP of an untyped variable on one process: nothing to exchange.
+    pub fn coordinate_any(
+        &self,
+        _value: &mut crate::RosyValue,
         _communication_standard: u8,
         _num_groups: &mut RE,
     ) -> Result<()> {

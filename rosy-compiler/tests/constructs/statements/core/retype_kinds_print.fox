@@ -1,0 +1,58 @@
+BEGIN;
+{ A cell assigned a real and a DA (or a vector) prints as the kind it
+  holds at that moment (rosy-team/rosy#123 finding 14), here without
+  TYPE: Y is a real again after a DA, Z a real before its DA, V and W a
+  real after a vector, Q a real after a DA. Controls: S and A(I) take a
+  real start value and then a DA, are never printed directly, and must
+  still compute as series (CONS of the derivative is 18).
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c2), line for line (trailing blanks aside). }
+VARIABLE N 1; VARIABLE Y 100; VARIABLE Z 100; VARIABLE V 100; VARIABLE W 100; VARIABLE Q 100;
+VARIABLE S 100; VARIABLE A 100 3; VARIABLE I 1;
+DAINI 3 1 0 N;
+Y := 6; Y := DA(1); Y := 7; WRITE 6 Y; WRITE 6 Y+1;
+Z := 2; WRITE 6 Z; Z := Z + DA(1); WRITE 6 CONS(Z);
+V := 5; V := 1&2&3; V := 4; WRITE 6 V; WRITE 6 V+1;
+W := 1&2; W := 9; WRITE 6 W;
+Q := DA(1); Q := 2; WRITE 6 Q;
+S := 3; S := S*DA(1) + S; WRITE 6 CONS(S) CONS((S*S)%1);
+LOOP I 1 3; A(I) := I; A(I) := A(I) + DA(1)*I; ENDLOOP;
+WRITE 6 CONS(A(1)+A(2)+A(3)) CONS((A(3)*A(3))%1);
+END;
+
+======= expect
+ 7.000000000000000
+  8.000000000000000
+  2.000000000000000
+  2.000000000000000
+  4.000000000000000
+  5.000000000000000
+  9.000000000000000
+  2.000000000000000
+  3.000000000000000
+  18.00000000000000
+  6.000000000000000
+  18.00000000000000
+
+======= fox
+BEGIN;
+{ A cell assigned a real and a DA (or a vector) prints as the kind it
+  holds at that moment (rosy-team/rosy#123 finding 14), here without
+  TYPE: Y is a real again after a DA, Z a real before its DA, V and W a
+  real after a vector, Q a real after a DA. Controls: S and A(I) take a
+  real start value and then a DA, are never printed directly, and must
+  still compute as series (CONS of the derivative is 18).
+  Expected values are Intel COSY 10.2's output for this program (probe
+  fx_typing_c2), line for line (trailing blanks aside). }
+VARIABLE N 1; VARIABLE Y 100; VARIABLE Z 100; VARIABLE V 100; VARIABLE W 100; VARIABLE Q 100;
+VARIABLE S 100; VARIABLE A 100 3; VARIABLE I 1;
+DAINI 3 1 0 N;
+Y := 6; Y := DA(1); Y := 7; WRITE 6 Y; WRITE 6 Y+1;
+Z := 2; WRITE 6 Z; Z := Z + DA(1); WRITE 6 CONS(Z);
+V := 5; V := 1&2&3; V := 4; WRITE 6 V; WRITE 6 V+1;
+W := 1&2; W := 9; WRITE 6 W;
+Q := DA(1); Q := 2; WRITE 6 Q;
+S := 3; S := S*DA(1) + S; WRITE 6 CONS(S) CONS((S*S)%1);
+LOOP I 1 3; A(I) := I; A(I) := A(I) + DA(1)*I; ENDLOOP;
+WRITE 6 CONS(A(1)+A(2)+A(3)) CONS((A(3)*A(3))%1);
+END;

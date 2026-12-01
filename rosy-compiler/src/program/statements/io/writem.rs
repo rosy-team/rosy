@@ -11,11 +11,14 @@
 //! ## Arguments (COSY spec: c v c v v v)
 //!
 //! 1. `input_var`  — any type — the variable being serialized (input, `c`)
-//! 2. `var_info`   — VE — receives `[type_code, length, version]` (output, `v`)
+//! 2. `var_info`   — VE — receives `[type_code, n, 201309]` (output, `v`)
 //! 3. `length`     — RE — allocation hint (input, `c`)
-//! 4. `dp_array`   — VE — receives double-precision payload (output, `v`)
-//! 5. `int_array`  — VE — receives integer metadata (output, `v`)
-//! 6. `da_params`  — VE — receives DA parameters (output, `v`)
+//! 4. `dp_array`   — array — elements 1..n receive the numbers (output, `v`)
+//! 5. `int_array`  — array — elements 1..n receive integer data (output, `v`)
+//! 6. `da_params`  — receives `[order, nv]` for DA/CD, RE 0 otherwise (output, `v`)
+//!
+//! The layout is COSY's for RE, ST, LO, CM and VE (see
+//! `rosy_lib::core::mem_serial`); DA and CD use Rosy's own.
 //!
 //! WRITEM followed by READM round-trips correctly.
 
@@ -24,12 +27,17 @@ use std::collections::BTreeSet;
 
 use crate::{
     ast::*,
-    program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
+    program::{
+        expressions::{Expr, core::variable_identifier::VariableIdentifier},
+        statements::SourceLocation,
+    },
+    resolve::{ExprRecipe, ResolutionRule, ScopeContext, TypeResolver},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        ValueKind, add_context_to_all,
+        add_context_to_all,
     },
 };
+use rosy_lib::RosyType;
 
 /// AST node for `WRITEM input var_info length dp_array int_array da_params;`.
 #[derive(Debug)]
@@ -198,41 +206,15 @@ impl Transpile for WritemStatement {
             return Err(errors);
         }
 
-        // Build lvalue assignments for the four output variables
-        fn make_lvalue(ser: &str, value_kind: ValueKind, rhs: &str) -> String {
-            if value_kind == ValueKind::Owned {
-                format!("{ser} = {rhs}")
-            } else if let Some(bare) = ser.strip_prefix('&') {
-                format!("{bare} = {rhs}")
-            } else {
-                format!("*{ser} = {rhs}")
-            }
-        }
-
-        let var_info_assign = make_lvalue(
-            &var_info_output.serialization,
-            var_info_output.value_kind,
-            "_writem_var_info",
-        );
-        let dp_assign = make_lvalue(&dp_output.serialization, dp_output.value_kind, "_writem_dp");
-        let int_assign = make_lvalue(
-            &int_output.serialization,
-            int_output.value_kind,
-            "_writem_int",
-        );
-        let da_assign = make_lvalue(&da_output.serialization, da_output.value_kind, "_writem_da");
-
-        let input_ref = input_output.as_ref();
-
+        // VI and DPAR take whole values, DP and IN get their first n
+        // elements set (COSY's layout; see rosy_lib::core::mem_serial).
         let serialization = format!(
-            "{{ \
-                let (_writem_var_info, _writem_dp, _writem_int, _writem_da) = \
-                    rosy_lib::core::mem_serial::RosyWritem::writem({input_ref}); \
-                {var_info_assign}; \
-                {dp_assign}; \
-                {int_assign}; \
-                {da_assign}; \
-            }}",
+            "rosy_lib::core::mem_serial::writem_store({}, {}, {}, {}, {})?;",
+            input_output.as_ref(),
+            var_info_output.as_mut_ref(),
+            dp_output.as_mut_ref(),
+            int_output.as_mut_ref(),
+            da_output.as_mut_ref(),
         );
 
         Ok(TranspilationOutput {
@@ -243,4 +225,110 @@ impl Transpile for WritemStatement {
     }
 }
 
-impl TranspileableStatement for WritemStatement {}
+/// VI and DPAR (and READM's output) receive whatever type the value has:
+/// in COSY syntax they are ANY cells, like other COSY output cells; in Rosy
+/// syntax an undeclared-type cell gets `fallback`.
+pub(crate) fn wire_mem_cell(
+    name: &str,
+    fallback: Option<RosyType>,
+    resolver: &mut TypeResolver,
+    ctx: &mut ScopeContext,
+    stmt: &str,
+) {
+    let Some(slot) = ctx.variables.get(name).cloned() else {
+        return;
+    };
+    let Some(node) = resolver.nodes.get_mut(&slot) else {
+        return;
+    };
+    if matches!(node.rule, ResolutionRule::Explicit(_)) {
+        return;
+    }
+    if crate::syntax_config::is_cosy_syntax() {
+        node.rule = ResolutionRule::InferredFrom {
+            recipe: ExprRecipe::Literal(RosyType::ANY()),
+            reason: format!("{stmt} output (COSY cell)"),
+        };
+        node.resolved = Some(RosyType::ANY());
+        node.depends_on.clear();
+    } else if let Some(t) = fallback
+        && matches!(node.rule, ResolutionRule::Unresolved)
+    {
+        node.rule = ResolutionRule::InferredFrom {
+            recipe: ExprRecipe::Literal(t),
+            reason: format!("{stmt} output"),
+        };
+    }
+}
+
+impl TranspileableStatement for WritemStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut TypeResolver,
+        ctx: &mut ScopeContext,
+        _source_location: SourceLocation,
+    ) -> Option<Result<()>> {
+        if let Err(e) = resolver.discover_expr_function_calls(&self.input_expr, ctx) {
+            return Some(Err(
+                e.context("...while discovering function calls in WRITEM")
+            ));
+        }
+        if self.var_info.paren_groups.is_empty() && self.var_info.bracket_indices.is_empty() {
+            wire_mem_cell(
+                &self.var_info.name,
+                Some(RosyType::VE()),
+                resolver,
+                ctx,
+                "WRITEM",
+            );
+        }
+        if self.da_params.paren_groups.is_empty() && self.da_params.bracket_indices.is_empty() {
+            wire_mem_cell(&self.da_params.name, None, resolver, ctx, "WRITEM");
+        }
+        Some(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::api::{TranspileOptions, transpile_source};
+
+    /// rosy-team/rosy#123 finding 23: only a whole variable named as VI,
+    /// DPAR or READM's destination becomes an ANY cell; an array element
+    /// there leaves the array's own type alone (a RE array stays
+    /// `Vec<f64>`).
+    #[test]
+    fn element_outputs_keep_the_array_type() {
+        // Procedure locals: there COSY arrays of reals are typed `Vec<f64>`.
+        let src = "PROCEDURE RUN;\n\
+                   VARIABLE X 1; VARIABLE Y 1 3; VARIABLE P 1 2; VARIABLE C 1 2;\n\
+                   VARIABLE VI 10; VARIABLE DP 1 20; VARIABLE IN 1 20; VARIABLE DPAR 10;\n\
+                   X := 2.5; Y(1) := 9; P(2) := 1; C(1) := 1;\n\
+                   WRITEM X VI 20 DP IN DPAR;\n\
+                   WRITEM X C(2) 20 DP IN P(1);\n\
+                   READM Y(3) VI 20 DP IN DPAR;\n\
+                   ENDPROCEDURE;\nRUN;\n";
+        let body = transpile_source(
+            src,
+            None,
+            TranspileOptions {
+                cosy_syntax: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .body;
+        for array in ["Y", "P", "C"] {
+            assert!(
+                body.contains(&format!("mut {array}: Vec<f64>")),
+                "{array} should stay a RE array:\n{body}"
+            );
+        }
+        for cell in ["VI", "DPAR"] {
+            assert!(
+                body.contains(&format!("mut {cell}: RosyValue")),
+                "{cell} should be an ANY cell:\n{body}"
+            );
+        }
+    }
+}

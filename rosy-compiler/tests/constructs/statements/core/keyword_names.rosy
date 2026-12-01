@@ -1,0 +1,31 @@
+{ Rosy syntax: variables spelled like Rust keywords or prelude variants
+  (rosy-team/rosy#123 finding 52), also as procedure arguments, and TRUE
+  and FALSE literals in any case next to names that start with them.
+  Expected by hand: fn + Some = 1 + 2 = 3; in P, self = 3 and
+  match = 3*2 = 6; TRUEX = 4; true, False, TRUE print TRUE, FALSE, TRUE. }
+BEGIN;
+    VARIABLE (RE) fn;
+    VARIABLE (RE) Some;
+    VARIABLE (RE) TRUEX;
+    PROCEDURE P self match;
+        match := self*2;
+        WRITE 6 'P' self match;
+    ENDPROCEDURE;
+    fn := 1; Some := 2; TRUEX := 4;
+    WRITE 6 fn+Some;
+    P fn+Some fn;
+    WRITE 6 'after P' fn TRUEX;
+    WRITE 6 true False TRUE;
+END;
+
+======= expect
+ 3.000000000000000
+P
+  3.000000000000000
+  6.000000000000000
+after P
+  6.000000000000000
+  4.000000000000000
+ TRUE
+ FALSE
+ TRUE

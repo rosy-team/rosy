@@ -37,22 +37,22 @@ impl RosyNORM for DA {
     }
 }
 
-/// NORM for CD - max coefficient abs
+/// NORM for CD: same as ABS (manual A.3), the larger of the max norms of
+/// the real and imaginary parts.
 impl RosyNORM for CD {
     type Output = RE;
     fn rosy_norm(&self) -> anyhow::Result<Self::Output> {
-        use crate::taylor::DACoefficient;
-        Ok(self
-            .coeffs_iter()
-            .into_iter()
-            .map(|(_, c)| c.abs())
-            .fold(0.0f64, f64::max))
+        Ok(super::abs::cd_max_norm(self))
     }
 }
 
 impl RosyNORM for crate::RosyValue {
     type Output = RE;
     fn rosy_norm(&self) -> anyhow::Result<Self::Output> {
-        self.clone().expect_ve()?.rosy_norm()
+        match self {
+            crate::RosyValue::DA(d) => d.rosy_norm(),
+            crate::RosyValue::CD(c) => c.rosy_norm(),
+            _ => self.clone().expect_ve()?.rosy_norm(),
+        }
     }
 }

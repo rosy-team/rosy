@@ -206,6 +206,50 @@ mod tests {
         );
     }
 
+    /// Transpiles a Rosy-syntax program; the errors joined on failure.
+    fn transpile_rosy(src: &str) -> Result<String, String> {
+        use crate::ast;
+        use crate::program::{IncludeTracker, Program, syntax_config};
+        use crate::resolve::TypeResolver;
+        use crate::transpile::{TranspilationInputContext, Transpile};
+        use std::path::Path;
+        syntax_config::with_path(Some(Path::new("t.rosy")), || {
+            let program = ast::parse_source(src).unwrap().next().expect("program");
+            let mut ast = Program::from_rule_with_includes(
+                program,
+                Some(Path::new("t.rosy")),
+                &mut IncludeTracker::default(),
+            )
+            .unwrap()
+            .expect("ast");
+            TypeResolver::resolve(&mut ast).expect("resolve");
+            ast.transpile(&mut TranspilationInputContext::default())
+                .map(|out| out.serialization)
+                .map_err(|errs| format!("{errs:?}"))
+        })
+    }
+
+    /// The ENDPLOOP variable's type decides the gather: a vector is a 1-D
+    /// gather, an untyped cell is gathered by its run-time rank, a typed
+    /// single value is refused (rosy-team/rosy#123 finding 43).
+    #[test]
+    fn endploop_variable_kinds() {
+        let ve = transpile_rosy(
+            "BEGIN;\n VARIABLE (RE) I;\n VARIABLE (VE) V;\n V := 1&2;\n PLOOP I 1 1;\n V := V&I;\n ENDPLOOP V;\nEND;\n",
+        )
+        .unwrap();
+        assert!(ve.contains("rosy_mpi_context.coordinate(&mut V,"), "{ve}");
+
+        let re = transpile_rosy(
+            "BEGIN;\n VARIABLE (RE) I;\n VARIABLE (RE) X;\n PLOOP I 1 1;\n X := I;\n ENDPLOOP X;\nEND;\n",
+        )
+        .unwrap_err();
+        assert!(
+            re.contains("Output variable 'X' for a PLOOP must be an array type, found '(RE)'"),
+            "{re}"
+        );
+    }
+
     #[test]
     fn fox_ploop_gather_is_one_call_per_array() {
         use crate::ast;
@@ -355,7 +399,7 @@ impl Transpile for PLoopStatement {
         }
 
         // Serialize the start and end expressions
-        let _start_output = match self.start.transpile(context) {
+        let start_output = match self.start.transpile(context) {
             Ok(output) => output,
             Err(vec_err) => {
                 for e in vec_err {
@@ -367,7 +411,7 @@ impl Transpile for PLoopStatement {
                 return Err(errors);
             }
         };
-        requested_variables.extend(_start_output.requested_variables.iter().cloned());
+        requested_variables.extend(start_output.requested_variables.iter().cloned());
         let end_output = match self.end.transpile(context) {
             Ok(output) => output,
             Err(vec_err) => {
@@ -383,12 +427,12 @@ impl Transpile for PLoopStatement {
         requested_variables.extend(end_output.requested_variables.iter().cloned());
 
         let iterator_declaration_serialization = {
-            requested_variables.insert("rosy_mpi_context".to_string());
+            requested_variables.insert(crate::transpile::MPI_CONTEXT_KEY.to_string());
             // COSY writes the iteration index into the named variable and
             // leaves it there. A fresh `let` would shadow that binding, so
             // the body would see the index while the real variable stayed 0.
             let bind = context.rust_ident(&self.iterator);
-            let value = "rosy_mpi_context.get_group_num(&mut __ploop_end)? + 1.0f64";
+            let value = "__ploop_index";
             let set = if let Some(existing) = context.variables.get(&self.iterator) {
                 let rhs = if existing.data.r#type.is_any() {
                     format!("RosyValue::from({value})")
@@ -404,12 +448,15 @@ impl Transpile for PLoopStatement {
             } else {
                 format!("let mut {bind} = {value};")
             };
-            // `ploop_enter` records the nesting that PROOT reads.
+            // `ploop_enter` checks the bounds as COSY does, splits the
+            // enclosing group, records the nesting PROOT and ENDPLOOP read,
+            // and returns this rank's index.
             format!(
-                "let mut __ploop_end: f64 = {};\n\t{}\n\trosy_mpi_context.ploop_enter(__ploop_end, {}u32);",
+                "let __ploop_start: f64 = {};\n\tlet mut __ploop_end: f64 = {};\n\tlet __ploop_index: f64 = rosy_mpi_context.ploop_enter(__ploop_start, __ploop_end, {}u32)?;\n\t{}",
+                start_output.as_re(&start_type),
                 end_output.as_re(&end_type),
-                set,
                 self.line,
+                set,
             )
         };
         // Each listed name is gathered on its own. An empty list is a bare
@@ -422,7 +469,11 @@ impl Transpile for PLoopStatement {
         let mut coordination_parts = Vec::new();
         for output in &self.outputs {
             let output_type = output.type_of(context).map_err(|e| vec![e])?;
-            if output_type.dimensions < 1 && output_type != RosyType::VE() {
+            // An untyped variable (every formal argument of a COSY procedure,
+            // and every variable on the dynamic path) holds its array, if
+            // any, in one cell: its rank is known only at run time.
+            let untyped = output_type.is_any() && output_type.dimensions == 0;
+            if output_type.dimensions < 1 && output_type != RosyType::VE() && !untyped {
                 return Err(vec![anyhow!(
                     "Output variable '{}' for a PLOOP must be an array type, found '{}'",
                     output.name,
@@ -444,6 +495,16 @@ impl Transpile for PLoopStatement {
                     return Err(errors);
                 }
             };
+            if untyped {
+                let star = match context.variables.get(&output.name).map(|v| &v.scope) {
+                    Some(VariableScope::Arg | VariableScope::Higher) => "*",
+                    _ => "",
+                };
+                coordination_parts.push(format!(
+                    "rosy_mpi_context.coordinate_any(&mut {star}{output_serialization}, {commut}u8, &mut __ploop_end)?;",
+                ));
+                continue;
+            }
             let rank = if output_type == RosyType::VE() {
                 1
             } else {

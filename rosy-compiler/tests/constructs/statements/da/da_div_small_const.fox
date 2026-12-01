@@ -1,0 +1,74 @@
+{
+  A DA or CD divided by a constant at or below DAEPS (a follow-up to
+  rosy-team/rosy#123, found by fix/dacop). COSY stops only on an exact
+  zero divisor (DADRE: CKON.EQ.0; CDDCM: |re|+|im| = 0); under DAEPS
+  1E-10, X = 3 + x divided by 1E-12, 1E-10 (exactly at DAEPS), -1E-11,
+  1E-300, a cell into an array element, a procedure argument, and as a
+  CD by real and complex constants all divide. X/2 is the control. Rosy
+  stopped with "Division by zero" for every divisor at or below DAEPS.
+  The zero divisors (0, -0, CM(0&0)) are in runtime_errors.rs.
+  Expected: Intel COSY 10.2 running this program (probe fx_conv_div2.fox),
+  line for line.
+}
+BEGIN; VARIABLE NM 1; VARIABLE X 100; VARIABLE Y 100; VARIABLE C 100; VARIABLE A 100 2; VARIABLE D 1;
+PROCEDURE DV Z S; Y := Z/S; WRITE 6 'arg' Y; ENDPROCEDURE;
+DAINI 2 1 0 NM;
+DAEPS 1E-10;
+X := 3+DA(1);
+Y := X/2; WRITE 6 'X/2' Y;
+Y := X/1E-12; WRITE 6 'X/1E-12' Y;
+Y := X/1E-10; WRITE 6 'X/1E-10' Y;
+Y := X/(-1E-11); WRITE 6 'X/-1E-11' Y;
+Y := X/1E-300; WRITE 6 'X/1E-300' Y;
+D := 1E-13; A(2) := X/D; WRITE 6 'A(2)' A(2);
+DV X 5E-11;
+C := X/CM(1E-11&0); WRITE 6 'X/CM' C|0 C|1;
+C := X*CM(0&1); C := C/1E-11; WRITE 6 'C/1E-11' C|0 C|1;
+C := X*CM(0&1); C := C/CM(0&1E-11); WRITE 6 'C/CM' C|0 C|1;
+END;
+
+======= expect
+X/2
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.500000000000000       0   0
+     2  0.5000000000000000       1   1
+     ---------------------------------
+X/1E-12
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3000000000000.000       0   0
+     2   1000000000000.000       1   1
+     ---------------------------------
+X/1E-10
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   30000000000.00000       0   0
+     2   10000000000.00000       1   1
+     ---------------------------------
+X/-1E-11
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  -300000000000.0000       0   0
+     2  -100000000000.0000       1   1
+     ---------------------------------
+X/1E-300
+     I  COEFFICIENT            ORDER EXPONENTS
+     1  0.3000000000000000+301   0   0
+     2  0.9999999999999999+300   1   1
+     ---------------------------------
+A(2)
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   30000000000000.00       0   0
+     2   10000000000000.00       1   1
+     ---------------------------------
+arg
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   60000000000.00000       0   0
+     2   20000000000.00000       1   1
+     ---------------------------------
+X/CM
+ ( 0.300000000E+012,  0.00000000     )
+ ( 0.100000000E+012,  0.00000000     )
+C/1E-11
+ (  0.00000000     , 0.300000000E+012)
+ (  0.00000000     , 0.100000000E+012)
+C/CM
+ ( 0.300000000E+012,  0.00000000     )
+ ( 0.100000000E+012,  0.00000000     )

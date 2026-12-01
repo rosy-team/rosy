@@ -81,7 +81,9 @@ impl Transpile for DafiltStatement {
         let result_ref = result_output.as_mut_ref();
 
         let serialization = format!(
-            "rosy_lib::core::da_ops::rosy_dafilt({}, {result_ref})?;",
+            // The input is copied out first, so `DAFILT G G` (input and
+            // result the same variable, as COSY allows) borrows cleanly.
+            "{{ let __dafilt_in = rosy_lib::rosy_da_input({}); rosy_lib::core::da_ops::rosy_dafilt(&__dafilt_in, {result_ref})?; }}",
             input_output.as_ref(),
         );
 
@@ -93,4 +95,16 @@ impl Transpile for DafiltStatement {
     }
 }
 
-impl TranspileableStatement for DafiltStatement {}
+impl TranspileableStatement for DafiltStatement {
+    // The output cell holds a DA (an ANY cell in COSY syntax), so an
+    // untyped destination is not left a real that silently drops it.
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::resolve::TypeResolver,
+        ctx: &mut crate::resolve::ScopeContext,
+        _source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        super::wire_da_result_cell(&self.result, resolver, ctx, "DAFILT");
+        Some(Ok(()))
+    }
+}

@@ -1,0 +1,31 @@
+{
+  A .fox cell written only by RECST holds a string, one written only by
+  VEUNIT a vector (a follow-up to rosy-team/rosy#123, found by an earlier
+  fix agent). Rosy typed such a cell RE and the generated code didn't
+  compile (`VARIABLE T 80; RECST 3.5 '(F5.1)' T; WRITE 6 T;`). Checks a
+  global, a string whose length shows its leading blanks, a destination
+  through an untyped procedure argument, and two VEUNIT results (one with
+  zero entries); TYPE shows each kind (2 string, 5 vector).
+  Expected: Intel COSY 10.2 running this program (probe fx_conv_out.fox),
+  line for line.
+}
+BEGIN; VARIABLE T 80; VARIABLE U 80; VARIABLE V 100; VARIABLE W 100; VARIABLE Z 100;
+PROCEDURE PR X Y; RECST X '(F6.2)' Y; ENDPROCEDURE;
+RECST 3.5 '(F5.1)' T; WRITE 6 T TYPE(T);
+RECST -2 '(I4)' U; WRITE 6 '['&U&']' LENGTH(U);
+PR 7.125 Z; WRITE 6 Z TYPE(Z);
+VEUNIT 3&4 V; WRITE 6 V TYPE(V);
+VEUNIT 0&2&0 W; WRITE 6 W TYPE(W);
+END;
+
+======= expect
+  3.5
+  2.000000000000000     
+[  -2]
+  4.000000000000000     
+  7.12
+  2.000000000000000     
+  0.6000000      0.8000000       
+  5.000000000000000     
+   0.000000       1.000000       0.000000       
+  5.000000000000000     

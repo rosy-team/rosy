@@ -1,0 +1,88 @@
+{ An array element as the output argument of an intrinsic procedure
+  (rosy-team/rosy#123 finding 61). COSY passes an element to a procedure
+  as a copy: STCRE, VELGET, RECST, SUBSTR, VELSET, VEDOT, VEUNIT, LTRUE and
+  LFALSE writing into Z(2), Z(I), Z(I+1), Z(2*I), the first and last
+  elements Z(1) and Z(4), the 2-D elements M(2,3) and M(I,J), the string
+  elements S(1), S(I), S(J-1) and the vector elements U(1), U(I), U(2)
+  leave every element as it was. Each procedure is first run on a plain
+  variable (the control), which must receive the value. Rosy did not
+  compile such a call (it generated `rosy_get(...) = ...`, E0070).
+  Expected values: Intel COSY 10.2 on Metis running this program,
+  the same output line for line (up to trailing blanks). }
+BEGIN;
+VARIABLE Z 1 4; VARIABLE M 1 2 3; VARIABLE S 80 3; VARIABLE V 10; VARIABLE U 10 2;
+VARIABLE W 1; VARIABLE LW 1; VARIABLE T 80; VARIABLE I 1; VARIABLE J 1; VARIABLE X 10;
+I := 2; J := 3; X := 0&0&0;
+Z(1) := 11; Z(2) := 12; Z(3) := 13; Z(4) := 14;
+M(1,1) := 1; M(2,3) := 23; M(1,3) := 13;
+S(1) := 'AB'; S(2) := 'CD'; S(3) := 'EF';
+V := 1&2&3; U(1) := 4&5&6; U(2) := 7&8&9;
+STCRE '5' W; WRITE 6 'stcre scalar' W;
+STCRE '5' Z(2); STCRE '7' Z(I); STCRE '9' Z(I+1); STCRE '8' Z(4);
+WRITE 6 'stcre elems' Z(1) Z(2) Z(3) Z(4);
+VELGET V 3 W; WRITE 6 'velget scalar' W;
+VELGET V 3 Z(1); VELGET V 2 Z(2*I); VELGET V 1 M(2,3); VELGET V 1 M(I,J);
+WRITE 6 'velget elems' Z(1) Z(4) M(2,3) M(1,1) M(1,3);
+RECST 3.5 '(F5.1)' T; WRITE 6 'recst scalar' T;
+RECST 3.5 '(F5.1)' S(1); RECST 4.5 '(F5.1)' S(I);
+WRITE 6 'recst elems' S(1) S(2) S(3);
+SUBSTR 'HELLO' 2 3 T; WRITE 6 'substr scalar' T;
+SUBSTR 'HELLO' 2 3 S(3); SUBSTR 'HELLO' 1 1 S(J-1);
+WRITE 6 'substr elems' S(1) S(2) S(3);
+VELSET V 2 20; WRITE 6 'velset scalar' V;
+VELSET U(1) 2 50; VELSET U(I) 3 60;
+WRITE 6 'velset elems' U(1) U(2);
+VEDOT V V W; WRITE 6 'vedot scalar' W;
+VEDOT V V Z(3); WRITE 6 'vedot elem' Z(3);
+VEUNIT V X; WRITE 6 'veunit scalar' X;
+VEUNIT V U(2); WRITE 6 'veunit elem' U(2);
+LTRUE LW; WRITE 6 'ltrue scalar' LW;
+LTRUE Z(1); LFALSE Z(2); WRITE 6 'ltrue elems' Z(1) Z(2);
+END;
+
+======= expect
+stcre scalar
+  5.000000000000000
+stcre elems
+  11.00000000000000
+  12.00000000000000
+  13.00000000000000
+  14.00000000000000
+velget scalar
+  3.000000000000000
+velget elems
+  11.00000000000000
+  14.00000000000000
+  23.00000000000000
+  1.000000000000000
+  13.00000000000000
+recst scalar
+  3.5
+recst elems
+AB
+CD
+EF
+substr scalar
+EL
+substr elems
+AB
+CD
+EF
+velset scalar
+   1.000000       20.00000       3.000000
+velset elems
+   4.000000       5.000000       6.000000
+   7.000000       8.000000       9.000000
+vedot scalar
+  410.0000000000000
+vedot elem
+  13.00000000000000
+veunit scalar
+  0.4938648E-001 0.9877296      0.1481594
+veunit elem
+   7.000000       8.000000       9.000000
+ltrue scalar
+ TRUE
+ltrue elems
+  11.00000000000000
+  12.00000000000000

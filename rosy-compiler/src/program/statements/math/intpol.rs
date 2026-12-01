@@ -1,7 +1,8 @@
 //! # INTPOL Statement
 //!
-//! Computes the coefficients of the unique degree-n polynomial P(x) satisfying
-//! P(1) = 1 and P^(i)(1) = 0 for i = 1, ..., n.
+//! Fills an array with the coefficients of COSY's interpolating polynomial of
+//! order n: the odd polynomial of degree 2n+1 with P(1) = 1 and
+//! P^(i)(1) = 0 for i = 1, ..., n (so it rises smoothly from -1 to 1).
 //!
 //! ## Syntax
 //!
@@ -11,11 +12,11 @@
 //!
 //! | Arg | Role                                              |
 //! |-----|---------------------------------------------------|
-//! | v   | coefficient array (VE, output), size n+1          |
-//! | c   | order n (RE, used as integer)                     |
+//! | v   | coefficient array (output), at least 2n+2 entries |
+//! | c   | order n (RE, truncated to an integer, 1..10)      |
 //!
-//! The unique degree-n polynomial satisfying all n+1 conditions at x=1 is P(x) = 1.
-//! Thus the coefficient array is [1, 0, 0, ..., 0] (n+1 elements).
+//! v(i) is the coefficient of x^(i-1). The derivation and the exact formula
+//! are in `rosy_lib::core::intpol`.
 //!
 //! ## Example
 //! ```text
@@ -23,7 +24,6 @@
 //! ```
 
 use anyhow::{Context, Error, Result, ensure};
-use rosy_lib::RosyType;
 use std::collections::BTreeSet;
 
 use crate::{
@@ -31,7 +31,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableStatement,
-        VariableScope, add_context_to_all,
+        add_context_to_all,
     },
 };
 
@@ -97,44 +97,13 @@ impl Transpile for IntpolStatement {
         })?;
         requested_variables.extend(n_out.requested_variables.iter().cloned());
 
-        let dereference = match context
-            .variables
-            .get(&self.coeff_var.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.coeff_var.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.coeff_var.name.clone());
-                "*"
-            }
-        };
-
-        // P(x) = 1 uniquely satisfies P(1)=1, P'(1)=0, ..., P^(n)(1)=0 for a degree-n polynomial.
-        // Grow the vec to n+1 elements if smaller (VARIABLE (VE) starts empty), then write in-place.
-        // Parens around `({deref}{dest})` are essential when scope is Arg/Higher: bare
-        // `*PN.len()` parses as `*(PN.len())` (deref a usize), not `(*PN).len()`.
-        let dest_ty = context
-            .variables
-            .get(&self.coeff_var.name)
-            .map(|v| v.data.r#type)
-            .unwrap_or_else(RosyType::VE);
-        let (z, o) = if dest_ty.is_any() {
-            ("RosyValue::RE(0.0)", "RosyValue::RE(1.0)")
-        } else {
-            ("0.0_f64", "1.0_f64")
-        };
+        // The polynomial and COSY's bound and length checks are in
+        // rosy_lib::core::intpol. Parens around `({dest})` matter when
+        // scope is Arg/Higher.
         let serialization = format!(
-            "{{ let __intpol_n = rosy_as_usize(&({n})); if ({deref}{dest}).len() < __intpol_n + 1 {{ ({deref}{dest}).resize(__intpol_n + 1, {z}); }} for __i in 0..(__intpol_n + 1) {{ ({deref}{dest})[__i] = {z}; }} if !({deref}{dest}).is_empty() {{ ({deref}{dest})[0] = {o}; }} }}",
+            "rosy_lib::core::intpol::rosy_intpol(&mut ({dest}), rosy_as_f64(&({n})))?;",
             n = n_out.as_value(),
-            deref = dereference,
-            dest = coeff_out.serialization,
+            dest = coeff_out.as_place(),
         );
 
         Ok(TranspilationOutput {

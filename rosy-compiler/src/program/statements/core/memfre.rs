@@ -1,8 +1,10 @@
 //! # MEMFRE Statement
 //!
-//! Returns the total amount of COSY memory that is currently still available.
-//! In Rosy (Rust), there is no COSY memory pool — Rust's allocator manages memory
-//! automatically, so this always returns `f64::MAX` to indicate effectively unlimited memory.
+//! In COSY, the number of free words in its memory pool. Rosy has no COSY
+//! memory pool, so MEMFRE always gives `isize::MAX` (9.2E18): a program's
+//! "is there room?" test passes, and the number can't pass for a reading.
+//! The first MEMALL or MEMFRE prints a one-time warning to stderr
+//! (rosy-team/rosy#123 finding 25; `rosy_lib::core::memory`).
 //!
 //! ## Syntax
 //!
@@ -60,28 +62,18 @@ impl Transpile for MemfreStatement {
         })?;
         requested_variables.extend(output.requested_variables.clone());
 
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
         // Approximate "available budget" as isize::MAX minus current physical usage.
-        // Falls back to f64::MAX if the platform does not support the query.
-        let serialization = format!("{}{} = rosy_memfre();", dereference, output.serialization);
+        // Always isize::MAX: Rosy has no COSY memory pool.
+        // An ANY destination (an untyped cell or an element of an ANY array)
+        // takes a RosyValue.
+        let rhs = if crate::transpile::TranspileableExpr::type_of(&self.identifier, context)
+            .is_ok_and(|t| t.is_any())
+        {
+            "RosyValue::from(rosy_memfre())"
+        } else {
+            "rosy_memfre()"
+        };
+        let serialization = format!("{} = {rhs};", output.as_place());
 
         Ok(TranspilationOutput {
             serialization,

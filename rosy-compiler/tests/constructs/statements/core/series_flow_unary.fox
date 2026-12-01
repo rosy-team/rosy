@@ -1,0 +1,34 @@
+{
+  A series reaches a cell through a unary intrinsic: Y holds the real 0,
+  then SIN(P) of a cell P that turned from a real into a DA (P%(-1) of the
+  real 2 is 2x1). Type inference must let SIN and EXP carry the series
+  (Y and E are DAs), while ABS gives a real (rosy-team/rosy#123 finding
+  30, review: with every intrinsic treated as real-valued, Y stayed a real
+  and printed 0).
+  Reference: Intel COSY 10.2 prints exactly this (probe fx_da_sflow.fox;
+  this file is that program). By hand at order 3: SIN(2x) = 2x - 8x^3/6,
+  EXP(x) = 1 + x + x^2/2 + x^3/6, ABS(2x) = 2 (max norm).
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE P 100; VARIABLE Y 100; VARIABLE Q 100; VARIABLE E 100; VARIABLE A 1;
+DAINI 3 1 0 NM;
+P := 2; P := P%(-1); Y := 0; Y := SIN(P); WRITE 6 'SIN' Y;
+Q := 1; Q := Q%(-1); E := 0; E := EXP(Q); WRITE 6 'EXP' E;
+A := 0; A := ABS(P); WRITE 6 'ABS' A;
+END;
+
+======= expect
+SIN
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   2.000000000000000       1   1
+     2  -1.333333333333333       3   3
+     ---------------------------------
+EXP
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0
+     2   1.000000000000000       1   1
+     3  0.5000000000000000       2   2
+     4  0.1666666666666667       3   3
+     ---------------------------------
+ABS
+  2.000000000000000

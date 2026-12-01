@@ -21,7 +21,7 @@ use crate::{
     program::expressions::{Expr, core::variable_identifier::VariableIdentifier},
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, VariableScope, add_context_to_all,
+        TranspileableStatement, add_context_to_all,
     },
 };
 
@@ -71,8 +71,9 @@ impl Transpile for ReadStatement {
         // Serialize the identifier
         let serialized_variable_identifier = match self.identifier.transpile(context) {
             Ok(output) => {
+                let place = output.as_place();
                 requested_variables.extend(output.requested_variables);
-                output.serialization
+                place
             }
             Err(vec_err) => {
                 for err in vec_err {
@@ -117,32 +118,20 @@ impl Transpile for ReadStatement {
         })?;
         requested_variables.extend(unit_output.requested_variables.iter().cloned());
 
-        // Arg and Higher bindings are `&mut T`. A local is the value itself.
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .map(|v| v.scope.clone())
-        {
-            Some(VariableScope::Arg) => "*".to_string(),
-            Some(VariableScope::Higher) => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*".to_string()
-            }
-            _ => String::new(),
-        };
-
         // Runtime dispatch on unit value
         let serialization = format!(
             "{{ let __rosy_unit = ({}).round() as i64; \
             if __rosy_unit == 5 {{ \
-                {deref}{dest} = rosy_lib::intrinsics::from_st::from_stdin::<{typ}>().context(\"Failed to READ into {name}\")?; \
+                {dest} = rosy_lib::intrinsics::from_st::from_stdin::<{typ}>().context(\"Failed to READ into {name}\")?; \
             }} else {{ \
-                let __rosy_read_str = rosy_lib::core::file_io::rosy_read_from_unit(__rosy_unit as u64)?; \
-                {deref}{dest} = <{typ} as rosy_lib::intrinsics::from_st::RosyFromST>::rosy_from_st(__rosy_read_str)\
-                    .context(\"Failed to parse value from file unit into {name}\")?; \
+                {dest} = match rosy_lib::core::file_io::rosy_read_record_from_unit(__rosy_unit as u64)? {{ \
+                    Some(__rosy_read_str) => <{typ} as rosy_lib::intrinsics::from_st::RosyFromST>::rosy_from_st(__rosy_read_str)\
+                        .context(\"Failed to parse value from file unit into {name}\")?, \
+                    None => <{typ} as rosy_lib::intrinsics::from_st::RosyFromST>::rosy_at_end_of_file()\
+                        .context(\"Failed to READ into {name}\")?, \
+                }}; \
             }} }}",
             unit_output.as_value(),
-            deref = dereference,
             dest = serialized_variable_identifier,
             typ = serialized_variable_type,
             name = self.identifier.name,
@@ -159,4 +148,21 @@ impl Transpile for ReadStatement {
     }
 }
 
-impl TranspileableStatement for ReadStatement {}
+impl TranspileableStatement for ReadStatement {
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::compiler::resolve::TypeResolver,
+        ctx: &mut crate::compiler::resolve::ScopeContext,
+        source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        resolver.note_dest_store(
+            &self.identifier.name,
+            self.identifier.num_index_dimensions(),
+            rosy_lib::RosyType::ANY(),
+            "READ dest: a real or a string, by the text (COSY cell)",
+            ctx,
+            source_location,
+        );
+        Some(Ok(()))
+    }
+}

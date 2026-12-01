@@ -31,6 +31,9 @@ impl RosyPOSITION for crate::RosyValue {
         self.clone()
             .expect_st()
             .map(|s| s.rosy_position(needle))
-            .unwrap_or(0.0)
+            .unwrap_or_else(|_| {
+                crate::strict::lossy(|| "POSITION of a non-string read as 0".into());
+                0.0
+            })
     }
 }

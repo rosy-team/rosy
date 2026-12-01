@@ -33,7 +33,8 @@ impl FromRule for bool {
             "Expected boolean rule, got {:?}",
             pair.as_rule()
         );
-        let b = match pair.as_str() {
+        // The grammar matches TRUE/FALSE in any case.
+        let b = match pair.as_str().to_ascii_uppercase().as_str() {
             "TRUE" => true,
             "FALSE" => false,
             _ => bail!("Unexpected boolean value: {}", pair.as_str()),
@@ -63,6 +64,7 @@ impl Transpile for bool {
             serialization: format!("{}", self),
             requested_variables: BTreeSet::new(),
             value_kind: ValueKind::Owned,
+            element: None,
         })
     }
 }

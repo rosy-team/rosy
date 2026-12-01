@@ -21,7 +21,7 @@ use crate::{
     program::expressions::core::variable_identifier::VariableIdentifier,
     transpile::{
         TranspilationInputContext, TranspilationOutput, Transpile, TranspileableExpr,
-        TranspileableStatement, VariableScope,
+        TranspileableStatement,
     },
 };
 
@@ -68,7 +68,7 @@ impl Transpile for CpusecStatement {
         let serialized_identifier = match self.identifier.transpile(context) {
             Ok(output) => {
                 requested_variables.extend(output.requested_variables.clone());
-                output.serialization
+                output.as_place()
             }
             Err(vec_err) => {
                 for err in vec_err {
@@ -85,26 +85,6 @@ impl Transpile for CpusecStatement {
             return Err(errors);
         }
 
-        // Determine deref prefix based on variable scope
-        let dereference = match context
-            .variables
-            .get(&self.identifier.name)
-            .ok_or_else(|| {
-                vec![anyhow::anyhow!(
-                    "Variable '{}' is not defined in this scope!",
-                    self.identifier.name
-                )]
-            })?
-            .scope
-        {
-            VariableScope::Local => "",
-            VariableScope::Arg => "*",
-            VariableScope::Higher => {
-                requested_variables.insert(self.identifier.name.clone());
-                "*"
-            }
-        };
-
         // rosy_cpu_time() returns POSIX clock() / CLOCKS_PER_SEC — CPU time, not wall time.
         // PWTIME uses start.elapsed() for wall-clock time.
         // An untyped fox cell is ANY, so the real has to be boxed.
@@ -115,7 +95,7 @@ impl Transpile for CpusecStatement {
                 return Err(vec![e]);
             }
         };
-        let serialization = format!("{dereference}{serialized_identifier} = {rhs};");
+        let serialization = format!("{serialized_identifier} = {rhs};");
 
         Ok(TranspilationOutput {
             serialization,

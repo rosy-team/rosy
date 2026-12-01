@@ -1,0 +1,69 @@
+{
+  DA procedures from a COSY-syntax program: untyped cells, the input also
+  used as the output (DAFILT G G, DADIU 1 G G, DADMU 1 2 G G, DAINT 2 G G,
+  DATRN G A C 1 1 G), and DAFSET 0. rosy-team/rosy#123 findings 36 and 52:
+  these produced Rust that did not compile (no AsDaDst for the cell types,
+  concrete Vec<DA> signatures, E0502 for the aliased calls, DAFSET 0 a
+  type error).
+  Reference: Intel COSY 10.2 prints exactly this (probe fx_da_cells.fox;
+  this file is that program). By hand: the
+  template 1 + x1 keeps 1 and x1 of 1 + x1 + x1x2; (x1 + 2x1x2)/x1 =
+  1 + 2x2, times x2 = x2 + 2x2^2; int x1^2 dx2 = x1^2 x2; x1 -> 2x1 + 1 in
+  2 + x1 gives 3 + 2x1; DAEST G 2 1 of 3x1x2 - x2 sums |3| + |-1| = 4
+  over the terms linear in x2.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE G 200; VARIABLE H 200; VARIABLE T 200; VARIABLE A 1 2; VARIABLE C 1 2;
+VARIABLE E 1;
+DAINI 3 2 0 NM;
+G := 1 + DA(1) + DA(1)*DA(2);
+T := 1 + DA(1);
+DAFSET T;
+DAFILT G H; WRITE 6 'FILT' H;
+DAFILT G G; WRITE 6 'FILTSAME' G;
+DAFSET 0;
+G := DA(1) + 2*DA(1)*DA(2);
+DADIU 1 G G; WRITE 6 'DIUSAME' G;
+G := DA(1) + 2*DA(1)*DA(2);
+DADMU 1 2 G G; WRITE 6 'DMUSAME' G;
+G := DA(1)*DA(1);
+DAINT 2 G G; WRITE 6 'INTSAME' G;
+A(1) := 2; A(2) := 1; C(1) := 1; C(2) := 0;
+G := 2 + DA(1);
+DATRN G A C 1 1 G; WRITE 6 'TRNSAME' G;
+G := 3*DA(1)*DA(2) - DA(2);
+DAEST G 2 1 E; WRITE 6 'EST' E;
+END;
+
+======= expect
+FILT
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   1.000000000000000       1   1 0
+     -----------------------------------
+FILTSAME
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   1.000000000000000       1   1 0
+     -----------------------------------
+DIUSAME
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0
+     2   2.000000000000000       1   0 1
+     -----------------------------------
+DMUSAME
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       1   0 1
+     2   2.000000000000000       2   0 2
+     -----------------------------------
+INTSAME
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       3   2 1
+     -----------------------------------
+TRNSAME
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   3.000000000000000       0   0 0
+     2   2.000000000000000       1   1 0
+     -----------------------------------
+EST
+  4.000000000000000

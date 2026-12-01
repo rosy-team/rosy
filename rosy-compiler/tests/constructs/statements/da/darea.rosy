@@ -1,3 +1,10 @@
+{
+  DAPRV then DAREA of A = 3 + x1; the value read back is printed
+  (rosy-team/rosy#123 finding 33, review). DAREA reads the layout WRITE
+  produces; Intel COSY 10.2 reads nothing from DAPRV's layout and gives the
+  zero DA (probe fx_da_w_darea.fox, the fox section below), and so does
+  Rosy. The WRITE round trip is in darea_write_format.fox.
+}
 BEGIN;
     DAINI 3 2 0 0;
     VARIABLE (DA 1) A;
@@ -9,10 +16,13 @@ BEGIN;
     OPENF 21 'test_darea_tmp.dat' 'OLD';
     DAREA 21 B 2;
     CLOSEF 21;
+    WRITE 6 B(1);
     WRITE 6 'darea ok';
 END;
 
 ======= expect
+     ALL COMPONENTS ZERO
+     -------------------
 darea ok
 
 ======= fox
@@ -29,6 +39,7 @@ PROCEDURE RUN;
     OPENF 21 'test_darea_tmp.dat' 'OLD';
     DAREA 21 B 2;
     CLOSEF 21;
+    WRITE 6 B;
     WRITE 6 'darea ok';
 ENDPROCEDURE;
 RUN;

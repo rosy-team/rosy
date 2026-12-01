@@ -1,0 +1,23 @@
+{ Rosy syntax: a declared array named like an intrinsic shadows it
+  (rosy-team/rosy#123 finding 46), only where it is visible. Expected by
+  hand: inside P, SIN(2) is the element 21 and SIN(2)+TYPE(1) = 21 + 5 =
+  26; outside P, SIN(0) = 0 and TYPE(2) = 1 (RE's type code). }
+BEGIN;
+    PROCEDURE P;
+        VARIABLE (RE 3) SIN;
+        VARIABLE (RE 3) TYPE;
+        SIN(2) := 21;
+        TYPE(1) := 5;
+        WRITE 6 'P' SIN(2) SIN(2)+TYPE(1);
+    ENDPROCEDURE;
+    P;
+    WRITE 6 'top' SIN(0) TYPE(2);
+END;
+
+======= expect
+P
+  21.00000000000000
+  26.00000000000000
+top
+  0.000000000000000
+  1.000000000000000

@@ -79,7 +79,7 @@ impl Transpile for DaranStatement {
         let da_ref = da_var_output.as_mut_ref();
 
         let serialization = format!(
-            "rosy_lib::core::da_ops::rosy_daran({da_ref}, {} as f64)?;",
+            "rosy_lib::core::da_ops::rosy_daran({da_ref}, rosy_as_f64(&({})))?;",
             sparsity_output.as_value()
         );
 
@@ -91,4 +91,16 @@ impl Transpile for DaranStatement {
     }
 }
 
-impl TranspileableStatement for DaranStatement {}
+impl TranspileableStatement for DaranStatement {
+    // The output cell holds a DA (an ANY cell in COSY syntax), so an
+    // untyped destination is not left a real that silently drops it.
+    fn wire_inference_edges(
+        &self,
+        resolver: &mut crate::resolve::TypeResolver,
+        ctx: &mut crate::resolve::ScopeContext,
+        _source_location: crate::program::statements::SourceLocation,
+    ) -> Option<Result<()>> {
+        super::wire_da_result_cell(&self.da_var, resolver, ctx, "DARAN");
+        Some(Ok(()))
+    }
+}
