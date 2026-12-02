@@ -8,7 +8,7 @@ repository = "https://github.com/rosy-team/rosy"
 
 [grammars.rosy]
 repository = "https://github.com/rosy-team/rosy-tree-sitter"
-rev = "79f4d524f5b379a0bfacfa123f8bd671c17f82fc"
+rev = "57c023cd6b5cbbfd3f024fcd741c0515ce5f638d"
 
 [language_servers.rosy-lsp]
 name = "Rosy LSP"
