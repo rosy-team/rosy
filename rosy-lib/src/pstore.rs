@@ -21,10 +21,21 @@ use crate::fmmtree::{
     Bounds, FINEST_LEVEL, Leaf, box_centre, box_number, key_range, morton_key, neighbours,
 };
 
-/// Values carried per particle: x y z px py pz f n e. `e` is the program's
-/// own per-particle tag (PHAD keeps each particle's lattice element there);
-/// the store moves it with the particle and never reads it.
-pub const FIELDS: usize = 9;
+/// Values the program passes per particle: x y z px py pz f n e. `e` is the
+/// program's own per-particle tag (PHAD keeps each particle's lattice element
+/// there); the store moves it with the particle and never reads it.
+pub const USER_FIELDS: usize = 9;
+/// Values stored per particle: the program's nine, then the three
+/// coordinates the current tree was built from (from [`TREE`]), then a flag
+/// (at [`GIVEN`]) that is 1 while those coordinates were handed in by
+/// `PSTREESET` for the next build instead of computed from the position.
+pub const FIELDS: usize = 13;
+/// Position in a particle's record of its tree coordinates: the position
+/// boosted into the rest frame (PHAD's `SC_A`), before scaling to the unit
+/// cube. Kept, so `PSTREEALL` can return them after the positions change.
+pub const TREE: usize = 9;
+/// Position in a particle's record of the `PSTREESET` flag.
+pub const GIVEN: usize = 12;
 /// Fields `PSPUT` writes back: positions, momenta and `e`.
 const PUT_FIELDS: [usize; 7] = [0, 1, 2, 3, 4, 5, 8];
 /// Keys offered per rank, on average, when the ranges are chosen. A rank
@@ -147,6 +158,12 @@ pub struct ParticleStore {
     directory: HashMap<u64, u64>,
 }
 
+/// A particle's tree coordinates, from its record.
+#[inline]
+fn tree_of(d: &[f64; FIELDS]) -> [f64; 3] {
+    [d[TREE], d[TREE + 1], d[TREE + 2]]
+}
+
 /// One rank's share of the passes. A box belongs to the rank whose key
 /// range holds the box's first key. Lists are sorted and indexed by level.
 #[derive(Debug, Default)]
@@ -215,9 +232,17 @@ impl ParticleStore {
     /// Recompute keys from the current positions, move every particle to
     /// the rank that owns its key, and rebuild the leaves.
     ///
-    /// Keys are taken from positions boosted into `frame` (PHAD's `SC_A`).
-    /// `q` is the most particles allowed around one leaf.
+    /// Keys are taken from positions boosted into `frame` (PHAD's `SC_A`),
+    /// except for particles whose tree coordinates were handed in with
+    /// `PSTREESET`, which are used as given. `q` is the most particles
+    /// allowed around one leaf.
     pub fn rebuild(&mut self, world: &SimpleCommunicator, q: usize, frame: Frame) -> Result<()> {
+        for d in &mut self.data {
+            if d[GIVEN] == 0.0 {
+                let t = frame.boost(d[0], d[1], d[2]);
+                d[TREE..TREE + 3].copy_from_slice(&t);
+            }
+        }
         let ranks = world.size() as usize;
         // Remember each particle's neighbourhood under the old tree.
         for leaf in &self.leaves {
@@ -234,11 +259,11 @@ impl ParticleStore {
         }
         self.far_id.clear();
         self.far_data.clear();
-        let bounds = self.global_bounds(world, frame)?;
+        let bounds = self.global_bounds(world)?;
         self.bounds = Some(bounds);
         self.frame = frame;
         for (key, d) in self.key.iter_mut().zip(&self.data) {
-            *key = morton_key(bounds.scale(frame.boost(d[0], d[1], d[2])));
+            *key = morton_key(bounds.scale(tree_of(d)));
         }
 
         self.splitters = self.sample_splitters(world)?;
@@ -1071,11 +1096,11 @@ impl ParticleStore {
         )
     }
 
-    fn global_bounds(&self, world: &SimpleCommunicator, frame: Frame) -> Result<Bounds> {
+    fn global_bounds(&self, world: &SimpleCommunicator) -> Result<Bounds> {
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         for d in &self.data {
-            let p = frame.boost(d[0], d[1], d[2]);
+            let p = tree_of(d);
             for a in 0..3 {
                 lo[a] = lo[a].min(p[a]);
                 hi[a] = hi[a].max(p[a]);
@@ -1689,6 +1714,10 @@ pub const PS_INTRINSICS: &[(&str, usize)] = &[
     ("PSSLICE", 11),
     ("PSWRITE", 3),
     ("PSREMOVE", 6),
+    ("PSTREEALL", 4),
+    ("PSTREESET", 4),
+    ("PSSUMSEQ", 3),
+    ("PSFMMPROCS", 3),
 ];
 
 /// The parts of `PSBUILD` timed separately in the stats report.
@@ -1785,6 +1814,23 @@ impl crate::mpi::RosyMPIContext {
     ///   `PSBUILD` before using the tree again (a first build: earlier
     ///   neighbour lists start empty, as PHAD's restarted force cycle
     ///   expects). When nothing was removed nothing changes.
+    /// - `PSTREEALL bx by bz count`: every particle's tree coordinates from
+    ///   the last `PSBUILD` (its position boosted into the rest frame,
+    ///   before scaling), in number order on the first rank, nothing
+    ///   elsewhere. They stay those of the build after `PSPUT` changes the
+    ///   positions.
+    /// - `PSTREESET bx by bz count`: tree coordinates for the first `count`
+    ///   particles this rank holds, in `PSGET` order. The next `PSBUILD`
+    ///   builds from them as given, instead of boosting those positions,
+    ///   and then forgets them.
+    /// - `PSSUMSEQ values count total`: the sum of one value per owned
+    ///   particle in particle-number order, from +0, exactly as a
+    ///   one-process loop adds, on every rank. Each rank adds one run of
+    ///   numbers onto the total passed on by the rank before.
+    /// - `PSFMMPROCS nprocs balance procs`: for each owned leaf, in
+    ///   `PSLISTS` order, the process (from 1) `fmmcpp` would deal it to
+    ///   among `nprocs`, with its load balancing if `balance` > 0. See
+    ///   [`fmmcpp_deal`].
     /// - `PSWRITE unit lines count`: the first `count` strings of every
     ///   rank's `lines`, lower ranks first, written as lines to file `unit`
     ///   by the first rank (only it needs the file open), in one write.
@@ -1810,9 +1856,9 @@ impl crate::mpi::RosyMPIContext {
         let world = &self.world;
         match name {
             "PSLOAD" => {
-                let count = args[FIELDS].ps_scalar()? as usize;
+                let count = args[USER_FIELDS].ps_scalar()? as usize;
                 let columns: Vec<Vec<f64>> =
-                    args[..FIELDS].iter().map(|a| a.ps_values()).collect::<Result<_>>()?;
+                    args[..USER_FIELDS].iter().map(|a| a.ps_values()).collect::<Result<_>>()?;
                 let short = columns.iter().any(|c| c.len() < count);
                 let counts = gather_all(world, &[if short { u64::MAX } else { count as u64 }])?;
                 ensure!(
@@ -1856,6 +1902,10 @@ impl crate::mpi::RosyMPIContext {
                 }
                 store.fetch_previous(world)?;
                 lap(3);
+                // Coordinates handed in by PSTREESET serve one build only.
+                for d in &mut store.data {
+                    d[GIVEN] = 0.0;
+                }
                 store.call_seconds.resize(PS_INTRINSICS.len() + BUILD_PARTS.len(), 0.0);
                 for (slot, part) in store.call_seconds[PS_INTRINSICS.len()..].iter_mut().zip(parts) {
                     *slot += part;
@@ -1874,12 +1924,12 @@ impl crate::mpi::RosyMPIContext {
             }
             "PSGET" => {
                 let all = || store.data.iter().chain(&store.halo_data).chain(&store.far_data);
-                for (field, arg) in args[..FIELDS].iter_mut().enumerate() {
+                for (field, arg) in args[..USER_FIELDS].iter_mut().enumerate() {
                     arg.ps_set_values(all().map(|d| d[field]).collect())?;
                 }
                 let ids = store.id.iter().chain(&store.halo_id).chain(&store.far_id);
-                args[FIELDS].ps_set_values(ids.map(|&id| (id + 1) as f64).collect())?;
-                args[FIELDS + 1].ps_set_scalar(store.len() as f64)?;
+                args[USER_FIELDS].ps_set_values(ids.map(|&id| (id + 1) as f64).collect())?;
+                args[USER_FIELDS + 1].ps_set_scalar(store.len() as f64)?;
             }
             "PSLISTS" => {
                 let (mut own, mut own_start) = (Vec::new(), vec![1.0]);
@@ -1917,12 +1967,9 @@ impl crate::mpi::RosyMPIContext {
             }
             "PSSCALED" => {
                 let bounds = store.bounds.ok_or_else(|| anyhow::anyhow!("PSSCALED before PSBUILD"))?;
-                let frame = store.frame;
                 let all = || store.data.iter().chain(&store.halo_data).chain(&store.far_data);
                 for (axis, arg) in args.iter_mut().enumerate() {
-                    arg.ps_set_values(
-                        all().map(|d| bounds.scale(frame.boost(d[0], d[1], d[2]))[axis]).collect(),
-                    )?;
+                    arg.ps_set_values(all().map(|d| bounds.scale(tree_of(d))[axis]).collect())?;
                 }
             }
             "PSSIZES" => {
@@ -2032,10 +2079,10 @@ impl crate::mpi::RosyMPIContext {
                 let values: Vec<f64> = exchange(world, &values)?.into_iter().flatten().collect();
                 let mut order: Vec<usize> = (0..ids.len()).collect();
                 order.sort_unstable_by_key(|&i| ids[i]);
-                for (field, arg) in args[..FIELDS].iter_mut().enumerate() {
+                for (field, arg) in args[..USER_FIELDS].iter_mut().enumerate() {
                     arg.ps_set_values(order.iter().map(|&i| values[FIELDS * i + field]).collect())?;
                 }
-                args[FIELDS].ps_set_scalar(ids.len() as f64)?;
+                args[USER_FIELDS].ps_set_scalar(ids.len() as f64)?;
             }
             "PSSLICE" => {
                 let ranks = world.size() as usize;
@@ -2061,11 +2108,11 @@ impl crate::mpi::RosyMPIContext {
                     ids.len(),
                     starts[me + 1] - starts[me]
                 );
-                for (field, arg) in args[..FIELDS].iter_mut().enumerate() {
+                for (field, arg) in args[..USER_FIELDS].iter_mut().enumerate() {
                     arg.ps_set_values(order.iter().map(|&i| values[FIELDS * i + field]).collect())?;
                 }
-                args[FIELDS].ps_set_scalar((starts[me] + 1) as f64)?;
-                args[FIELDS + 1].ps_set_scalar(ids.len() as f64)?;
+                args[USER_FIELDS].ps_set_scalar((starts[me] + 1) as f64)?;
+                args[USER_FIELDS + 1].ps_set_scalar(ids.len() as f64)?;
             }
             "PSREMOVE" => {
                 let n = store.len();
@@ -2144,6 +2191,122 @@ impl crate::mpi::RosyMPIContext {
                     crate::core::file_io::rosy_write_bytes_to_unit(unit as u64, &all)?;
                 }
             }
+            "PSTREEALL" => {
+                ensure!(store.bounds.is_some(), "PSTREEALL needs a tree: call PSBUILD first");
+                let ranks = world.size() as usize;
+                let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+                let mut values: Vec<Vec<f64>> = vec![Vec::new(); ranks];
+                ids[0] = store.id.clone();
+                values[0] = store.data.iter().flat_map(tree_of).collect();
+                let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
+                let values: Vec<f64> = exchange(world, &values)?.into_iter().flatten().collect();
+                let mut order: Vec<usize> = (0..ids.len()).collect();
+                order.sort_unstable_by_key(|&i| ids[i]);
+                for (axis, arg) in args[..3].iter_mut().enumerate() {
+                    arg.ps_set_values(order.iter().map(|&i| values[3 * i + axis]).collect())?;
+                }
+                args[3].ps_set_scalar(ids.len() as f64)?;
+            }
+            "PSTREESET" => {
+                let count = args[3].ps_scalar()?;
+                ensure!(count >= 0.0 && count.fract() == 0.0, "PSTREESET: count must be a whole number, not {count}");
+                let count = count as usize;
+                ensure!(
+                    count <= store.len(),
+                    "PSTREESET: {count} coordinates for the {} particles this rank holds",
+                    store.len()
+                );
+                let columns: Vec<Vec<f64>> = args[..3].iter().map(|a| a.ps_values()).collect::<Result<_>>()?;
+                ensure!(columns.iter().all(|c| c.len() >= count), "PSTREESET: an array is shorter than the count");
+                for (i, d) in store.data.iter_mut().take(count).enumerate() {
+                    for axis in 0..3 {
+                        d[TREE + axis] = columns[axis][i];
+                    }
+                    d[GIVEN] = 1.0;
+                }
+            }
+            "PSSUMSEQ" => {
+                let count = args[1].ps_scalar()? as usize;
+                let values = args[0].ps_values()?;
+                ensure!(count == store.len(), "PSSUMSEQ sums one value per owned particle");
+                ensure!(values.len() >= count, "PSSUMSEQ: array is shorter than the count");
+                // Each rank takes one run of particle numbers, as PSSLICE
+                // splits them, and adds it in order onto the total of the
+                // runs before it, which arrives from the rank before.
+                let ranks = world.size() as usize;
+                let me = world.rank() as usize;
+                let total = store.loaded;
+                let starts: Vec<u64> =
+                    (0..=ranks).map(|r| (total as u128 * r as u128 / ranks as u128) as u64).collect();
+                let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+                let mut terms: Vec<Vec<f64>> = vec![Vec::new(); ranks];
+                for (slot, &id) in store.id.iter().enumerate() {
+                    let to = starts.partition_point(|&s| s <= id) - 1;
+                    ids[to].push(id);
+                    terms[to].push(values[slot]);
+                }
+                let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
+                let terms: Vec<f64> = exchange(world, &terms)?.into_iter().flatten().collect();
+                ensure!(
+                    ids.len() as u64 == starts[me + 1] - starts[me],
+                    "PSSUMSEQ: {} values arrived for a run of {}",
+                    ids.len(),
+                    starts[me + 1] - starts[me]
+                );
+                let mut order: Vec<usize> = (0..ids.len()).collect();
+                order.sort_unstable_by_key(|&i| ids[i]);
+                let mut sum = 0.0f64;
+                if me > 0 {
+                    world.process_at_rank(me as i32 - 1).receive_into(&mut sum);
+                }
+                for &i in &order {
+                    sum += terms[i];
+                }
+                if me + 1 < ranks {
+                    world.process_at_rank(me as i32 + 1).send(&sum);
+                }
+                world.process_at_rank(ranks as i32 - 1).broadcast_into(&mut sum);
+                args[2].ps_set_scalar(sum)?;
+            }
+            "PSFMMPROCS" => {
+                let nprocs = args[0].ps_scalar()?;
+                ensure!(nprocs >= 1.0 && nprocs.fract() == 0.0, "PSFMMPROCS: process count must be a whole number of at least 1");
+                let nprocs = nprocs as usize;
+                let balance = args[1].ps_scalar()? > 0.0 && nprocs > 1;
+                // Every leaf's level, number and fmmcpp cost go to rank 0,
+                // which deals them as fmmcpp does and sends each rank the
+                // process of each of its leaves, in PSLISTS order.
+                let ranks = world.size() as usize;
+                let mut mine: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+                for leaf in &store.leaves {
+                    let own = leaf.count as u64;
+                    let around = store.neighbour_positions(leaf).len() as u64;
+                    mine[0].extend([leaf.level as u64, leaf.number, (own + around) * own]);
+                }
+                let received = exchange(world, &mine)?;
+                let mut back: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+                if world.rank() == 0 {
+                    // (level, number, cost, rank, index on that rank)
+                    let mut leaves: Vec<(u32, u64, u64, usize, usize)> = Vec::new();
+                    for (rank, list) in received.iter().enumerate() {
+                        for (index, l) in list.chunks_exact(3).enumerate() {
+                            leaves.push((l[0] as u32, l[1], l[2], rank, index));
+                        }
+                    }
+                    leaves.sort_unstable_by_key(|l| (std::cmp::Reverse(l.0), l.1));
+                    let costs: Vec<u64> = leaves.iter().map(|l| l.2).collect();
+                    let procs = fmmcpp_deal(&costs, nprocs, balance);
+                    for (rank, list) in received.iter().enumerate() {
+                        back[rank] = vec![0; list.len() / 3];
+                    }
+                    for (l, &p) in leaves.iter().zip(&procs) {
+                        back[l.3][l.4] = p as u64 + 1;
+                    }
+                }
+                let procs: Vec<u64> = exchange(world, &back)?.into_iter().flatten().collect();
+                ensure!(procs.len() == store.leaves.len(), "PSFMMPROCS: lost leaves");
+                args[2].ps_set_values(procs.into_iter().map(|p| p as f64).collect())?;
+            }
             other => bail!("unknown particle-store intrinsic {other}"),
         }
         Ok(())
@@ -2167,6 +2330,115 @@ impl<T> RetainBy for Vec<T> {
 
 /// Non-overlapping partial sums whose exact total is the exact sum of
 /// `values` (Shewchuk's algorithm, as in Python's `math.fsum`).
+/// The process `fmmcpp` gives each leaf: its `distribute_load` for the
+/// leaves of file 4, with leaves listed as `fmmcpp` lists them (deepest
+/// level first, ascending box number) and `costs[k]` the k-th leaf's
+/// sources around it times its own particles. Returns a process (from 0)
+/// per leaf.
+///
+/// With balancing, leaves are sorted by decreasing cost with `fmmcpp`'s
+/// own quicksort (which is not stable, so ties land as it leaves them),
+/// dealt one to each process per round, and after every round the
+/// processes' lists are reordered by increasing total cost with its
+/// `sortbucket`; the leftover leaves go to the first processes. Without
+/// it, each process takes the next run of leaves in order. Both sorts are
+/// copied operation for operation, so equal costs end up exactly where
+/// `fmmcpp` puts them.
+pub fn fmmcpp_deal(costs: &[u64], nprocs: usize, balance: bool) -> Vec<usize> {
+    let n = costs.len();
+    let mut out = vec![0usize; n];
+    if n == 0 || nprocs == 0 {
+        return out;
+    }
+    if balance && nprocs > 1 {
+        let mut items: Vec<(usize, u64)> = costs.iter().copied().enumerate().collect();
+        fmmcpp_quicksort(&mut items, 0, n as i64 - 1);
+        let mut proc_cost = vec![0u64; nprocs];
+        let mut lists: Vec<Vec<usize>> = vec![Vec::new(); nprocs];
+        let npass = n / nprocs;
+        let mut next = 0;
+        for _ in 0..npass {
+            for p in 0..nprocs {
+                lists[p].push(items[next].0);
+                proc_cost[p] += items[next].1;
+                next += 1;
+            }
+            fmmcpp_sortbucket(&mut proc_cost, &mut lists, 0, nprocs as i64 - 1);
+        }
+        for (p, item) in items[npass * nprocs..].iter().enumerate() {
+            lists[p].push(item.0);
+        }
+        for (p, list) in lists.iter().enumerate() {
+            for &k in list {
+                out[k] = p;
+            }
+        }
+    } else {
+        let per = n / nprocs;
+        let surplus = n % nprocs;
+        let mut at = 0;
+        for p in 0..nprocs {
+            for _ in 0..per + usize::from(p < surplus) {
+                out[at] = p;
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// `fmmcpp`'s `quicksort` on its cost records: decreasing value.
+fn fmmcpp_quicksort(items: &mut [(usize, u64)], left: i64, right: i64) {
+    let (mut i, mut j) = (left, right);
+    let pivot = items[(left + (right - left) / 2) as usize].1;
+    while i <= j {
+        while items[i as usize].1 > pivot {
+            i += 1;
+        }
+        while items[j as usize].1 < pivot {
+            j -= 1;
+        }
+        if i <= j {
+            items.swap(i as usize, j as usize);
+            i += 1;
+            j -= 1;
+        }
+    }
+    if left < j {
+        fmmcpp_quicksort(items, left, j);
+    }
+    if i < right {
+        fmmcpp_quicksort(items, i, right);
+    }
+}
+
+/// `fmmcpp`'s `sortbucket`: increasing total cost, moving each process's
+/// list along with its total.
+fn fmmcpp_sortbucket(bucket: &mut [u64], lists: &mut [Vec<usize>], left: i64, right: i64) {
+    let (mut i, mut j) = (left, right);
+    let pivot = bucket[(left + (right - left) / 2) as usize];
+    while i <= j {
+        while bucket[i as usize] < pivot {
+            i += 1;
+        }
+        while bucket[j as usize] > pivot {
+            j -= 1;
+        }
+        if i <= j {
+            bucket.swap(i as usize, j as usize);
+            lists.swap(i as usize, j as usize);
+            i += 1;
+            j -= 1;
+        }
+    }
+    if left < j {
+        fmmcpp_sortbucket(bucket, lists, left, j);
+    }
+    if i < right {
+        fmmcpp_sortbucket(bucket, lists, i, right);
+    }
+}
+
 fn exact_partials(values: &[f64]) -> Vec<f64> {
     let mut partials: Vec<f64> = Vec::new();
     for &value in values {
@@ -2251,6 +2523,39 @@ mod candidate_tests {
             for number in [0, boxes - 1, boxes / 2, (boxes / 8) * 3 + 5] {
                 assert_eq!(ParticleStore::interaction_candidates(level, number), by_definition(level, number), "level {level} box {number}");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod fmmcpp_deal_tests {
+    use super::fmmcpp_deal;
+
+    /// Expected values from fmmcpp's own distribute_load, quicksort and
+    /// sortbucket (fmmcpp/main.cpp), compiled and run on the same costs.
+    /// They include many ties, where an unstable sort decides the order.
+    #[test]
+    fn matches_fmmcpp() {
+        let cases: &[(usize, bool, &[u64], &[usize])] = &[
+            (3, true, &[5, 5, 5, 1, 9, 9, 2], &[0, 2, 0, 0, 1, 2, 1]),
+            (4, true, &[7, 7, 7, 7, 7, 7, 7, 7, 7, 3, 3], &[0, 3, 0, 1, 2, 1, 0, 3, 2, 2, 1]),
+            (
+                5,
+                true,
+                &[0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 9, 9, 9, 2, 2, 2, 4],
+                &[1, 3, 0, 4, 2, 1, 2, 0, 0, 3, 3, 2, 4, 4, 2, 4, 3, 0, 0, 1, 1],
+            ),
+            (
+                7,
+                true,
+                &[12, 40, 3, 3, 3, 99, 1, 1, 40, 12, 12, 7, 7, 7, 7, 0, 0, 5, 5, 5, 5, 5, 6],
+                &[2, 5, 5, 1, 2, 6, 4, 6, 4, 1, 3, 0, 1, 2, 0, 0, 1, 6, 3, 5, 0, 4, 3],
+            ),
+            (3, false, &[5, 5, 5, 1, 9, 9, 2, 8], &[0, 0, 0, 1, 1, 1, 2, 2]),
+            (2, true, &[4], &[0]),
+        ];
+        for (nprocs, balance, costs, want) in cases {
+            assert_eq!(fmmcpp_deal(costs, *nprocs, *balance), want.to_vec(), "{nprocs} processes, {costs:?}");
         }
     }
 }

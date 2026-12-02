@@ -1,0 +1,169 @@
+{ PSTREEALL, PSTREESET, PSSUMSEQ and PSFMMPROCS, under MPI.
+  mpirun -np 4 ./tree   (any rank count; prints "tree checks failed: 0")
+  Every particle's values are a function of its original number G.
+  1. After PSBUILD, PSTREEALL gives every particle's position boosted into
+     the rest frame exactly as PHAD's SC_A boosts it, in particle order. It
+     still gives them after the positions change (PSPUT).
+  2. PSSUMSEQ gives, bit for bit, what a one-process loop adding in
+     particle order gives, also with zeros for left-out particles.
+  3. After PSREMOVE (the store starts over), PSTREESET hands in other
+     coordinates: the next PSBUILD is built from exactly those (PSTREEALL,
+     and PSSCALED against PSBOUNDS), and the build after it boosts the
+     positions again.
+  4. PSFMMPROCS gives each leaf a process from 1 to the count asked for,
+     and the processes get the leaf counts fmmcpp's dealing gives: with
+     balancing, L/P each and one more for L mod P of them; without, one
+     more for the first L mod P. }
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE NP 1; VARIABLE IP 1; VARIABLE I 1; VARIABLE J 1; VARIABLE G 1; VARIABLE N 1;
+    VARIABLE Q 1; VARIABLE WX 1; VARIABLE WY 1; VARIABLE WZ 1; VARIABLE RG 1; VARIABLE DOT 1;
+    VARIABLE NOWN 1; VARIABLE CNT 1; VARIABLE NT 1; VARIABLE BAD 1; VARIABLE TOTAL 1;
+    VARIABLE S1 1; VARIABLE S2 1; VARIABLE W1 1; VARIABLE W2 1; VARIABLE K 1; VARIABLE ONE 1;
+    VARIABLE NREM 1; VARIABLE NCOOL 1; VARIABLE ZERO 1; VARIABLE NLEAVES 1; VARIABLE L 1;
+    VARIABLE XMIN 1; VARIABLE YMIN 1; VARIABLE ZMIN 1; VARIABLE DZ 1; VARIABLE NG 1;
+    VARIABLE P 1; VARIABLE PP 1; VARIABLE BAL 1; VARIABLE C 1; VARIABLE WANT 1; VARIABLE MORE 1;
+    VARIABLE BADV 1 1;
+    VARIABLE X 1 4000; VARIABLE Y 1 4000; VARIABLE Z 1 4000;
+    VARIABLE PX 1 4000; VARIABLE PY 1 4000; VARIABLE PZ 1 4000;
+    VARIABLE F 1 4000; VARIABLE NN 1 4000; VARIABLE E 1 4000; VARIABLE IDS 1 4000;
+    VARIABLE BX 1 4000; VARIABLE BY 1 4000; VARIABLE BZ 1 4000;
+    VARIABLE TX 1 4000; VARIABLE TY 1 4000; VARIABLE TZ 1 4000;
+    VARIABLE SX 1 4000; VARIABLE SY 1 4000; VARIABLE SZ 1 4000;
+    VARIABLE GX 1 4000; VARIABLE GY 1 4000; VARIABLE GZ 1 4000;
+    VARIABLE V 1 4000; VARIABLE KEEP 1 4000; VARIABLE INFO 1 4; VARIABLE REM 1 4000;
+    VARIABLE SN 1 4000; VARIABLE SSN 1 4000; VARIABLE NB 1 4000; VARIABLE SNB 1 4000;
+    VARIABLE CX 1 4000; VARIABLE CY 1 4000; VARIABLE CZ 1 4000; VARIABLE PROCS 1 4000;
+    VARIABLE MINE 1 4000;
+
+    FUNCTION GT G;  { stand-in tree coordinates for part 3 }
+        GT := 0.003*COS(G*2.1)+0.0001*G;
+    ENDFUNCTION;
+
+    PROCEDURE CHECKBOOST;  { PSTREEALL against SC_A of the stored positions }
+        PSALL X Y Z PX PY PZ F NN E CNT;
+        PSTREEALL BX BY BZ NT;
+        IF IP=1;
+            IF NT#CNT; BAD := BAD+1; WRITE 6 'tree count '&ST(NT)&' particles '&ST(CNT); ENDIF;
+            LOOP J 1 CNT;
+                DOT := (WX*X(J)+WY*Y(J)+WZ*Z(J))/(RG+1);
+                IF BX(J)#X(J)+WX*DOT; BAD := BAD+1; ENDIF;
+                IF BY(J)#Y(J)+WY*DOT; BAD := BAD+1; ENDIF;
+                IF BZ(J)#Z(J)+WZ*DOT; BAD := BAD+1; ENDIF;
+            ENDLOOP;
+        ENDIF;
+    ENDPROCEDURE;
+
+    PNPRO NP;
+    PLOOP I 1 NP; IP := I; ENDPLOOP;
+    N := 300; BAD := 0; ONE := 1; ZERO := 0;
+    Q := 20; WX := 0.03; WY := -0.02; WZ := 1.8; RG := SQRT(1+WX*WX+WY*WY+WZ*WZ);
+    LOOP I 1 N;
+        G := (IP-1)*N+I;
+        X(I) := 0.002*SIN(G*1.3); Y(I) := 0.0015*COS(G*0.7); Z(I) := 0.01*SIN(G*0.11);
+        PX(I) := G*0.001; PY(I) := -G*0.002; PZ(I) := G*0.003+1; F(I) := 1+G; NN(I) := G;
+        E(I) := 10*G+0.5;
+    ENDLOOP;
+    PSLOAD X Y Z PX PY PZ F NN E N;
+    PSBUILD Q WX WY WZ RG;
+
+    { 1. The tree input, then again after the positions change. }
+    CHECKBOOST;
+    PSALL SX SY SZ PX PY PZ F NN E CNT;
+    PSTREEALL TX TY TZ NT;
+    PSGET X Y Z PX PY PZ F NN E IDS NOWN;
+    LOOP I 1 NOWN; X(I) := X(I)*(1+1E-9); ENDLOOP;
+    PSPUT X Y Z PX PY PZ E;
+    PSTREEALL BX BY BZ NT;
+    IF IP=1;
+        LOOP J 1 NT;
+            IF BX(J)#TX(J); BAD := BAD+1; ENDIF;
+            IF BY(J)#TY(J); BAD := BAD+1; ENDIF;
+            IF BZ(J)#TZ(J); BAD := BAD+1; ENDIF;
+        ENDLOOP;
+    ENDIF;
+
+    { 2. Sums in particle order: every x, then only the even-numbered ones. }
+    LOOP I 1 NOWN;
+        V(I) := X(I);
+        G := IDS(I);
+        IF G=2*INT(G/2); MINE(I) := X(I); ELSEIF LO(1); MINE(I) := 0; ENDIF;
+    ENDLOOP;
+    PSSUMSEQ V NOWN S1;
+    PSSUMSEQ MINE NOWN S2;
+    PSALL X Y Z PX PY PZ F NN E CNT;
+    IF IP=1;
+        W1 := 0; W2 := 0;
+        LOOP J 1 CNT;
+            W1 := W1+X(J);
+            IF J=2*INT(J/2); W2 := W2+X(J); ENDIF;
+        ENDLOOP;
+        IF S1#W1; BAD := BAD+1; WRITE 6 'PSSUMSEQ '&ST(S1)&' loop '&ST(W1); ENDIF;
+        IF S2#W2; BAD := BAD+1; WRITE 6 'PSSUMSEQ (part) '&ST(S2)&' loop '&ST(W2); ENDIF;
+    ENDIF;
+    BADV(1) := S1; PSMAX BADV ONE W1;
+    IF W1#S1; BAD := BAD+1; WRITE 6 'PSSUMSEQ differs between ranks'; ENDIF;
+
+    { 3. Remove particle 1, then build from handed-in coordinates. }
+    PSGET X Y Z PX PY PZ F NN E IDS NOWN;
+    LOOP I 1 NOWN; KEEP(I) := 1; IF IDS(I)=1; KEEP(I) := 0; ENDIF; ENDLOOP;
+    NCOOL := 0;
+    PSREMOVE KEEP INFO ZERO REM NREM NCOOL;
+    PSGET X Y Z PX PY PZ F NN E IDS NOWN;
+    LOOP I 1 NOWN;
+        G := IDS(I);
+        GX(I) := GT(G); GY(I) := GT(G+0.5)*0.7; GZ(I) := GT(G+0.25)*3;
+    ENDLOOP;
+    PSTREESET GX GY GZ NOWN;
+    PSBUILD Q WX WY WZ RG;
+    PSTREEALL BX BY BZ NT;
+    IF IP=1;
+        LOOP J 1 NT;
+            IF BX(J)#GT(J); BAD := BAD+1; ENDIF;
+            IF BY(J)#GT(J+0.5)*0.7; BAD := BAD+1; ENDIF;
+            IF BZ(J)#GT(J+0.25)*3; BAD := BAD+1; ENDIF;
+        ENDLOOP;
+    ENDIF;
+    PSBOUNDS XMIN YMIN ZMIN DZ;
+    PSGET X Y Z PX PY PZ F NN E IDS NOWN;
+    PSSCALED SX SY SZ;
+    LOOP I 1 NOWN;
+        G := IDS(I);
+        IF SX(I)#(GT(G)-XMIN)/DZ; BAD := BAD+1; ENDIF;
+        IF SY(I)#(GT(G+0.5)*0.7-YMIN)/DZ; BAD := BAD+1; ENDIF;
+        IF SZ(I)#(GT(G+0.25)*3-ZMIN)/DZ; BAD := BAD+1; ENDIF;
+    ENDLOOP;
+    PSBUILD Q WX WY WZ RG;
+    CHECKBOOST;
+
+    { 4. fmmcpp's dealing of the leaves: counts per process. }
+    PSLISTS SN SSN NB SNB CX CY CZ NLEAVES;
+    BADV(1) := NLEAVES; PSSUM BADV ONE L;
+    LOOP BAL 0 1;
+        LOOP PP 1 3;
+            IF PP=1; P := 1; ENDIF;
+            IF PP=2; P := 3; ENDIF;
+            IF PP=3; P := 7; ENDIF;
+            PSFMMPROCS P BAL PROCS;
+            MORE := 0;
+            LOOP K 1 P;
+                C := 0;
+                LOOP J 1 NLEAVES;
+                    IF (PROCS(J)<1)+(PROCS(J)>P); BAD := BAD+1; ENDIF;
+                    IF PROCS(J)=K; C := C+1; ENDIF;
+                ENDLOOP;
+                BADV(1) := C; PSSUM BADV ONE NG;
+                WANT := INT(L/P);
+                IF NG=WANT+1; MORE := MORE+1; ENDIF;
+                IF (NG#WANT)*(NG#WANT+1); BAD := BAD+1; WRITE 6 'process '&ST(K)&' of '&ST(P)&' got '&ST(NG); ENDIF;
+                IF (BAL=0)*(P>1); IF (K<L-WANT*P+1)*(NG#WANT+1); BAD := BAD+1; ENDIF; ENDIF;
+            ENDLOOP;
+            IF MORE#L-INT(L/P)*P; BAD := BAD+1; WRITE 6 'leftover leaves dealt wrong for '&ST(P); ENDIF;
+        ENDLOOP;
+    ENDLOOP;
+
+    BADV(1) := BAD; PSSUM BADV ONE TOTAL;
+    IF IP=1; WRITE 6 'tree checks failed: '&ST(TOTAL); ENDIF;
+ENDPROCEDURE;
+RUN;
+END;

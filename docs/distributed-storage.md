@@ -48,10 +48,11 @@ Struct of arrays, one entry per owned particle, sorted by key:
 | `id` | 8 B | Original particle number. Never changes. |
 | `key` | 8 B | 3 x 20 bits, x then y then z, as in fmmcpp's `giveBoxNumber`. |
 | `x y z px py pz f n` | 64 B | PHAD's `source_*` arrays. |
+| `tree` | 24 B | The coordinates of the last build: the position boosted into the rest frame, before scaling (or as handed in by `PSTREESET`, with an 8 B flag that lasts one build). `PSSCALED`, the keys and the cube come from these; `PSTREEALL` returns them. |
 | `e` | 8 B | A per-particle tag the program owns; the store moves it with the particle and never reads it. PHAD's Nov 2026 version keeps each particle's lattice element there (`source_element`), which its aperture lookup starts from, so it must survive migration and halo copies. |
 | `prev_leaf` | 8 B | Leaf (level, number) the particle was in last step. |
 
-96 bytes per particle. Slots are ordered by `(key, id)`, so any box at any
+128 bytes per particle. Slots are ordered by `(key, id)`, so any box at any
 level is a contiguous range. Source lists handed to PHAD are sorted by `id`
 per box, so sums run in the same order as today.
 
@@ -397,6 +398,10 @@ is a variable, and every rank makes the same call:
 | `PSSLICE x y z px py pz f n e first count` | This rank's share of the particles in number order: numbers `first .. first+count-1`, rank r getting the r-th of equal runs. Each rank formats its own part of an output file. |
 | `PSWRITE unit lines count` | The first `count` strings of every rank's `lines`, lower ranks first, written as lines to file `unit` by the first rank in one go (only it needs the file open). With `PSSLICE`, output is formatted in parallel and comes out in particle order. |
 | `PSREMOVE keep info k removed nremoved ncool` | Drop the owned particles whose `keep` flag (one per owned particle, in `PSGET` order) is 0. `info` holds `k` reals per owned particle, particle after particle. Every rank gets `removed`, one row `old_number info(1..k)` per removed particle sorted by old number, and `nremoved`; `ncool` drops by the removed numbers among the last `ncool`. Survivors are renumbered as a one-process in-place compaction would. See "Removing particles". |
+| `PSTREEALL bx by bz count` | Every particle's tree coordinates (its position boosted into the rest frame, before scaling to the unit cube) from the last `PSBUILD`, in number order on the first rank. They stay those of the build after the positions change, which is what a program's restart file needs. |
+| `PSTREESET bx by bz count` | Tree coordinates for the first `count` particles this rank holds, in `PSGET` order: the next `PSBUILD` uses them as given instead of boosting those particles' positions, then forgets them. Lets a restarted program build exactly the tree it saved. |
+| `PSSUMSEQ values count total` | Sum of one value per owned particle in particle-number order, exactly as a one-process loop adds (from +0), on every rank. Each rank adds one run of numbers onto the total passed from the rank before; memory per rank is its own share. |
+| `PSFMMPROCS nprocs balance procs` | For each owned leaf (`PSLISTS` order), the process (from 1) `fmmcpp` would deal it to among `nprocs`, with or without its load balancing: leaves deepest first by box number, cost = sources around the leaf times its own, `fmmcpp`'s own sorts. Every leaf's cost goes to the first rank. For programs that report per-process results of the file-based code. |
 
 ## Open decisions
 

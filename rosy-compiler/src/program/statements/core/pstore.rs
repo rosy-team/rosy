@@ -30,6 +30,10 @@
 //! PSSLICE x y z px py pz f n e first count;
 //! PSWRITE unit lines count;
 //! PSREMOVE keep info k removed nremoved ncool;
+//! PSTREEALL bx by bz count;
+//! PSTREESET bx by bz count;
+//! PSSUMSEQ values count total;
+//! PSFMMPROCS nprocs balance procs;
 //! ```
 //!
 //! `EXTERN` and `COULSUM`, which take their arguments the same way, have
@@ -78,6 +82,10 @@ const INTRINSICS: &[(&str, &str)] = &[
     ("PSSLICE", "vvvvvvvvvss"),
     ("PSWRITE", "iii"),
     ("PSREMOVE", "iiivss"),
+    ("PSTREEALL", "vvvs"),
+    ("PSTREESET", "iiii"),
+    ("PSSUMSEQ", "iis"),
+    ("PSFMMPROCS", "iiv"),
 ];
 
 /// Why an unknown procedure name must not be compiled as a do-nothing call

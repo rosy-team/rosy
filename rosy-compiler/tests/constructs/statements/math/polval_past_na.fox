@@ -1,0 +1,39 @@
+{
+  POLVAL with fewer arguments (NA) than the polynomials have variables:
+  COSY evaluates the variables past NA at zero (partial evaluation); Rosy
+  stopped with "variable index out of range". DA arguments, real arguments
+  for two of three variables, and one of three. By hand: (1+y)^2 = 1 + 2y +
+  y^2; 2 + 0.5 + 3*0.25*0.5 = 2.875 and 0.25; 2 + 3 = 5 and 0. Reference:
+  Intel COSY 10.2 prints exactly these lines for this program.
+}
+BEGIN;
+VARIABLE NM 1; VARIABLE P 1000 2; VARIABLE A 1000 1; VARIABLE R 1000 2;
+VARIABLE X 1 2; VARIABLE Y 1 2;
+DAINI 4 3 0 NM;
+P(1) := DA(1)*DA(1) + 7*DA(3);
+A(1) := 1 + DA(2);
+POLVAL 1 P 1 A 1 R 1;
+WRITE 6 'DA' R(1);
+P(1) := 2 + DA(1) + 3*DA(2)*DA(1) + 5*DA(3)*DA(3);
+P(2) := DA(3) + DA(2);
+X(1) := 0.5; X(2) := 0.25;
+POLVAL 1 P 2 X 2 Y 2;
+WRITE 6 'RE' Y(1) Y(2);
+X(1) := 3;
+POLVAL 1 P 2 X 1 Y 2;
+WRITE 6 'RE1' Y(1) Y(2);
+END;
+
+======= expect
+DA
+     I  COEFFICIENT            ORDER EXPONENTS
+     1   1.000000000000000       0   0 0  0
+     2   2.000000000000000       1   0 1  0
+     3   1.000000000000000       2   0 2  0
+     --------------------------------------
+RE
+  2.875000000000000
+ 0.2500000000000000
+RE1
+  5.000000000000000
+  0.000000000000000
