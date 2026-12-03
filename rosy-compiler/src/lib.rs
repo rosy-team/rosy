@@ -13,6 +13,7 @@
 //! - **[Installation & usage](https://github.com/rosy-team/rosy)** in the README
 
 pub mod compiler;
+#[cfg(feature = "lsp")]
 pub mod lsp;
 pub mod program;
 

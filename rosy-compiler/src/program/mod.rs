@@ -80,6 +80,41 @@ pub struct IncludeTracker {
 #[derive(Debug)]
 pub struct Program {
     pub statements: Vec<Statement>,
+    /// Top-level variables an embedding program reads or sets (`rosy!`'s
+    /// `in`/`out`). Empty for an ordinary program.
+    pub bindings: Vec<BindingRequest>,
+    /// What the last transpile found for each of `bindings`, in order.
+    pub found_bindings: std::cell::RefCell<Vec<Binding>>,
+}
+
+/// A top-level variable the embedding program asks to bind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindingRequest {
+    /// The variable's name as the embedding program spells it (COSY syntax
+    /// ignores case, as for any use of the name).
+    pub name: String,
+    /// The program starts with the value of the Rust expression bound to
+    /// `__rosy_in_<index>` (`index` is the position in `bindings`), set
+    /// right after the declaration.
+    pub input: bool,
+}
+
+/// A top-level variable bound to the embedding program, as transpiled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    /// The name as requested.
+    pub name: String,
+    /// The Rust local holding it in the transpiled body.
+    pub rust_ident: String,
+    /// Its Rust type, e.g. `f64`, `Vec<f64>`, `RosyValue`.
+    pub rust_type: String,
+    /// Its Rosy type, e.g. `(RE)`, `(VE)`, `(RE 1D)`.
+    pub rosy_type: String,
+}
+
+/// The Rust local a bound input's value arrives in.
+pub fn binding_input_ident(index: usize) -> String {
+    format!("__rosy_in_{index}")
 }
 impl TranspileableStatement for Program {}
 impl FromRule for Program {
@@ -151,7 +186,11 @@ impl Program {
             }
         }
 
-        Ok(Some(Program { statements }))
+        Ok(Some(Program {
+            statements,
+            bindings: Vec::new(),
+            found_bindings: Default::default(),
+        }))
     }
 
     fn is_include_source(path: &Path) -> bool {
@@ -391,12 +430,23 @@ impl Program {
         Self::splice_resolved_file(canonical, statements, tracker)
     }
 
+    /// Without the `github-modules` feature: refuse with an explanation.
+    #[cfg(not(feature = "github-modules"))]
+    fn fetch_github_release(owner_repo: &str, version: &str, _dest: &Path) -> Result<()> {
+        bail!(
+            "MODULE GITHUB '{owner_repo}' {version}: this build of rosy-compiler can't download \
+             packages (it was built without the `github-modules` feature); use MODULE PATH, or \
+             download the package once with the rosy CLI"
+        )
+    }
+
     /// Download and extract a GitHub Release source tarball into `dest`.
     ///
     /// Uses the public archive URL `https://github.com/<owner_repo>/archive/refs/tags/<version>.tar.gz`,
     /// which works for any tagged commit (whether or not a formal Release was
     /// created). The tarball's leading `<repo>-<verstrip>/` directory is
     /// stripped on the fly so files land directly inside `dest`.
+    #[cfg(feature = "github-modules")]
     fn fetch_github_release(owner_repo: &str, version: &str, dest: &Path) -> Result<()> {
         use std::io::Read;
 
@@ -603,10 +653,38 @@ impl Program {
     ) -> Result<TranspilationOutput, Vec<Error>> {
         let mut serialization = Vec::new();
         let mut errors = Vec::new();
+        let mut found: Vec<Option<Binding>> = vec![None; self.bindings.len()];
         for statement in &self.statements {
             match statement.transpile(context) {
                 Ok(output) => {
                     serialization.push(output.serialization);
+                    // A bound variable is found the first time it is in scope
+                    // as a top-level local: right after its declaration, so
+                    // an input's value is set before any use.
+                    for (index, request) in self.bindings.iter().enumerate() {
+                        if found[index].is_some() {
+                            continue;
+                        }
+                        let Some(var) = context.variables.get(&request.name) else {
+                            continue;
+                        };
+                        if var.scope != VariableScope::Local {
+                            continue;
+                        }
+                        let rust_ident = context.rust_ident(&request.name);
+                        if request.input {
+                            serialization.push(format!(
+                                "{rust_ident} = ::core::convert::Into::into({});",
+                                binding_input_ident(index)
+                            ));
+                        }
+                        found[index] = Some(Binding {
+                            name: request.name.clone(),
+                            rust_ident,
+                            rust_type: var.data.r#type.as_rust_type(),
+                            rosy_type: var.data.r#type.to_string(),
+                        });
+                    }
                 }
                 Err(stmt_errors) => {
                     for e in stmt_errors {
@@ -616,7 +694,19 @@ impl Program {
             }
         }
 
+        for (request, found) in self.bindings.iter().zip(&found) {
+            if found.is_none() {
+                errors.push(anyhow::anyhow!(
+                    "'{}' is bound to the embedding program, but no top-level \
+                     VARIABLE '{}' is declared and used (a variable inside a \
+                     PROCEDURE, FUNCTION, LOOP or IF can't be bound)",
+                    request.name,
+                    request.name
+                ));
+            }
+        }
         if errors.is_empty() {
+            *self.found_bindings.borrow_mut() = found.into_iter().flatten().collect();
             Ok(TranspilationOutput {
                 serialization: serialization.join("\n"),
                 requested_variables: BTreeSet::new(),

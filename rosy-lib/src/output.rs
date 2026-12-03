@@ -164,6 +164,16 @@ pub fn run_captured(
     dir: Option<&Path>,
     program: fn() -> anyhow::Result<()>,
 ) -> Result<String, RunError> {
+    run_captured_with(dir, program).map(|(stdout, _)| stdout)
+}
+
+/// [`run_captured`] for a program that returns a value (the variables
+/// `rosy!` binds with `out`): its unit-6 output, and the value, or `None`
+/// when the program ended early with `QUIT 0`.
+pub fn run_captured_with<T>(
+    dir: Option<&Path>,
+    program: impl FnOnce() -> anyhow::Result<T>,
+) -> Result<(String, Option<T>), RunError> {
     let _guard = RUN_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     reset_process_state();
     *RUN_START.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
@@ -183,7 +193,11 @@ pub fn run_captured(
     };
 
     CAPTURE.with(|c| *c.borrow_mut() = Some(String::new()));
-    let result = std::panic::catch_unwind(program);
+    // A program's state is its own locals, and `rosy!` moves its inputs in
+    // by value and panics on any failure, so nothing half-updated survives
+    // a panic. Another caller whose closure borrows state it keeps using
+    // after a failed run must make that state unwind-safe itself.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(program));
     let flushed = crate::core::file_io::rosy_flush_all_files();
     crate::core::file_io::rosy_close_all_files();
     let stdout = CAPTURE.with(|c| c.borrow_mut().take()).unwrap_or_default();
@@ -194,15 +208,15 @@ pub fn run_captured(
 
     let fail = |message: String, stdout: String| Err(RunError { stdout, message });
     match result {
-        Ok(Ok(())) => match flushed {
-            Ok(()) => Ok(stdout),
+        Ok(Ok(value)) => match flushed {
+            Ok(()) => Ok((stdout, Some(value))),
             Err(e) => fail(format!("{e:#}"), stdout),
         },
         Ok(Err(e)) => fail(format!("{e:#}"), stdout),
         Err(payload) => {
             if let Some(Quit(code)) = payload.downcast_ref::<Quit>() {
                 if *code == 0 {
-                    return Ok(stdout);
+                    return Ok((stdout, None));
                 }
                 return fail(format!("QUIT {code}"), stdout);
             }

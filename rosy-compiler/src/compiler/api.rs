@@ -4,6 +4,8 @@
 use anyhow::{Context, Result, anyhow};
 use std::path::Path;
 
+pub use crate::program::{Binding, BindingRequest, binding_input_ident};
+
 use crate::{
     ast,
     program::{IncludeTracker, Program},
@@ -28,6 +30,9 @@ pub struct Transpiled {
     pub needs_real_mpi: bool,
     /// Files named by EXTERN statements, relative to the source.
     pub extern_sources: Vec<String>,
+    /// The bound top-level variables (see [`transpile_bound`]), in the
+    /// order they were requested.
+    pub bindings: Vec<Binding>,
 }
 
 /// Options for [`transpile_source`].
@@ -47,6 +52,26 @@ pub fn transpile_source(
     path: Option<&Path>,
     opts: TranspileOptions,
 ) -> Result<Transpiled> {
+    transpile_bound(source, path, opts, &[])
+}
+
+/// [`transpile_source`], with top-level variables bound to the embedding
+/// program.
+///
+/// For each binding with `input`, the body sets the variable, right after
+/// its declaration, to `::core::convert::Into::into(__rosy_in_<i>)`, where
+/// `i` is the binding's index (see [`binding_input_ident`]): the embedder
+/// defines those locals before the body. Every bound variable is in scope
+/// as [`Binding::rust_ident`] at the end of the body, so the embedder can
+/// read it there. A binding must name a variable declared at the top level
+/// of the program (not inside a PROCEDURE, FUNCTION, LOOP or IF) and used,
+/// or transpiling fails.
+pub fn transpile_bound(
+    source: &str,
+    path: Option<&Path>,
+    opts: TranspileOptions,
+    bindings: &[BindingRequest],
+) -> Result<Transpiled> {
     // Parts of COSY handling key on the declaring file being `.fox`, not
     // only on the syntax flag, so COSY source without a file gets a
     // synthetic `.fox` path (relative: INCLUDE resolves from the current
@@ -62,13 +87,17 @@ pub fn transpile_source(
         if opts.cosy_syntax {
             crate::syntax_config::set_cosy_syntax(true);
         }
-        transpile_inner(source, path)
+        transpile_inner(source, path, bindings)
     });
     super::options::set_dynamic_types(was_dynamic);
     result
 }
 
-fn transpile_inner(source: &str, path: Option<&Path>) -> Result<Transpiled> {
+fn transpile_inner(
+    source: &str,
+    path: Option<&Path>,
+    bindings: &[BindingRequest],
+) -> Result<Transpiled> {
     let program = ast::parse_source(source)
         .context("Couldn't parse!")?
         .next()
@@ -77,6 +106,7 @@ fn transpile_inner(source: &str, path: Option<&Path>) -> Result<Transpiled> {
         .context("Failed to build AST!")?
         .context("Expected a program")?;
     TypeResolver::resolve(&mut ast).context("Failed to resolve types!")?;
+    ast.bindings = bindings.to_vec();
     let TranspilationOutput { serialization, .. } = ast
         .transpile(&mut TranspilationInputContext::default())
         .map_err(|errs| {
@@ -109,6 +139,7 @@ fn transpile_inner(source: &str, path: Option<&Path>) -> Result<Transpiled> {
         uses_mpi,
         needs_real_mpi,
         extern_sources,
+        bindings: ast.found_bindings.take(),
     })
 }
 
@@ -180,6 +211,62 @@ mod tests {
         assert!(t.body.contains("rosy_println!"));
         assert!(!t.uses_mpi);
         assert!(!t.needs_real_mpi);
+    }
+
+    fn bind(src: &str, names: &[(&str, bool)]) -> Result<Transpiled> {
+        let requests: Vec<BindingRequest> = names
+            .iter()
+            .map(|(name, input)| BindingRequest {
+                name: name.to_string(),
+                input: *input,
+            })
+            .collect();
+        transpile_bound(src, None, TranspileOptions::default(), &requests)
+    }
+
+    #[test]
+    fn binds_top_level_variables() {
+        let t = bind(
+            "BEGIN; VARIABLE (RE) X; VARIABLE (VE) V; V := X & 1; END;",
+            &[("V", false), ("X", true)],
+        )
+        .unwrap();
+        let found: Vec<_> = t
+            .bindings
+            .iter()
+            .map(|b| (b.name.as_str(), b.rust_type.as_str(), b.rosy_type.as_str()))
+            .collect();
+        assert_eq!(found, [("V", "Vec<f64>", "(VE)"), ("X", "f64", "(RE)")]);
+        // The input is set right after its declaration, before any use.
+        let decl = t.body.find("let mut X: f64").unwrap();
+        let set = t
+            .body
+            .find("X = ::core::convert::Into::into(__rosy_in_1);")
+            .unwrap();
+        let next_decl = t.body.find("let mut V").unwrap();
+        assert!(decl < set && set < next_decl, "{}", t.body);
+        // An output only is not assigned.
+        assert!(!t.body.contains("__rosy_in_0"));
+    }
+
+    #[test]
+    fn refuses_variables_not_at_top_level() {
+        for src in [
+            "BEGIN; PROCEDURE P; VARIABLE (RE) Y; Y := 1; ENDPROCEDURE; P; END;",
+            "BEGIN; VARIABLE (RE) I; LOOP I 1 2; VARIABLE (RE) Y; Y := I; ENDLOOP; END;",
+            "BEGIN; VARIABLE (RE) Z; Z := 1; END;",
+        ] {
+            let e = bind(src, &[("Y", false)]).unwrap_err();
+            assert!(
+                format!("{e:#}").contains("no top-level VARIABLE 'Y'"),
+                "{src}: {e:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn rosy_syntax_binding_names_are_case_sensitive() {
+        assert!(bind("BEGIN; VARIABLE (RE) Y; Y := 1; END;", &[("y", false)]).is_err());
     }
 
     fn flags(body: &str) -> (bool, bool) {

@@ -5,6 +5,7 @@ members = [
     "rosy-compiler",
     "rosy-lib",
     "rosy-macros",
+    "rosy-embed",
 ]
 exclude = [ ".rosy_output", ".rosy_test_cache" ]
 
