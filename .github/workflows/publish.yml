@@ -6,6 +6,8 @@ on:
     paths:
       - 'rosy-lib/Cargo.toml'
       - 'rosy-compiler/Cargo.toml'
+      - 'rosy-macros/Cargo.toml'
+      - 'rosy-embed/Cargo.toml'
       - 'rosy-cli/Cargo.toml'
 
 permissions:
@@ -21,6 +23,8 @@ jobs:
     outputs:
       lib_version: ${{ steps.version.outputs.lib_version }}
       compiler_version: ${{ steps.version.outputs.compiler_version }}
+      macros_version: ${{ steps.version.outputs.macros_version }}
+      embed_version: ${{ steps.version.outputs.embed_version }}
       cli_version: ${{ steps.version.outputs.cli_version }}
       tag: ${{ steps.version.outputs.tag }}
       tag_new: ${{ steps.tag.outputs.is_new }}
@@ -35,9 +39,13 @@ jobs:
         run: |
           LIB=$(grep '^version' rosy-lib/Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
           COMPILER=$(grep '^version' rosy-compiler/Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          MACROS=$(grep '^version' rosy-macros/Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
+          EMBED=$(grep '^version' rosy-embed/Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
           CLI=$(grep '^version' rosy-cli/Cargo.toml | head -1 | sed 's/.*"\(.*\)".*/\1/')
           echo "lib_version=$LIB" >> "$GITHUB_OUTPUT"
           echo "compiler_version=$COMPILER" >> "$GITHUB_OUTPUT"
+          echo "macros_version=$MACROS" >> "$GITHUB_OUTPUT"
+          echo "embed_version=$EMBED" >> "$GITHUB_OUTPUT"
           echo "cli_version=$CLI" >> "$GITHUB_OUTPUT"
           echo "tag=v$CLI" >> "$GITHUB_OUTPUT"
 
@@ -66,6 +74,8 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
           LIB_VERSION: ${{ needs.check-version.outputs.lib_version }}
           COMPILER_VERSION: ${{ needs.check-version.outputs.compiler_version }}
+          MACROS_VERSION: ${{ needs.check-version.outputs.macros_version }}
+          EMBED_VERSION: ${{ needs.check-version.outputs.embed_version }}
           CLI_VERSION: ${{ needs.check-version.outputs.cli_version }}
         run: |
           set -euo pipefail
@@ -111,11 +121,15 @@ jobs:
             wait_for_index "$pkg" "$version"
           }
 
-          # rosy-compiler depends on rosy-lib; rosy-cli depends on rosy-compiler.
-          # Publish in that order and wait for the sparse index between crates so
-          # cargo publish --locked can resolve the just-published dependency.
+          # rosy-compiler depends on rosy-lib; rosy-macros on rosy-compiler;
+          # rosy-embed on rosy-lib and rosy-macros (at exactly their versions);
+          # rosy-cli on rosy-compiler. Publish in that order and wait for the
+          # sparse index between crates so cargo publish --locked can resolve
+          # the just-published dependency.
           publish_if_needed rosy-lib "$LIB_VERSION"
           publish_if_needed rosy-compiler "$COMPILER_VERSION"
+          publish_if_needed rosy-macros "$MACROS_VERSION"
+          publish_if_needed rosy-embed "$EMBED_VERSION"
           publish_if_needed rosy-cli "$CLI_VERSION"
 
   build:

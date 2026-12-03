@@ -1,0 +1,18 @@
+[package]
+name = "rosy-embed"
+version = "1.19.0"
+edition = "2024"
+authors = ["hiibolt <rust@hiibolt.com>"]
+license = "MIT"
+description = "Run Rosy (COSY INFINITY) programs inside Rust: rosy! and include_rosy! with the runtime they need, in one dependency"
+repository = "https://github.com/rosy-team/rosy"
+documentation = "https://docs.rs/rosy-embed"
+readme = "README.md"
+keywords = ["cosy", "differential-algebra", "beam-physics", "embedded-language", "macro"]
+categories = ["science", "compilers"]
+
+[dependencies]
+# Exact versions: the macro generates code against this rosy-lib, so the
+# two must come from the same release.
+rosy-lib = { version = "=1.19.0", path = "../rosy-lib" }
+rosy-macros = { version = "=1.19.0", path = "../rosy-macros" }

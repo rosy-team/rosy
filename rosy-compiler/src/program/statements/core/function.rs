@@ -578,7 +578,7 @@ impl Transpile for FunctionStatement {
                 name,
                 params.join(", "),
                 serialized_return_type,
-                indent(statements.join("\n")),
+                indent(crate::compiler::options::with_call_locations(statements).join("\n")),
                 self.name
             )
         };

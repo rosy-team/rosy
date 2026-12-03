@@ -60,6 +60,9 @@ jobs:
       - name: Check
         run: cargo check --workspace
 
+      - name: Check the compiler without its default features (as rosy-macros uses it)
+        run: cargo check -p rosy-compiler --no-default-features
+
       - name: Build docs
         run: cargo doc --document-private-items --no-deps -p rosy-compiler -p rosy-lib
         env:
@@ -67,4 +70,4 @@ jobs:
 
       - name: Run tests
         if: needs.detect-version-bump.outputs.minor_bump == 'true'
-        run: cargo test -p rosy-compiler -p rosy-cli -p rosy-macros -- --skip test_rosy_cosy
+        run: cargo test -p rosy-compiler -p rosy-cli -p rosy-macros -p rosy-embed -- --skip test_rosy_cosy

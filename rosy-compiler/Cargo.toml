@@ -1,6 +1,6 @@
 [package]
 name = "rosy-compiler"
-version = "1.18.0"
+version = "1.19.0"
 edition = "2024"
 authors = ["hiibolt <rust@hiibolt.com>"]
 license = "MIT"
@@ -13,6 +13,15 @@ name = "rosy_compiler"
 path = "src/lib.rs"
 
 [features]
+# Both on by default. A crate that only transpiles source text, such as
+# rosy-macros, turns them off with `default-features = false` and skips
+# compiling the language server and the HTTP client.
+default = ["lsp", "github-modules"]
+# The language server (`rosy_compiler::lsp`, `rosy lsp`).
+lsp = ["dep:tower-lsp", "dep:tokio"]
+# `MODULE GITHUB` downloads a package's release tarball. Without it, such a
+# MODULE is an error; `MODULE PATH` works either way.
+github-modules = ["dep:ureq", "dep:flate2", "dep:tar"]
 nightly-simd = ["rosy-lib/nightly-simd"]
 
 [dependencies]
@@ -20,16 +29,16 @@ anyhow.workspace = true
 pest.workspace = true
 pest_derive.workspace = true
 semver = "1"
-ureq = { version = "3", features = ["json"] }
+ureq = { version = "3", features = ["json"], optional = true }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
-flate2 = "1"
-tar = "0.4"
+flate2 = { version = "1", optional = true }
+tar = { version = "0.4", optional = true }
 rosy-lib = { version = "1.11.0", path = "../rosy-lib" }
 
 # LSP server
-tower-lsp = "0.20"
-tokio = { version = "1", features = ["rt", "io-std", "macros"] }
+tower-lsp = { version = "0.20", optional = true }
+tokio = { version = "1", features = ["rt", "io-std", "macros"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
