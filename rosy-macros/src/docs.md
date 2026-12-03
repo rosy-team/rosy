@@ -73,3 +73,32 @@ process-wide (`rosy_lib::output::run_captured`), because the runtime has
 global state. PLOOP, PNPRO and PROOT run on the one-process stand-in, as
 COSY runs them on one process. Programs that need a real MPI build (the
 particle store) or EXTERN kernels are refused at compile time.
+
+## Errors
+
+A Rosy error found while transpiling is a compile error at the macro, one
+per problem, each with the place it is at: for `rosy!` the line and column
+in your `.rs` file (the source string's lines are counted as lines of that
+file), for `include_rosy!` the line and column in the `.fox`/`.rosy` file:
+
+```text
+error: Rosy: Cannot apply Add to types '(RE)' and '(ST)'!
+         --> src/main.rs:6:13: WRITE 6 X + 'oops';
+```
+
+The compiler underlines the whole string (or path): a proc macro can't
+yet point inside a string literal on stable Rust, so the place is in the
+message.
+
+A run-time error, a panic, or `QUIT n` with n ≠ 0 panics with the place of
+the statement it happened on, the reason, and what the program wrote to
+unit 6 before it:
+
+```text
+Rosy program failed at src/main.rs:13:17: panicked: ARRAY INDEX OUT OF BOUND: index 7 of 'A', bound 3
+```
+
+Inside a PROCEDURE or FUNCTION that is the statement in its body; after one
+returns, the caller's statement again. (Each statement of an embedded
+program records its place before it runs, a single store; programs built
+with the `rosy` CLI don't do this.)

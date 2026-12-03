@@ -1283,6 +1283,7 @@ dependencies = [
 name = "rosy-macros"
 version = "1.19.0"
 dependencies = [
+ "pest",
  "proc-macro-crate",
  "proc-macro2",
  "rosy-compiler",

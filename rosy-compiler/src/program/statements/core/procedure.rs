@@ -506,7 +506,7 @@ impl Transpile for ProcedureStatement {
                     .map(|p| p.as_str())
                     .collect::<Vec<_>>()
                     .join(", "),
-                indent(statements.join("\n"))
+                indent(crate::compiler::options::with_call_locations(statements).join("\n"))
             )
         };
         let mut serialization = emit(

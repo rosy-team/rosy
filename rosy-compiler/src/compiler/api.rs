@@ -1,10 +1,12 @@
 //! One call from source text to the Rust body of a program, for tools that
 //! embed Rosy (the `rosy!` macro) rather than build a binary.
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use std::path::Path;
 
 pub use crate::program::{Binding, BindingRequest, binding_input_ident};
+/// The error type of this module's results.
+pub use anyhow::Error;
 
 use crate::{
     ast,
@@ -35,6 +37,26 @@ pub struct Transpiled {
     pub bindings: Vec<Binding>,
 }
 
+/// Transpiling failed: each error, with its source location where it has
+/// one (find a [`crate::errors::RosyError`] in its chain). Displays as
+/// `Failed to transpile:` and the numbered errors.
+#[derive(Debug)]
+pub struct TranspileErrors {
+    pub errors: Vec<anyhow::Error>,
+}
+
+impl std::fmt::Display for TranspileErrors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Failed to transpile:")?;
+        for (i, err) in self.errors.iter().enumerate() {
+            write!(f, "\n#{}: {err:#}", i + 1)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for TranspileErrors {}
+
 /// Options for [`transpile_source`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TranspileOptions {
@@ -43,6 +65,10 @@ pub struct TranspileOptions {
     pub cosy_syntax: bool,
     /// Type every slot `ANY` (see `options::set_dynamic_types`).
     pub dynamic_types: bool,
+    /// Record each statement's source location at run time, so a failure
+    /// can say where it happened (see `options::set_source_locations`). The
+    /// body then calls `rosy_lib::output::at`.
+    pub source_locations: bool,
 }
 
 /// Parse, resolve and transpile `source`. `path`, when given, is where the
@@ -76,13 +102,15 @@ pub fn transpile_bound(
     // only on the syntax flag, so COSY source without a file gets a
     // synthetic `.fox` path (relative: INCLUDE resolves from the current
     // directory).
-    let synthetic = std::path::PathBuf::from("rosy-source.fox");
+    let synthetic = std::path::PathBuf::from(super::options::INLINE_SOURCE_NAME);
     let path = match path {
         None if opts.cosy_syntax => Some(synthetic.as_path()),
         other => other,
     };
     let was_dynamic = super::options::dynamic_types();
+    let had_locations = super::options::source_locations();
     super::options::set_dynamic_types(opts.dynamic_types);
+    super::options::set_source_locations(opts.source_locations);
     let result = crate::syntax_config::with_path(path, || {
         if opts.cosy_syntax {
             crate::syntax_config::set_cosy_syntax(true);
@@ -90,6 +118,7 @@ pub fn transpile_bound(
         transpile_inner(source, path, bindings)
     });
     super::options::set_dynamic_types(was_dynamic);
+    super::options::set_source_locations(had_locations);
     result
 }
 
@@ -109,13 +138,7 @@ fn transpile_inner(
     ast.bindings = bindings.to_vec();
     let TranspilationOutput { serialization, .. } = ast
         .transpile(&mut TranspilationInputContext::default())
-        .map_err(|errs| {
-            let mut combined = String::new();
-            for (i, err) in errs.iter().enumerate() {
-                combined.push_str(&format!("\n#{}: {err:#}", i + 1));
-            }
-            anyhow!("Failed to transpile:{combined}")
-        })?;
+        .map_err(|errors| TranspileErrors { errors })?;
 
     let needs_mpi_ctx = serialization.contains("rosy_mpi_context");
     let uses_mpi = serialization.contains("ploop_enter(")
@@ -211,6 +234,57 @@ mod tests {
         assert!(t.body.contains("rosy_println!"));
         assert!(!t.uses_mpi);
         assert!(!t.needs_real_mpi);
+    }
+
+    #[test]
+    fn source_locations_only_when_asked() {
+        let src = "BEGIN; VARIABLE (RE) X;\n PROCEDURE P; X := 1; ENDPROCEDURE;\n P; END;";
+        let plain = transpile_source(src, None, TranspileOptions::default()).unwrap();
+        assert!(
+            !plain.body.contains("rosy_lib::output::at("),
+            "{}",
+            plain.body
+        );
+        assert!(!plain.body.contains("__rosy_caller_loc"));
+        let opts = TranspileOptions {
+            source_locations: true,
+            ..Default::default()
+        };
+        let located = transpile_source(src, None, opts).unwrap();
+        // Inline source: no file; the call on line 3 and the body statement
+        // on line 2.
+        assert!(
+            located.body.contains("Loc { file: None, line: 3, col: 2 }"),
+            "{}",
+            located.body
+        );
+        assert!(
+            located
+                .body
+                .contains("Loc { file: None, line: 2, col: 15 }")
+        );
+        assert!(located.body.contains("let __rosy_caller_loc"));
+        assert!(located.body.contains("restore_location(__rosy_caller_loc)"));
+        // The switch doesn't outlive the call.
+        let again = transpile_source(src, None, TranspileOptions::default()).unwrap();
+        assert_eq!(again.body, plain.body);
+    }
+
+    #[test]
+    fn errors_keep_their_locations() {
+        let e = transpile_source("BEGIN; WRITE 6 Y; END;", None, TranspileOptions::default())
+            .unwrap_err();
+        assert!(
+            format!("{e}").starts_with("Failed to transpile:\n#1: "),
+            "{e}"
+        );
+        let t = e.downcast_ref::<TranspileErrors>().expect("structured");
+        let loc = t.errors[0]
+            .chain()
+            .filter_map(|c| c.downcast_ref::<crate::errors::RosyError>())
+            .find_map(|r| r.location.clone())
+            .expect("a location");
+        assert_eq!((loc.line, loc.col), (1, 8));
     }
 
     fn bind(src: &str, names: &[(&str, bool)]) -> Result<Transpiled> {

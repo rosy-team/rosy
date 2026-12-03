@@ -2,6 +2,8 @@
 name = "rosy-macros"
 version = "1.19.0"
 edition = "2024"
+# Span::line/column/file, for error locations.
+rust-version = "1.88"
 authors = ["hiibolt <rust@hiibolt.com>"]
 license = "MIT"
 description = "Embed Rosy programs in Rust: rosy! and include_rosy! transpile at compile time and return the program's output"
@@ -14,6 +16,7 @@ proc-macro = true
 # Only the transpiler: no language server, no package downloads.
 rosy-compiler = { version = "1.19.0", path = "../rosy-compiler", default-features = false }
 proc-macro-crate = "3"
+pest.workspace = true
 syn = { version = "2", default-features = false, features = ["parsing", "proc-macro"] }
 proc-macro2 = "1"
 

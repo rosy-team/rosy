@@ -124,6 +124,7 @@ pub use math::veunit::VeunitStatement;
 pub use math::vezero::VezeroStatement;
 
 pub use core::argget::ArggetStatement;
+pub use core::r#extern::ExternStatement;
 pub use core::imunit::ImunitStatement;
 pub use core::lfalse::LfalseStatement;
 pub use core::ltrue::LtrueStatement;
@@ -132,15 +133,14 @@ pub use core::memdpv::MemdpvStatement;
 pub use core::memfre::MemfreStatement;
 pub use core::memwrt::MemwrtStatement;
 pub use core::pnpro::PnproStatement;
-pub use core::pstore::PstoreStatement;
-pub use core::r#extern::ExternStatement;
-pub use math::coulsum::CoulsumStatement;
 pub use core::proot::ProotStatement;
+pub use core::pstore::PstoreStatement;
 pub use core::ranseed::RanseedStatement;
 pub use core::recst::RecstStatement;
 pub use core::reran::ReranStatement;
 pub use core::sleepm::SleepmStatement;
 pub use core::stcre::StcreStatement;
+pub use math::coulsum::CoulsumStatement;
 
 pub use da::cdf2::Cdf2Statement;
 pub use da::cdflo::CdfloStatement;
@@ -1227,6 +1227,11 @@ impl Transpile for Statement {
             })
         });
         context.statement = outer_statement;
-        result
+        result.map(|mut output| {
+            if let Some(marker) = crate::compiler::options::location_marker(&self.source_location) {
+                output.serialization = format!("{marker}\n{}", output.serialization);
+            }
+            output
+        })
     }
 }

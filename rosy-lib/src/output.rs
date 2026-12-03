@@ -125,11 +125,83 @@ pub fn elapsed_seconds() -> f64 {
         .as_secs_f64()
 }
 
+/// Where a statement of an embedded program is in its Rosy source (see
+/// [`at`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loc {
+    /// The source file, or `None` for source given as a string, whose
+    /// lines the embedder places (see [`Loc::render`]).
+    pub file: Option<&'static str>,
+    /// 1-based line in the source.
+    pub line: u32,
+    /// 1-based column in the source.
+    pub col: u32,
+}
+
+impl Loc {
+    /// `file:line:col`. A location without a file is in a string literal:
+    /// `literal` gives the Rust file it is in, and the 1-based line and
+    /// column of the string's first character, so its lines become lines of
+    /// that file. Without either it is `line L, col C`.
+    pub fn render(&self, literal: Option<(&str, u32, u32)>) -> String {
+        match (self.file, literal) {
+            (Some(file), _) => format!("{file}:{}:{}", self.line, self.col),
+            (None, Some((file, line, col))) => {
+                if self.line <= 1 {
+                    format!("{file}:{line}:{}", col + self.col.saturating_sub(1))
+                } else {
+                    format!("{file}:{}:{}", line + self.line - 1, self.col)
+                }
+            }
+            (None, None) => format!("line {}, col {}", self.line, self.col),
+        }
+    }
+}
+
+/// The statement an in-process run is on (runs are serialized, so one is
+/// enough). Null when nothing recorded a location.
+static CURRENT_LOC: std::sync::atomic::AtomicPtr<Loc> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Record the statement about to run. Programs transpiled with source
+/// locations call this before every statement: one relaxed store.
+#[inline(always)]
+pub fn at(loc: &'static Loc) {
+    CURRENT_LOC.store(
+        loc as *const Loc as *mut Loc,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The statement last recorded with [`at`] (a PROCEDURE or FUNCTION saves
+/// its caller's on entry).
+#[inline(always)]
+pub fn current_location() -> Option<&'static Loc> {
+    // Only `at` stores, and only `&'static` locations.
+    unsafe {
+        CURRENT_LOC
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .as_ref()
+    }
+}
+
+/// Put back a location saved with [`current_location`] (a PROCEDURE or
+/// FUNCTION returning normally, so its caller's later failures aren't put
+/// on the callee's last line).
+#[inline(always)]
+pub fn restore_location(loc: Option<&'static Loc>) {
+    let ptr = loc.map_or(std::ptr::null_mut(), |l| l as *const Loc as *mut Loc);
+    CURRENT_LOC.store(ptr, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// An in-process run that failed: what it printed before, and why.
 #[derive(Debug, Clone)]
 pub struct RunError {
     pub stdout: String,
     pub message: String,
+    /// The statement it failed on, when the program was transpiled with
+    /// source locations.
+    pub location: Option<Loc>,
 }
 
 impl std::fmt::Display for RunError {
@@ -177,6 +249,7 @@ pub fn run_captured_with<T>(
     let _guard = RUN_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     reset_process_state();
     *RUN_START.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+    restore_location(None);
 
     let old_dir = match dir {
         Some(d) => {
@@ -185,6 +258,7 @@ pub fn run_captured_with<T>(
                 return Err(RunError {
                     stdout: String::new(),
                     message: format!("cannot enter {}: {e}", d.display()),
+                    location: None,
                 });
             }
             old
@@ -206,7 +280,14 @@ pub fn run_captured_with<T>(
         let _ = std::env::set_current_dir(old);
     }
 
-    let fail = |message: String, stdout: String| Err(RunError { stdout, message });
+    let location = current_location().copied();
+    let fail = |message: String, stdout: String| {
+        Err(RunError {
+            stdout,
+            message,
+            location,
+        })
+    };
     match result {
         Ok(Ok(value)) => match flushed {
             Ok(()) => Ok((stdout, Some(value))),
@@ -233,6 +314,35 @@ pub fn run_captured_with<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loc_render() {
+        let in_file = Loc {
+            file: Some("a/b.fox"),
+            line: 4,
+            col: 3,
+        };
+        assert_eq!(in_file.render(Some(("src/main.rs", 10, 20))), "a/b.fox:4:3");
+        let inline = Loc {
+            file: None,
+            line: 3,
+            col: 9,
+        };
+        assert_eq!(
+            inline.render(Some(("src/main.rs", 10, 20))),
+            "src/main.rs:12:9"
+        );
+        let first = Loc {
+            file: None,
+            line: 1,
+            col: 5,
+        };
+        assert_eq!(
+            first.render(Some(("src/main.rs", 10, 20))),
+            "src/main.rs:10:24"
+        );
+        assert_eq!(inline.render(None), "line 3, col 9");
+    }
 
     fn hello() -> anyhow::Result<()> {
         crate::rosy_println!("{}", 42);

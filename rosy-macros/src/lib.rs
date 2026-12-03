@@ -5,7 +5,8 @@
 use proc_macro::TokenStream;
 use proc_macro2::{Delimiter, Group, TokenStream as TokenStream2, TokenTree};
 use rosy_compiler::api::{
-    BindingRequest, TranspileOptions, binding_input_ident, source_section, transpile_bound,
+    BindingRequest, TranspileErrors, TranspileOptions, binding_input_ident, source_section,
+    transpile_bound,
 };
 use std::path::{Path, PathBuf};
 use syn::parse::{Parse, ParseStream};
@@ -127,6 +128,7 @@ pub fn rosy(input: TokenStream) -> TokenStream {
     let args = syn::parse_macro_input!(input as Args);
     expand(
         &args.text.value(),
+        &args.text.token().to_string(),
         None,
         args.opts,
         &args.bindings,
@@ -148,13 +150,119 @@ pub fn include_rosy(input: TokenStream) -> TokenStream {
         Ok(f) => f,
         Err(e) => return error(span, &format!("cannot read {}: {e}", path.display())),
     };
+    // Named as rustc names files (relative to the build directory), so its
+    // run-time error locations read like rustc's.
+    let shown = PathBuf::from(display_path(&path));
     expand(
         source_section(&file),
-        Some(&path),
+        "",
+        Some(&shown),
         args.opts,
         &args.bindings,
         span,
     )
+}
+
+/// Where a string literal's content starts in its Rust file: the file as
+/// rustc shows it, and the 1-based line and column of the first character
+/// after the opening quote. `token` is the literal as written (`"..."`,
+/// `r#"..."#`).
+struct LiteralOrigin {
+    file: String,
+    line: u32,
+    col: u32,
+}
+
+fn literal_origin(span: proc_macro2::Span, token: &str) -> Option<LiteralOrigin> {
+    let span = span.unwrap();
+    let prefix = token.find('"')? + 1;
+    Some(LiteralOrigin {
+        file: span.file(),
+        line: span.line() as u32,
+        col: span.column() as u32 + prefix as u32,
+    })
+}
+
+/// A path as rustc shows paths: relative to the directory the build runs
+/// in (the workspace root under cargo) when it is inside it.
+fn display_path(path: &Path) -> String {
+    let cwd = std::env::current_dir().ok();
+    cwd.as_deref()
+        .and_then(|d| path.strip_prefix(d).ok())
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// `file:line:col` for a location in the Rosy source: in its own file, or
+/// for source given as a string, in the Rust file holding the string.
+fn place(file: Option<&Path>, line: usize, col: usize, literal: Option<&LiteralOrigin>) -> String {
+    let file =
+        file.filter(|f| *f != Path::new(rosy_compiler::compiler::options::INLINE_SOURCE_NAME));
+    match (file, literal) {
+        (Some(f), _) => format!("{}:{line}:{col}", display_path(f)),
+        (None, Some(o)) if line <= 1 => {
+            format!("{}:{}:{}", o.file, o.line, o.col as usize + col - 1)
+        }
+        (None, Some(o)) => format!("{}:{}:{col}", o.file, o.line as usize + line - 1),
+        (None, None) => format!("line {line}, col {col}"),
+    }
+}
+
+/// A failed transpile as compile errors at the macro: one per Rosy error,
+/// each with its place in the source (see [`place`]).
+fn transpile_error(
+    err: &rosy_compiler::api::Error,
+    literal: Option<&LiteralOrigin>,
+    span: proc_macro2::Span,
+) -> TokenStream {
+    let one = |e: &rosy_compiler::api::Error| -> String {
+        if let Some(r) = e
+            .chain()
+            .filter_map(|c| c.downcast_ref::<rosy_compiler::errors::RosyError>())
+            .find(|r| r.location.is_some())
+        {
+            let loc = r.location.as_ref().expect("found with a location");
+            return format!(
+                "Rosy: {}\n  --> {}: {}",
+                r.message,
+                place(loc.file.as_deref(), loc.line, loc.col, literal),
+                loc.snippet
+            );
+        }
+        if let Some(p) = e
+            .chain()
+            .find_map(|c| c.downcast_ref::<pest::error::Error<rosy_compiler::ast::Rule>>())
+        {
+            let (line, col) = match p.line_col {
+                pest::error::LineColLocation::Pos(lc)
+                | pest::error::LineColLocation::Span(lc, _) => lc,
+            };
+            return format!(
+                "Rosy: syntax error: {}\n  --> {}: {}",
+                p.variant.message(),
+                place(p.path().map(Path::new), line, col, literal),
+                p.line().trim()
+            );
+        }
+        format!("Rosy: {e:#}")
+    };
+    let messages: Vec<String> = match err.downcast_ref::<TranspileErrors>() {
+        Some(t) => t.errors.iter().map(one).collect(),
+        None => vec![one(err)],
+    };
+    let mut combined: Option<syn::Error> = None;
+    for m in messages {
+        let e = syn::Error::new(span, m);
+        match &mut combined {
+            Some(c) => c.combine(e),
+            None => combined = Some(e),
+        }
+    }
+    combined
+        .expect("at least one error")
+        .to_compile_error()
+        .into()
 }
 
 /// How the generated code reaches rosy-lib: through `rosy-embed` (under
@@ -184,6 +292,7 @@ fn error(span: proc_macro2::Span, msg: &str) -> TokenStream {
 
 fn expand(
     source: &str,
+    source_text: &str,
     path: Option<&Path>,
     opts: TranspileOptions,
     bindings: &[Bind],
@@ -194,9 +303,20 @@ fn expand(
         Err(msg) => return error(span, &msg),
     };
     let requests: Vec<BindingRequest> = bindings.iter().map(|b| b.request.clone()).collect();
+    // Where the source string's lines are in the Rust file (rosy!; for
+    // include_rosy! locations name the .fox/.rosy file itself).
+    let literal = if path.is_none() {
+        literal_origin(span, &source_text)
+    } else {
+        None
+    };
+    let opts = TranspileOptions {
+        source_locations: true,
+        ..opts
+    };
     let t = match transpile_bound(source, path, opts, &requests) {
         Ok(t) => t,
-        Err(e) => return error(span, &format!("Rosy: {e:#}")),
+        Err(e) => return transpile_error(&e, literal.as_ref(), span),
     };
     if t.needs_real_mpi {
         return error(
@@ -267,9 +387,16 @@ fn expand(
     {track}
     match rosy_lib::output::run_captured_with({dir}, __rosy_program) {{
         {finish}
-        Err(e) => panic!(\"Rosy program failed: {{e}}\"),
+        Err(e) => match e.location {{
+            Some(loc) => panic!(\"Rosy program failed at {{}}: {{e}}\", loc.render({literal_rt})),
+            None => panic!(\"Rosy program failed: {{e}}\"),
+        }},
     }}",
-        body = t.body
+        body = t.body,
+        literal_rt = match &literal {
+            Some(o) => format!("Some(({:?}, {}u32, {}u32))", o.file, o.line, o.col),
+            None => "None".to_string(),
+        },
     );
     let rest: TokenStream2 = match code.parse() {
         Ok(ts) => ts,
