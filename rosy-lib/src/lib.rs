@@ -34,6 +34,8 @@ pub mod fmmtree;
 pub mod intrinsics;
 #[cfg(feature = "mpi")]
 pub mod mpi;
+#[cfg(feature = "mpi")]
+mod mpi_buffers;
 #[cfg(not(feature = "mpi"))]
 mod mpi_serial;
 pub mod operators;

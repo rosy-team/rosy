@@ -17,6 +17,7 @@ use mpi::datatype::{Partition, PartitionMut};
 use mpi::topology::SimpleCommunicator;
 use mpi::traits::*;
 
+use crate::mpi_buffers::{Arena, all_gather_one, all_reduce, clear_for, refill, with_arena};
 use crate::fmmtree::{
     Bounds, FINEST_LEVEL, Leaf, box_centre, box_number, key_range, morton_key, neighbours,
 };
@@ -276,8 +277,7 @@ impl ParticleStore {
             Some(&key) => key_range(self.leaf_level[0] as u32, box_number(key, self.leaf_level[0] as u32)).0,
             None => u64::MAX,
         };
-        let mut starts = vec![0u64; ranks];
-        world.all_gather_into(&first, &mut starts[..]);
+        let starts = all_gather_one(world, &first);
         let mut snapped = vec![u64::MAX; ranks + 1];
         for r in (1..ranks).rev() {
             snapped[r] = starts[r].min(snapped[r + 1]);
@@ -1252,12 +1252,16 @@ impl ParticleStore {
         examined: &[u64],
     ) -> Result<Counts> {
         if level < DENSE_COUNT_LEVELS {
-            let mut local = vec![0u64; 1usize << (3 * level)];
-            for &key in &self.key {
-                local[box_number(key, level) as usize] += 1;
-            }
-            let mut global = vec![0u64; local.len()];
-            world.all_reduce_into(&local[..], &mut global[..], SystemOperation::sum());
+            let global = all_reduce(
+                world,
+                1usize << (3 * level),
+                |local: &mut [u64]| {
+                    for &key in &self.key {
+                        local[box_number(key, level) as usize] += 1;
+                    }
+                },
+                SystemOperation::sum(),
+            );
             return Ok(Counts::Dense(global));
         }
 
@@ -1334,61 +1338,70 @@ fn displacements(counts: &[mpi::Count]) -> Result<Vec<mpi::Count>> {
 /// Send `per_rank[r]` to rank `r`. Returns what each rank sent here.
 pub fn exchange<T>(world: &SimpleCommunicator, per_rank: &[Vec<T>]) -> Result<Vec<Vec<T>>>
 where
-    T: Equivalence + Clone + Default,
+    T: Equivalence + Clone + Default + 'static,
 {
     let ranks = world.size() as usize;
     ensure!(per_rank.len() == ranks, "exchange needs one buffer per rank");
-    let send_counts: Vec<mpi::Count> = per_rank.iter().map(|v| v.len() as mpi::Count).collect();
-    let mut recv_counts = vec![0 as mpi::Count; ranks];
-    world.all_to_all_into(&send_counts[..], &mut recv_counts[..]);
+    // The counts are buffers MPI sees too, so they are kept as well.
+    let (send_counts, recv_counts) = with_arena(|counts: &mut Arena<mpi::Count>| {
+        counts.send.clear();
+        counts.send.extend(per_rank.iter().map(|v| v.len() as mpi::Count));
+        refill(&mut counts.recv, ranks);
+        world.all_to_all_into(&counts.send[..], &mut counts.recv[..]);
+        (counts.send.clone(), counts.recv.clone())
+    });
     let send_displs = displacements(&send_counts)?;
     let recv_displs = displacements(&recv_counts)?;
-    // Buffers are never left empty: an empty Vec's pointer is its type's
-    // alignment, and for bytes that is 1, which Open MPI reads as
-    // MPI_IN_PLACE and rejects. One spare element keeps both on the heap.
-    let mut send: Vec<T> = Vec::with_capacity(per_rank.iter().map(|v| v.len()).sum::<usize>() + 1);
-    send.extend(per_rank.iter().flatten().cloned());
-    let sent = send.len();
-    send.push(T::default());
     let total: usize = recv_counts.iter().map(|&c| c as usize).sum();
-    let mut recv = vec![T::default(); total + 1];
-    {
-        let out = Partition::new(&send[..sent], &send_counts[..], &send_displs[..]);
-        let mut into = PartitionMut::new(&mut recv[..total], &recv_counts[..], &recv_displs[..]);
-        world.all_to_all_varcount_into(&out, &mut into);
-    }
-    let mut result = Vec::with_capacity(ranks);
-    let mut at = 0;
-    for &c in &recv_counts {
-        result.push(recv[at..at + c as usize].to_vec());
-        at += c as usize;
-    }
-    Ok(result)
+    with_arena(|arena: &mut Arena<T>| {
+        // Buffers are never left empty: an empty Vec's pointer is its type's
+        // alignment, and for bytes that is 1, which Open MPI reads as
+        // MPI_IN_PLACE and rejects. One spare element keeps both on the heap.
+        let send = &mut arena.send;
+        let sent: usize = per_rank.iter().map(|v| v.len()).sum();
+        clear_for(send, sent + 1);
+        send.extend(per_rank.iter().flatten().cloned());
+        send.push(T::default());
+        refill(&mut arena.recv, total + 1);
+        {
+            let out = Partition::new(&send[..sent], &send_counts[..], &send_displs[..]);
+            let mut into =
+                PartitionMut::new(&mut arena.recv[..total], &recv_counts[..], &recv_displs[..]);
+            world.all_to_all_varcount_into(&out, &mut into);
+        }
+        let mut result = Vec::with_capacity(ranks);
+        let mut at = 0;
+        for &c in &recv_counts {
+            result.push(arena.recv[at..at + c as usize].to_vec());
+            at += c as usize;
+        }
+        Ok(result)
+    })
 }
 
 /// Every rank's `mine`, concatenated in rank order, on every rank.
 /// Only for small data such as samples.
 pub fn gather_all<T>(world: &SimpleCommunicator, mine: &[T]) -> Result<Vec<T>>
 where
-    T: Equivalence + Clone + Default,
+    T: Equivalence + Clone + Default + 'static,
 {
-    let ranks = world.size() as usize;
     let count = mine.len() as mpi::Count;
-    let mut counts = vec![0 as mpi::Count; ranks];
-    world.all_gather_into(&count, &mut counts[..]);
+    let counts = all_gather_one(world, &count);
     let displs = displacements(&counts)?;
     let total: usize = counts.iter().map(|&c| c as usize).sum();
-    // A spare element keeps the buffers off dangling pointers (see exchange).
-    let mut all = vec![T::default(); total + 1];
-    let mut own: Vec<T> = Vec::with_capacity(mine.len() + 1);
-    own.extend_from_slice(mine);
-    own.push(T::default());
-    {
-        let mut into = PartitionMut::new(&mut all[..total], &counts[..], &displs[..]);
-        world.all_gather_varcount_into(&own[..mine.len()], &mut into);
-    }
-    all.truncate(total);
-    Ok(all)
+    with_arena(|arena: &mut Arena<T>| {
+        // A spare element keeps the buffers off dangling pointers (see exchange).
+        refill(&mut arena.recv, total + 1);
+        let own = &mut arena.send;
+        clear_for(own, mine.len() + 1);
+        own.extend_from_slice(mine);
+        own.push(T::default());
+        {
+            let mut into = PartitionMut::new(&mut arena.recv[..total], &counts[..], &displs[..]);
+            world.all_gather_varcount_into(&own[..mine.len()], &mut into);
+        }
+        Ok(arena.recv[..total].to_vec())
+    })
 }
 
 /// A variable passed to a `PS*` intrinsic: a real, or a list of reals.
