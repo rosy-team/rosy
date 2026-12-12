@@ -163,17 +163,24 @@ fn allgather_bytes(
     comm: &SimpleCommunicator,
     payload: &[u8],
 ) -> Result<(Vec<u8>, Vec<mpi::Count>, Vec<mpi::Count>)> {
-    let size = comm.size() as usize;
     let mine = count_of(payload.len())?;
-    let mut counts = vec![0 as mpi::Count; size];
-    comm.all_gather_into(&mine, &mut counts[..]);
+    let counts = crate::mpi_buffers::all_gather_one(comm, &mine);
     let displs = displacements(&counts)?;
     let total: usize = counts.iter().map(|&c| c as usize).sum();
-    let mut recv = vec![0u8; total];
-    {
-        let mut partition = PartitionMut::new(&mut recv[..], &counts[..], &displs[..]);
-        comm.all_gather_varcount_into(payload, &mut partition);
-    }
+    // Kept buffers (see `mpi_buffers`): this runs at every ENDPLOOP. A spare
+    // byte each keeps them off dangling pointers when nothing is sent.
+    let recv = crate::mpi_buffers::with_arena(|arena: &mut crate::mpi_buffers::Arena<u8>| {
+        crate::mpi_buffers::clear_for(&mut arena.send, payload.len() + 1);
+        arena.send.extend_from_slice(payload);
+        arena.send.push(0);
+        crate::mpi_buffers::refill(&mut arena.recv, total + 1);
+        {
+            let mut partition =
+                PartitionMut::new(&mut arena.recv[..total], &counts[..], &displs[..]);
+            comm.all_gather_varcount_into(&arena.send[..payload.len()], &mut partition);
+        }
+        arena.recv[..total].to_vec()
+    });
     Ok((recv, counts, displs))
 }
 

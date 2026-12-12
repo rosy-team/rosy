@@ -1,6 +1,6 @@
 [package]
 name = "rosy-macros"
-version = "1.19.0"
+version = "1.19.1"
 edition = "2024"
 # Span::line/column/file, for error locations.
 rust-version = "1.88"
@@ -14,14 +14,14 @@ proc-macro = true
 
 [dependencies]
 # Only the transpiler: no language server, no package downloads.
-rosy-compiler = { version = "1.19.0", path = "../rosy-compiler", default-features = false }
+rosy-compiler = { version = "1.19.1", path = "../rosy-compiler", default-features = false }
 proc-macro-crate = "3"
 pest.workspace = true
 syn = { version = "2", default-features = false, features = ["parsing", "proc-macro"] }
 proc-macro2 = "1"
 
 [build-dependencies]
-rosy-compiler = { version = "1.19.0", path = "../rosy-compiler", default-features = false }
+rosy-compiler = { version = "1.19.1", path = "../rosy-compiler", default-features = false }
 
 [dev-dependencies]
-rosy-lib = { version = "1.19.0", path = "../rosy-lib" }
+rosy-lib = { version = "1.19.1", path = "../rosy-lib" }
