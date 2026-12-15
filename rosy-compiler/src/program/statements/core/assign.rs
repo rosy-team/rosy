@@ -1837,6 +1837,40 @@ END ;
         assert_eq!(slot_type(&resolver, "C"), RosyType::ANY());
     }
 
+    /// A printed element with a real index does not show whether a cell
+    /// holds a real or a vector: COSY reads a real as a vector of length one
+    /// (`X|1` is X, `X|2` is out of bound; COSY 10.2). Such a cell stays a
+    /// static vector, so `XF := r ; XF := XF&r ; WRITE 6 (XF|1)` keeps its
+    /// in-place appends (the POLVAL benchmark). A vector index, a print of
+    /// the whole cell, and any element of a DA still show the kind.
+    #[test]
+    fn fox_printed_element_keeps_a_vector_typed() {
+        let resolver = resolve_fox(
+            r#"
+BEGIN ;
+PROCEDURE RUN ;
+VARIABLE NM 1 ; VARIABLE K 1 ; VARIABLE E 100 ; VARIABLE F 100 ;
+VARIABLE G 100 ; VARIABLE H 100 ; VARIABLE P 100 ; VARIABLE D 100 ;
+DAINI 2 1 0 NM ;
+E := 3 ; E := E&4 ; WRITE 6 (E|1) ;
+K := 2 ; F := 5 ; F := 1&2 ; F := 4 ; WRITE 6 (F|K)+1 ;
+G := 3 ; G := G&4 ; WRITE 6 (G|(1&2)) ;
+H := 3 ; H := H&4 ; WRITE 6 (H|1) H ;
+P := 3 ; P := P&4 ; WRITE 6 (P|1) (P|(1&1)) ;
+D := 6 ; D := DA(1) ; D := 7 ; WRITE 6 (D|1) ;
+ENDPROCEDURE ;
+RUN ;
+END ;
+"#,
+        );
+        assert_eq!(slot_type(&resolver, "E"), RosyType::VE());
+        assert_eq!(slot_type(&resolver, "F"), RosyType::VE());
+        assert_eq!(slot_type(&resolver, "G"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "H"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "P"), RosyType::ANY());
+        assert_eq!(slot_type(&resolver, "D"), RosyType::ANY());
+    }
+
     /// rosy-team/rosy#123 findings 21 and 49: statements that store a value
     /// of a known kind type an untyped destination. READ stores a real or a
     /// string (ANY), except into a `VARIABLE name 1` cell or a cell used in

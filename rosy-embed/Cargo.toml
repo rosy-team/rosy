@@ -1,6 +1,6 @@
 [package]
 name = "rosy-embed"
-version = "1.19.1"
+version = "1.19.2"
 edition = "2024"
 authors = ["hiibolt <rust@hiibolt.com>"]
 license = "MIT"
@@ -14,5 +14,5 @@ categories = ["science", "compilers"]
 [dependencies]
 # Exact versions: the macro generates code against this rosy-lib, so the
 # two must come from the same release.
-rosy-lib = { version = "=1.19.1", path = "../rosy-lib" }
-rosy-macros = { version = "=1.19.1", path = "../rosy-macros" }
+rosy-lib = { version = "=1.19.2", path = "../rosy-lib" }
+rosy-macros = { version = "=1.19.2", path = "../rosy-macros" }

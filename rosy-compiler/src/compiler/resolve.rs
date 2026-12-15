@@ -409,6 +409,13 @@ pub struct GraphNode {
     /// `WRITE` prints this cell (or an expression of it), so its runtime kind
     /// shows: a DA holding 7 prints a coefficient table where COSY prints 7.
     pub kind_observed: bool,
+    /// `WRITE` prints an element of this cell (`WRITE 6 V|I`): the index of
+    /// each such read. COSY reads a real as a vector of length one (`X|1`
+    /// is X, `X|2` is out of bound), so with a real index the element is
+    /// the same number whether the cell holds a real or a vector, and the
+    /// read does not show the kind. A vector index does (`X|(1&1)` is a
+    /// real on a real, a vector on a vector), as does any read of a DA.
+    pub element_reads: Vec<ExprRecipe>,
     /// `READ unit name` stores into this cell (a real or a string, by the
     /// text), or `READB unit name` (the kind of the record). Typed in
     /// `type_read_dests` once every assignment is known.
@@ -685,6 +692,7 @@ impl TypeResolver {
                     indexed: false,
                     type_probed: false,
                     kind_observed: false,
+                    element_reads: Vec::new(),
                     read_dest: false,
                     assign_recipes: Vec::new(),
                 },
@@ -709,6 +717,7 @@ impl TypeResolver {
                 indexed: false,
                 type_probed: false,
                 kind_observed: false,
+                element_reads: Vec::new(),
                 read_dest: false,
                 assign_recipes: Vec::new(),
             });
@@ -917,11 +926,32 @@ impl TypeResolver {
         match &expr.inner {
             ExprKind::Var(var) => mark(&var.identifier.name, &mut self.nodes),
             ExprKind::Ident(ident) => mark(&ident.name, &mut self.nodes),
+            ExprKind::Binary(bin) if bin.op == rosy_lib::BinaryOp::Extract => {
+                // An element of a plain cell: keep the index, the kind pass
+                // decides (see `element_reads`). Anything else on the left
+                // is observed as before.
+                let cell = match &bin.left.inner {
+                    ExprKind::Var(var)
+                        if var.identifier.paren_groups.is_empty()
+                            && var.identifier.bracket_indices.is_empty() =>
+                    {
+                        ctx.variables.get(&var.identifier.name).cloned()
+                    }
+                    ExprKind::Ident(ident) => ctx.variables.get(&ident.name).cloned(),
+                    _ => None,
+                };
+                match cell {
+                    Some(slot) if self.nodes.contains_key(&slot) => {
+                        let index =
+                            self.build_expr_recipe(&bin.right, ctx, &mut HashSet::new());
+                        self.nodes.get_mut(&slot).unwrap().element_reads.push(index);
+                    }
+                    _ => self.note_observed(&bin.left, ctx),
+                }
+            }
             ExprKind::Binary(bin) => {
                 self.note_observed(&bin.left, ctx);
-                if bin.op != rosy_lib::BinaryOp::Extract {
-                    self.note_observed(&bin.right, ctx);
-                }
+                self.note_observed(&bin.right, ctx);
             }
             ExprKind::Neg(neg) => self.note_observed(&neg.operand, ctx),
             ExprKind::Not(not) => self.note_observed(&not.operand, ctx),
@@ -2196,7 +2226,15 @@ impl TypeResolver {
                     _ => foreign = true,
                 }
             }
-            if foreign || (approx && node.kind_observed) {
+            // A printed element shows the kind unless the cell is a vector
+            // and every such index is a real.
+            let element_shows = !node.element_reads.is_empty()
+                && !(ty.base_type == B::VE
+                    && node.element_reads.iter().all(|index| {
+                        self.evaluate_recipe(index)
+                            .is_ok_and(|t| t.base_type == B::RE && t.dimensions == 0)
+                    }));
+            if foreign || (approx && (node.kind_observed || element_shows)) {
                 untyped.push(slot.clone());
             }
         }
