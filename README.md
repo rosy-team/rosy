@@ -2,13 +2,19 @@
 
 A modern transpiler for FOX/COSYScript and the Rosy scientific programming languages, designed for beam physics and differential algebra applications.
 
-Rosy transpiles source code into self-contained, native Rust executables - optimized native code with zero runtime dependencies.
+Rosy transpiles source code into self-contained, native Rust-based executables. It creates optimized native code with zero runtime dependencies.
 
-This project was largely developed to be a drop-in replacement for the COSY interpreter with improved safety, memory limits, performance, scalability, documentation, and modern tooling.
+## About
+
+Rosy was largely developed to be a drop-in replacement for the COSY interpreter with improved safety, memory limits, performance, scalability, documentation, and modern tooling. It aims to give existing COSY users a modern, improved experience;, and to give those interested a highly performant, flexible language that saves them the time of developing and verifying complex DA systems.  
+
+For example, to enhance the developer experience, it ships with editor extensions with syntax highlighting, completions, and error reporting; an LSP; static analysis tools; cross-language APIs; and a lot more. 
+
+Additionally, Rosy is open-source with detailed documentation, and welcomes contributors interested in furthering the language!
 
 ## Language Documentation
 
-The complete Rosy language reference — every operator, function, statement, and type — is in the **[Rustdoc documentation](https://docs.rs/rosy-compiler/latest/rosy_compiler/)**.
+The complete Rosy language reference - every operator, function, statement, and type - is in the **[Rustdoc documentation](https://docs.rs/rosy-compiler/latest/rosy_compiler/)**.
 
 ## Example
 
@@ -140,10 +146,10 @@ Use `--optimized` for any real computation. It produces significantly faster bin
 | **`--optimized`** | **~5s** | **Fastest** | **Production runs, benchmarks, beam physics** |
 
 `--optimized` enables:
-- **LTO** (link-time optimization) — whole-program optimization across all crate boundaries
-- **Single codegen unit** — allows inlining of DA hot paths across `taylor/` and `intrinsics/` modules
-- **SIMD DA operations** — `portable_simd` acceleration for differential algebra (requires nightly Rust)
-- **`panic = abort`** — eliminates unwinding overhead
+- **LTO** (link-time optimization) - whole-program optimization across all crate boundaries
+- **Single codegen unit** - allows inlining of DA hot paths across `taylor/` and `intrinsics/` modules
+- **SIMD DA operations** - `portable_simd` acceleration for differential algebra (requires nightly Rust)
+- **`panic = abort`** - eliminates unwinding overhead
 
 > **Recommendation:** Always use `--optimized` for actual physics runs. The extra ~3s of compile time is negligible compared to the runtime savings on any non-trivial computation. Reserve `--release` for rapid edit-run cycles during development.
 > 
