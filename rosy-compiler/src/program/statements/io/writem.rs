@@ -21,6 +21,12 @@
 //! `rosy_lib::core::mem_serial`); DA and CD use Rosy's own.
 //!
 //! WRITEM followed by READM round-trips correctly.
+//!
+//! ## Example
+//!
+//! ```text
+#![doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/constructs/statements/io/writem_readm_typed.rosy"))]
+//! ```
 
 use anyhow::{Context, Error, Result, ensure};
 use std::collections::BTreeSet;

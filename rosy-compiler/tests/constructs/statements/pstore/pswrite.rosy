@@ -1,0 +1,17 @@
+{ PSWRITE writes the first COUNT lines through the first process.
+  Expected (by hand): the first two lines; the third is past COUNT. }
+BEGIN;
+    VARIABLE (ST 3) LINES; VARIABLE (RE) UNIT; VARIABLE (RE) K; VARIABLE (ST) LINE; VARIABLE (RE) I;
+    LINES(1) := 'first line'; LINES(2) := 'second line'; LINES(3) := 'not written';
+    UNIT := 20; K := 2;
+    OPENF 20 'test_pswrite_tmp.txt' 'UNKNOWN';
+    PSWRITE UNIT LINES K;
+    CLOSEF 20;
+    OPENF 20 'test_pswrite_tmp.txt' 'OLD';
+    LOOP I 1 2; READ 20 LINE; WRITE 6 LINE; ENDLOOP;
+    CLOSEF 20;
+END;
+
+======= expect
+first line
+second line

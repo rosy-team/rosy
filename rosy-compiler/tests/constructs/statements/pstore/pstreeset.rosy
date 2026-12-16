@@ -1,0 +1,45 @@
+{ PSTREESET hands the next build its coordinates: here x * 10. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Expected (by hand): PSTREEALL gives 1 9 2 8; the cube's side is the x
+  extent, 8, plus 1E-11 (printed 8.000000000009999, the nearest double);
+  the build after that boosts the positions again: side 0.8 + 1E-11. }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) Q; VARIABLE (RE) WX; VARIABLE (RE) WY; VARIABLE (RE) WZ; VARIABLE (RE) G;
+    VARIABLE (VE) IDS; VARIABLE (RE) NOWN;
+    VARIABLE (VE) BX; VARIABLE (VE) BY; VARIABLE (VE) BZ; VARIABLE (RE) NT; VARIABLE (RE) I;
+    VARIABLE (RE) XMIN; VARIABLE (RE) YMIN; VARIABLE (RE) ZMIN; VARIABLE (RE) DZERO;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSGET X Y Z PX PY PZ F N E IDS NOWN;
+    BX := X; BY := Y; BZ := Z;
+    LOOP I 1 NOWN; BX(I) := 10*X(I); ENDLOOP;
+    PSTREESET BX BY BZ NOWN;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSTREEALL BX BY BZ NT;
+    PSBOUNDS XMIN YMIN ZMIN DZERO;
+    WRITE 6 'tree x by number: ' BX;
+    WRITE 6 'cube side: ' DZERO;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSBOUNDS XMIN YMIN ZMIN DZERO;
+    WRITE 6 'next build, cube side: ' DZERO;
+END;
+
+======= expect
+tree x by number: 
+   1.000000       9.000000       2.000000       8.000000       
+cube side: 
+  8.000000000009999     
+next build, cube side: 
+ 0.8000000000100000     

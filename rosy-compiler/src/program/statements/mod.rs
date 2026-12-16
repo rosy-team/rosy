@@ -45,15 +45,18 @@
 //! | Get imaginary unit | **[`core::imunit`]** |
 //! | Get process count | **[`core::pnpro`]** |
 //! | Test for the root process | **[`core::proot`]** |
-//! | Hand particles to the distributed store (`PSLOAD`) and build its tree (`PSBUILD`) | **[`core::pstore`]** |
-//! | Read or write the store's particles (`PSGET`, `PSPUT`, `PSHALO`) | **[`core::pstore`]** |
-//! | Get the store's leaf and neighbour lists (`PSLISTS`, `PSLEAFLOC`, `PSPREV`, `PSPOS`) | **[`core::pstore`]** |
-//! | Ask about the store's tree (`PSBOUNDS`, `PSSCALED`, `PSSIZES`) | **[`core::pstore`]** |
-//! | Run FMM passes across processes (`PSUP`, `PSDOWN`, `PSMSYNC`, `PSLSYNC`) | **[`core::pstore`]** |
-//! | Sum or maximise over all processes (`PSSUM`, `PSMAX`) | **[`core::pstore`]** |
-//! | Gather particles or output lines (`PSALL`, `PSSLICE`, `PSWRITE`) | **[`core::pstore`]** |
-//! | Balance processes by measured work (`PSCOST`) | **[`core::pstore`]** |
-//! | Drop particles from the store (`PSREMOVE`) | **[`core::pstore`]** |
+//! | Use the distributed particle store (MPI): overview | **[`pstore`]** |
+//! | Hand particles to the store and build its tree | **[`pstore::psload`]**, **[`pstore::psbuild`]** |
+//! | Read or write the store's particles | **[`pstore::psget`]**, **[`pstore::psput`]**, **[`pstore::pshalo`]** |
+//! | Get the store's leaf and neighbour lists | **[`pstore::pslists`]**, **[`pstore::psleafloc`]**, **[`pstore::psprev`]**, **[`pstore::pspos`]** |
+//! | Ask about the store's tree | **[`pstore::psbounds`]**, **[`pstore::psscaled`]**, **[`pstore::pssizes`]** |
+//! | Save and restore the store's tree | **[`pstore::pstreeall`]**, **[`pstore::pstreeset`]** |
+//! | Run FMM passes across processes | **[`pstore::psup`]**, **[`pstore::psdown`]**, **[`pstore::psmsync`]**, **[`pstore::pslsync`]** |
+//! | Sum or maximise over all processes | **[`pstore::pssum`]**, **[`pstore::pssumseq`]**, **[`pstore::psmax`]** |
+//! | Gather particles or output lines | **[`pstore::psall`]**, **[`pstore::psslice`]**, **[`pstore::pswrite`]** |
+//! | Balance processes by measured work | **[`pstore::pscost`]** |
+//! | See which process fmmcpp would give each leaf | **[`pstore::psfmmprocs`]** |
+//! | Drop particles from the store | **[`pstore::psremove`]** |
 //! | Call a C or Rust function (`EXTERN`) | **[`core::extern`]** |
 //! | Sum Coulomb forces over Taylor series (`COULSUM`) | **[`math::coulsum`]** |
 //! | Matrix operations | **[`math::linv`]**, **[`math::ldet`]**, **[`math::lev`]**, **[`math::mblock`]** |
@@ -65,6 +68,7 @@ pub mod da;
 pub mod io;
 pub mod kind;
 pub mod math;
+pub mod pstore;
 
 pub use kind::StmtKind;
 
@@ -134,7 +138,33 @@ pub use core::memfre::MemfreStatement;
 pub use core::memwrt::MemwrtStatement;
 pub use core::pnpro::PnproStatement;
 pub use core::proot::ProotStatement;
-pub use core::pstore::PstoreStatement;
+pub use pstore::psall::PsallStatement;
+pub use pstore::psbounds::PsboundsStatement;
+pub use pstore::psbuild::PsbuildStatement;
+pub use pstore::pscost::PscostStatement;
+pub use pstore::psdown::PsdownStatement;
+pub use pstore::psfmmprocs::PsfmmprocsStatement;
+pub use pstore::psget::PsgetStatement;
+pub use pstore::pshalo::PshaloStatement;
+pub use pstore::psleafloc::PsleaflocStatement;
+pub use pstore::pslists::PslistsStatement;
+pub use pstore::psload::PsloadStatement;
+pub use pstore::pslsync::PslsyncStatement;
+pub use pstore::psmax::PsmaxStatement;
+pub use pstore::psmsync::PsmsyncStatement;
+pub use pstore::pspos::PsposStatement;
+pub use pstore::psprev::PsprevStatement;
+pub use pstore::psput::PsputStatement;
+pub use pstore::psremove::PsremoveStatement;
+pub use pstore::psscaled::PsscaledStatement;
+pub use pstore::psslice::PssliceStatement;
+pub use pstore::pssizes::PssizesStatement;
+pub use pstore::pssum::PssumStatement;
+pub use pstore::pssumseq::PssumseqStatement;
+pub use pstore::pstreeall::PstreeallStatement;
+pub use pstore::pstreeset::PstreesetStatement;
+pub use pstore::psup::PsupStatement;
+pub use pstore::pswrite::PswriteStatement;
 pub use core::ranseed::RanseedStatement;
 pub use core::recst::RecstStatement;
 pub use core::reran::ReranStatement;
@@ -689,8 +719,242 @@ impl FromRule for Statement {
                         source_location: loc.clone(),
                     })
                 }),
-            Rule::pstore => PstoreStatement::from_rule(pair)
-                .context("...while building a particle-store statement!")
+            Rule::psall => PsallStatement::from_rule(pair)
+                .context("...while building PSALL statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psbounds => PsboundsStatement::from_rule(pair)
+                .context("...while building PSBOUNDS statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psbuild => PsbuildStatement::from_rule(pair)
+                .context("...while building PSBUILD statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pscost => PscostStatement::from_rule(pair)
+                .context("...while building PSCOST statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psdown => PsdownStatement::from_rule(pair)
+                .context("...while building PSDOWN statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psfmmprocs => PsfmmprocsStatement::from_rule(pair)
+                .context("...while building PSFMMPROCS statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psget => PsgetStatement::from_rule(pair)
+                .context("...while building PSGET statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pshalo => PshaloStatement::from_rule(pair)
+                .context("...while building PSHALO statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psleafloc => PsleaflocStatement::from_rule(pair)
+                .context("...while building PSLEAFLOC statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pslists => PslistsStatement::from_rule(pair)
+                .context("...while building PSLISTS statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psload => PsloadStatement::from_rule(pair)
+                .context("...while building PSLOAD statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pslsync => PslsyncStatement::from_rule(pair)
+                .context("...while building PSLSYNC statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psmax => PsmaxStatement::from_rule(pair)
+                .context("...while building PSMAX statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psmsync => PsmsyncStatement::from_rule(pair)
+                .context("...while building PSMSYNC statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pspos => PsposStatement::from_rule(pair)
+                .context("...while building PSPOS statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psprev => PsprevStatement::from_rule(pair)
+                .context("...while building PSPREV statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psput => PsputStatement::from_rule(pair)
+                .context("...while building PSPUT statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psremove => PsremoveStatement::from_rule(pair)
+                .context("...while building PSREMOVE statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psscaled => PsscaledStatement::from_rule(pair)
+                .context("...while building PSSCALED statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psslice => PssliceStatement::from_rule(pair)
+                .context("...while building PSSLICE statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pssizes => PssizesStatement::from_rule(pair)
+                .context("...while building PSSIZES statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pssum => PssumStatement::from_rule(pair)
+                .context("...while building PSSUM statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pssumseq => PssumseqStatement::from_rule(pair)
+                .context("...while building PSSUMSEQ statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pstreeall => PstreeallStatement::from_rule(pair)
+                .context("...while building PSTREEALL statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pstreeset => PstreesetStatement::from_rule(pair)
+                .context("...while building PSTREESET statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::psup => PsupStatement::from_rule(pair)
+                .context("...while building PSUP statement!")
+                .with_location(&loc)
+                .map(|opt| {
+                    opt.map(|stmt| Statement {
+                        inner: stmt.into(),
+                        source_location: loc.clone(),
+                    })
+                }),
+            Rule::pswrite => PswriteStatement::from_rule(pair)
+                .context("...while building PSWRITE statement!")
                 .with_location(&loc)
                 .map(|opt| {
                     opt.map(|stmt| Statement {

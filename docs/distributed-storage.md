@@ -293,8 +293,10 @@ store:
   whatever `k` values the program attached, sorted by old number, so the
   first rank can print PHAD's removal lines in PHAD's order.
 - **Then a fresh start.** After a call that removed something, the store is
-  as after `PSLOAD`: the next `PSBUILD` is a first build (balanced again,
-  earlier-neighbour lists empty), matching the restarted force cycle. A call
+  as after `PSLOAD`: the next `PSBUILD` is a first build (balanced again).
+  A first build builds twice, so its earlier-neighbour lists (`PSPREV`)
+  are those of its own first pass, not empty; PHAD's restarted force cycle
+  (`INITIAL=1`) does not read them. A call
   that removes nothing changes nothing, so a program can call it every step.
 - **Empty ranks** are allowed, and removing every particle leaves an empty
   store (the program stops, as PHAD does).

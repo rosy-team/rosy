@@ -1,0 +1,36 @@
+{ PSSUMSEQ adds in particle-number order, as a loop would. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Values by number: 1E16, 1, -1E16, 1.
+  Expected (by hand): 1E16 + 1 rounds back to 1E16 (doubles there are 2
+  apart), so the loop's sum is 1; the exact sum, PSSUM's, is 2. }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) Q; VARIABLE (RE) WX; VARIABLE (RE) WY; VARIABLE (RE) WZ; VARIABLE (RE) G;
+    VARIABLE (VE) IDS; VARIABLE (RE) NOWN;
+    VARIABLE (VE) V; VARIABLE (VE) BYNUMBER; VARIABLE (RE) SEQ; VARIABLE (RE) EXACT; VARIABLE (RE) I;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSGET X Y Z PX PY PZ F N E IDS NOWN;
+    BYNUMBER := 1E16 & 1 & -1E16 & 1;
+    V := 0 & 0 & 0 & 0;
+    LOOP I 1 NOWN; V(I) := BYNUMBER(IDS(I)); ENDLOOP;
+    PSSUMSEQ V NOWN SEQ;
+    PSSUM V NOWN EXACT;
+    WRITE 6 'in number order, as a loop adds: ' SEQ;
+    WRITE 6 'correctly rounded (PSSUM): ' EXACT;
+END;
+
+======= expect
+in number order, as a loop adds: 
+  1.000000000000000     
+correctly rounded (PSSUM): 
+  2.000000000000000     

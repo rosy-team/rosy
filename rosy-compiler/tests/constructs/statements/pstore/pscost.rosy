@@ -1,0 +1,35 @@
+{ PSCOST charges each leaf's measured work for the next build. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Expected (by hand): the same three leaves. On one process there is
+  nothing to balance; under MPI the next PSBUILD uses these costs. }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) Q; VARIABLE (RE) WX; VARIABLE (RE) WY; VARIABLE (RE) WZ; VARIABLE (RE) G;
+    VARIABLE (VE) SN; VARIABLE (VE) SSN; VARIABLE (VE) NN; VARIABLE (VE) SNN;
+    VARIABLE (VE) CX; VARIABLE (VE) CY; VARIABLE (VE) CZ; VARIABLE (RE) NLEAVES;
+    VARIABLE (RE) L; VARIABLE (RE) SECONDS;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSLISTS SN SSN NN SNN CX CY CZ NLEAVES;
+    LOOP L 1 NLEAVES;
+        SECONDS := 0.001*(SSN(L+1)-SSN(L));
+        PSCOST L SECONDS;
+    ENDLOOP;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSLISTS SN SSN NN SNN CX CY CZ NLEAVES;
+    WRITE 6 'leaves after the balanced build: ' NLEAVES;
+END;
+
+======= expect
+leaves after the balanced build: 
+  3.000000000000000     
