@@ -1,0 +1,36 @@
+{ PSMSYNC exchanges one level's multipole expansions, kept by the program
+  as untyped cells. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Expected: on one process there is nothing to exchange and the cells
+  stay as they are. Matches Rosy 1.19.2. }
+BEGIN;
+PROCEDURE RUN;
+    VARIABLE X 1 4; VARIABLE Y 1 4; VARIABLE Z 1 4; VARIABLE PX 1 4; VARIABLE PY 1 4; VARIABLE PZ 1 4;
+    VARIABLE F 1 4; VARIABLE N 1 4; VARIABLE E 1 4; VARIABLE COUNT 1; VARIABLE I 1;
+    VARIABLE Q 1; VARIABLE WX 1; VARIABLE WY 1; VARIABLE WZ 1; VARIABLE G 1;
+    VARIABLE NMULT 1; VARIABLE NLOC 1; VARIABLE DEPTH 1; VARIABLE LEVEL 1; VARIABLE LIST 1 100; VARIABLE NREC 1;
+    VARIABLE CELLS 100 10;
+    X(1) := 0.1; X(2) := 0.9; X(3) := 0.2; X(4) := 0.8;
+    Y(1) := 0.1; Y(2) := 0.9; Y(3) := 0.2; Y(4) := 0.2;
+    Z(1) := 0.1; Z(2) := 0.9; Z(3) := 0.2; Z(4) := 0.5;
+    LOOP I 1 4; PX(I) := I; PY(I) := I; PZ(I) := I; F(I) := 1; N(I) := 1; E(I) := 10*I; ENDLOOP;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSSIZES NMULT NLOC DEPTH;
+    { The program's own multipole expansions: one cell each, here just a label. }
+    LOOP I 1 10; CELLS(I) := 0; ENDLOOP;
+    LOOP I 1 NMULT; CELLS(I) := 'multipole '&ST(I); ENDLOOP;
+    LEVEL := 2;
+    PSUP LEVEL LIST NREC;
+    { ... form this level's expansions in CELLS from LIST ... }
+    PSMSYNC CELLS LEVEL;
+    LOOP I 1 NMULT; WRITE 6 CELLS(I); ENDLOOP;
+ENDPROCEDURE;
+RUN;
+END;
+
+======= expect
+multipole  1.000000000000000
+multipole  2.000000000000000
+multipole  3.000000000000000

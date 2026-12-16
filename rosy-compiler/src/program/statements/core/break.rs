@@ -1,11 +1,15 @@
-//! BREAK statement implementation.
-//!
-//! Syntax: `BREAK;`
+//! # BREAK Statement
 //!
 //! Exits the innermost enclosing WHILE or LOOP block immediately.
 //! Only valid inside WHILE or LOOP contexts - not valid inside PLOOP,
 //! and PROCEDURE/FUNCTION definitions create scope boundaries that
 //! reset loop context.
+//!
+//! ## Syntax
+//!
+//! ```text
+//! BREAK;
+//! ```
 //!
 //! ## Example
 //! ```text

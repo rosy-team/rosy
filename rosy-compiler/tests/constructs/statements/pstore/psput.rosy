@@ -1,0 +1,32 @@
+{ PSPUT writes changed particles back. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Expected (by hand): x + 1 and e + 0.5 for every particle, by number. }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) Q; VARIABLE (RE) WX; VARIABLE (RE) WY; VARIABLE (RE) WZ; VARIABLE (RE) G;
+    VARIABLE (VE) IDS; VARIABLE (RE) NOWN;
+    VARIABLE (RE) I;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSGET X Y Z PX PY PZ F N E IDS NOWN;
+    LOOP I 1 NOWN; X(I) := X(I)+1; E(I) := E(I)+0.5; ENDLOOP;
+    PSPUT X Y Z PX PY PZ E;
+    PSALL X Y Z PX PY PZ F N E COUNT;
+    WRITE 6 'x by number: ' X;
+    WRITE 6 'e by number: ' E;
+END;
+
+======= expect
+x by number: 
+   1.100000       1.900000       1.200000       1.800000       
+e by number: 
+   10.50000       20.50000       30.50000       40.50000       

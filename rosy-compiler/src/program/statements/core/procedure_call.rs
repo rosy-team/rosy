@@ -225,7 +225,7 @@ impl Transpile for ProcedureCallStatement {
         let proc_context = match context.procedures.get(&self.name) {
             Some(ctx) => ctx,
             None => {
-                if let Some(why) = super::pstore::unknown_statement_error(&self.name) {
+                if let Some(why) = crate::program::statements::pstore::unknown_statement_error(&self.name) {
                     return Err(vec![anyhow!("{why}")]);
                 }
                 if crate::syntax_config::is_cosy_syntax() && is_skippable_graphics_proc(&self.name)

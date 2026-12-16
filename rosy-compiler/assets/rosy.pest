@@ -108,7 +108,33 @@ statement   = _{
   | reran
   | pwtime
   | pnpro
-  | pstore
+  | psall
+  | psbounds
+  | psbuild
+  | pscost
+  | psdown
+  | psfmmprocs
+  | psget
+  | pshalo
+  | psleafloc
+  | pslists
+  | psload
+  | pslsync
+  | psmax
+  | psmsync
+  | pspos
+  | psprev
+  | psput
+  | psremove
+  | psscaled
+  | psslice
+  | pssizes
+  | pssum
+  | pssumseq
+  | pstreeall
+  | pstreeset
+  | psup
+  | pswrite
   | extern_stmt
   | coulsum
   | proot
@@ -189,6 +215,33 @@ longer_backf = @{ ^"BACKF" ~ (ASCII_ALPHANUMERIC | "_") }
 longer_ranseed = @{ ^"RANSEED" ~ (ASCII_ALPHANUMERIC | "_") }
 longer_intpol = @{ ^"INTPOL" ~ (ASCII_ALPHANUMERIC | "_") }
 longer_cpolval = @{ ^"CPOLVAL" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psall = @{ ^"PSALL" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psbounds = @{ ^"PSBOUNDS" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psbuild = @{ ^"PSBUILD" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pscost = @{ ^"PSCOST" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psdown = @{ ^"PSDOWN" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psfmmprocs = @{ ^"PSFMMPROCS" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psget = @{ ^"PSGET" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pshalo = @{ ^"PSHALO" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psleafloc = @{ ^"PSLEAFLOC" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pslists = @{ ^"PSLISTS" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psload = @{ ^"PSLOAD" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pslsync = @{ ^"PSLSYNC" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psmax = @{ ^"PSMAX" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psmsync = @{ ^"PSMSYNC" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pspos = @{ ^"PSPOS" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psprev = @{ ^"PSPREV" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psput = @{ ^"PSPUT" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psremove = @{ ^"PSREMOVE" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psscaled = @{ ^"PSSCALED" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psslice = @{ ^"PSSLICE" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pssizes = @{ ^"PSSIZES" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pssum = @{ ^"PSSUM" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pssumseq = @{ ^"PSSUMSEQ" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pstreeall = @{ ^"PSTREEALL" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pstreeset = @{ ^"PSTREESET" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_psup = @{ ^"PSUP" ~ (ASCII_ALPHANUMERIC | "_") }
+longer_pswrite = @{ ^"PSWRITE" ~ (ASCII_ALPHANUMERIC | "_") }
 longer_procedure = @{ ^"PROCEDURE" ~ (ASCII_ALPHANUMERIC | "_") }
 longer_function = @{ ^"FUNCTION" ~ (ASCII_ALPHANUMERIC | "_") }
 longer_loop = @{ ^"LOOP" ~ (ASCII_ALPHANUMERIC | "_") }
@@ -332,8 +385,36 @@ endif = { ^"ENDIF" ~ semicolon }
   /// [ SYSTEM / UTILITY ]
   pwtime = { ^"PWTIME" ~ variable_identifier ~ semicolon }
   pnpro = { ^"PNPRO" ~ variable_identifier ~ semicolon }
-  pstore = { pstore_name ~ string* ~ variable_identifier* ~ semicolon }
-  pstore_name = @{ (^"PSFMMPROCS" | ^"PSTREEALL" | ^"PSTREESET" | ^"PSSUMSEQ" | ^"PSREMOVE" | ^"PSWRITE" | ^"PSSLICE" | ^"PSLEAFLOC" | ^"PSSCALED" | ^"PSBOUNDS" | ^"PSLISTS" | ^"PSBUILD" | ^"PSMSYNC" | ^"PSLSYNC" | ^"PSSIZES" | ^"PSDOWN" | ^"PSLOAD" | ^"PSHALO" | ^"PSCOST" | ^"PSPREV" | ^"PSGET" | ^"PSPUT" | ^"PSPOS" | ^"PSSUM" | ^"PSMAX" | ^"PSALL" | ^"PSUP") ~ !(ASCII_ALPHANUMERIC | "_") }
+  /// [ DISTRIBUTED PARTICLE STORE ] (rosy-compiler/src/program/statements/pstore/)
+  psall = { !longer_psall ~ ^"PSALL" ~ ps_args ~ semicolon }
+  psbounds = { !longer_psbounds ~ ^"PSBOUNDS" ~ ps_args ~ semicolon }
+  psbuild = { !longer_psbuild ~ ^"PSBUILD" ~ ps_args ~ semicolon }
+  pscost = { !longer_pscost ~ ^"PSCOST" ~ ps_args ~ semicolon }
+  psdown = { !longer_psdown ~ ^"PSDOWN" ~ ps_args ~ semicolon }
+  psfmmprocs = { !longer_psfmmprocs ~ ^"PSFMMPROCS" ~ ps_args ~ semicolon }
+  psget = { !longer_psget ~ ^"PSGET" ~ ps_args ~ semicolon }
+  pshalo = { !longer_pshalo ~ ^"PSHALO" ~ ps_args ~ semicolon }
+  psleafloc = { !longer_psleafloc ~ ^"PSLEAFLOC" ~ ps_args ~ semicolon }
+  pslists = { !longer_pslists ~ ^"PSLISTS" ~ ps_args ~ semicolon }
+  psload = { !longer_psload ~ ^"PSLOAD" ~ ps_args ~ semicolon }
+  pslsync = { !longer_pslsync ~ ^"PSLSYNC" ~ ps_args ~ semicolon }
+  psmax = { !longer_psmax ~ ^"PSMAX" ~ ps_args ~ semicolon }
+  psmsync = { !longer_psmsync ~ ^"PSMSYNC" ~ ps_args ~ semicolon }
+  pspos = { !longer_pspos ~ ^"PSPOS" ~ ps_args ~ semicolon }
+  psprev = { !longer_psprev ~ ^"PSPREV" ~ ps_args ~ semicolon }
+  psput = { !longer_psput ~ ^"PSPUT" ~ ps_args ~ semicolon }
+  psremove = { !longer_psremove ~ ^"PSREMOVE" ~ ps_args ~ semicolon }
+  psscaled = { !longer_psscaled ~ ^"PSSCALED" ~ ps_args ~ semicolon }
+  psslice = { !longer_psslice ~ ^"PSSLICE" ~ ps_args ~ semicolon }
+  pssizes = { !longer_pssizes ~ ^"PSSIZES" ~ ps_args ~ semicolon }
+  pssum = { !longer_pssum ~ ^"PSSUM" ~ ps_args ~ semicolon }
+  pssumseq = { !longer_pssumseq ~ ^"PSSUMSEQ" ~ ps_args ~ semicolon }
+  pstreeall = { !longer_pstreeall ~ ^"PSTREEALL" ~ ps_args ~ semicolon }
+  pstreeset = { !longer_pstreeset ~ ^"PSTREESET" ~ ps_args ~ semicolon }
+  psup = { !longer_psup ~ ^"PSUP" ~ ps_args ~ semicolon }
+  pswrite = { !longer_pswrite ~ ^"PSWRITE" ~ ps_args ~ semicolon }
+  /// A store statement's variables. Strings parse, so the statement can refuse them by name.
+  ps_args = _{ (string | variable_identifier)* }
   /// EXTERN 'file' 'function' ['kinds'] variables;  (a C or Rust function the program supplies)
   extern_stmt = { extern_name ~ string* ~ variable_identifier* ~ semicolon }
   extern_name = @{ ^"EXTERN" ~ !(ASCII_ALPHANUMERIC | "_") }

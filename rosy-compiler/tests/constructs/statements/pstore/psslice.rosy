@@ -1,0 +1,24 @@
+{ This process's share, by number. On one process that is all of them.
+  Expected (by hand): particles 1 to 4, values as loaded. }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) FIRST;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    PSSLICE X Y Z PX PY PZ F N E FIRST COUNT;
+    WRITE 6 'this process: particles '&ST(FIRST)&' to '&ST(FIRST+COUNT-1);
+    WRITE 6 'e: ' E;
+END;
+
+======= expect
+this process: particles  1.000000000000000 to  4.000000000000000
+e: 
+   10.00000       20.00000       30.00000       40.00000       

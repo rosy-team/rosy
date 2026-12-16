@@ -1,0 +1,19 @@
+{ PSSUM rounds the exact sum once.
+  Expected (by hand): 0.1 + 0.2 + 0.3 is 0.6 correctly rounded; adding
+  in a loop rounds twice and gives 0.6000000000000001. }
+BEGIN;
+    VARIABLE (VE) V; VARIABLE (RE) K; VARIABLE (RE) TOTAL; VARIABLE (RE) I; VARIABLE (RE) LOOPED;
+    V := 0.1 & 0.2 & 0.3;
+    K := 3;
+    PSSUM V K TOTAL;
+    LOOPED := 0;
+    LOOP I 1 3; LOOPED := LOOPED+V(I); ENDLOOP;
+    WRITE 6 'PSSUM: ' TOTAL;
+    WRITE 6 'loop:  ' LOOPED;
+END;
+
+======= expect
+PSSUM: 
+ 0.6000000000000000     
+loop:  
+ 0.6000000000000001     

@@ -1,0 +1,27 @@
+{ PSLOAD numbers particles in load order; PSALL gives them back by number.
+  Expected: the loaded values, unchanged (by hand). }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    PSALL X Y Z PX PY PZ F N E COUNT;
+    WRITE 6 'particles: ' COUNT;
+    WRITE 6 'x by number: ' X;
+    WRITE 6 'e by number: ' E;
+END;
+
+======= expect
+particles: 
+  4.000000000000000     
+x by number: 
+  0.1000000      0.9000000      0.2000000      0.8000000       
+e by number: 
+   10.00000       20.00000       30.00000       40.00000       

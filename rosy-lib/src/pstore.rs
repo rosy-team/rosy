@@ -1753,105 +1753,25 @@ fn stats_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("ROSY_MPI_STATS").is_some())
 }
 
+/// The particle store's statements, one method each. The generated code
+/// calls them as `rosy_mpi_context.psload(...)`. The rosy-compiler
+/// documentation has a page for each statement, with its arguments and an
+/// example (`rosy_compiler::program::statements::pstore`).
+///
+/// Every process must make the same call, except [`Self::pscost`]. Arguments
+/// the statement only reads are `&dyn PsCell`, the others `&mut dyn PsCell`;
+/// a typed variable or an untyped cell both work. Positions and particle
+/// numbers count from 1.
 impl crate::mpi::RosyMPIContext {
-    /// Run one `PS*` intrinsic. Every rank must make the same call.
-    ///
-    /// - `PSLOAD x y z px py pz f n e count`: give the store the first
-    ///   `count` entries of this rank's arrays. Particle numbers continue
-    ///   from the last load, lower ranks first.
-    /// - `PSBUILD q wx wy wz relg`: recompute keys from positions boosted
-    ///   into the beam's rest frame exactly as PHAD's `SC_A` does it (`W =
-    ///   gamma*beta` of the common velocity, `relg = gamma`, both as the
-    ///   program computed them), move particles to their owners, rebuild
-    ///   leaves, fetch the halo. Stored positions stay in the lab frame.
-    /// - `PSGET x y z px py pz f n e ids nown`: fill the arrays with this
-    ///   rank's particles, then its halo copies. `ids` are particle
-    ///   numbers from 1. `nown` is how many entries are owned.
-    /// - `PSLISTS snumbs start_snumbs nnumbs start_nnumbs cx cy cz nleaves`:
-    ///   per-leaf source and neighbour lists as positions (from 1) into the
-    ///   `PSGET` arrays, with the offsets of each leaf's run and the leaf
-    ///   centres in the unit cube. Sources are in particle-number order.
-    ///   Neighbours come box by box, each box in particle-number order.
-    /// - `PSPUT x y z px py pz e`: store the first `nown` entries back.
-    /// - `PSSCALED sx sy sz`: positions in the unit cube the tree was built
-    ///   in (boosted, then scaled), for the same entries as `PSGET`.
-    /// - `PSSIZES nmult nloc depth`: how many multipoles and local
-    ///   expansions this rank holds, copies included, and the level count.
-    /// - `PSLEAFLOC index`: for each leaf, in `PSLISTS` order, the position
-    ///   of its local expansion.
-    /// - `PSUP level list count` and `PSDOWN level list count`: the work
-    ///   lists of [`ParticleStore::upward_list`] and
-    ///   [`ParticleStore::downward_list`].
-    /// - `PSMSYNC cells level` and `PSLSYNC cells level`: exchange this
-    ///   level's multipoles or local expansions between ranks.
-    /// - `PSHALO`: refresh the halo copies after `PSPUT`.
-    /// - `PSCOST leaf seconds`: charge `seconds` of work to owned leaf
-    ///   `leaf` (its position in `PSLISTS` order, from 1). The next
-    ///   `PSBUILD` balances the ranks by these costs plus the time each
-    ///   rank spent between `PSUP`/`PSDOWN` and the following sync. A
-    ///   program that never calls it is balanced by an estimate. It is
-    ///   local: ranks need not call it the same number of times.
-    /// - `PSBOUNDS xmin ymin zmin dzero`: the cube of the last `PSBUILD`,
-    ///   in the rest frame.
-    /// - `PSPREV ids start`: for each owned particle, the particle numbers
-    ///   (from 1) around it before the last `PSBUILD`, with offsets.
-    /// - `PSPOS ids positions`: local position of each particle number, 0
-    ///   when this rank holds no copy.
-    /// - `PSSUM values count total`: the sum over all ranks of the first
-    ///   `count` values, correctly rounded, so it does not depend on the
-    ///   rank count. With `ROSY_PS_ORDERED_SUM` set it instead adds one
-    ///   value per owned particle in particle-number order, as a
-    ///   one-process loop would; that gathers everything and is for
-    ///   comparisons only.
-    /// - `PSMAX values count max`: the largest of the first `count` values
-    ///   over all ranks, on every rank. Exact, so it does not depend on
-    ///   the rank count. `count` must be at least 1 on every rank.
-    /// - `PSALL x y z px py pz f n e count`: every particle in number order
-    ///   on the first rank, nothing elsewhere. For output only.
-    /// - `PSSLICE x y z px py pz f n e first count`: this rank's share of the
-    ///   particles in number order: particle numbers `first ..
-    ///   first+count-1`, with rank r getting the r-th of `ranks` equal runs
-    ///   of the numbers loaded. Lets every rank format and write its own
-    ///   part of an output file.
-    /// - `PSREMOVE keep info k removed nremoved ncool`: drop the owned
-    ///   particles whose `keep` flag (one per owned particle, in `PSGET`
-    ///   order) is 0. `info` holds `k` reals per owned particle, particle
-    ///   after particle (`k` may be 0). Every rank then holds `removed`: one
-    ///   row `old_number info(1..k)` per removed particle, all ranks' rows,
-    ///   sorted by old number, and `nremoved`, their count. Survivors are
-    ///   renumbered `1..` keeping their order, `old - (removed numbers below
-    ///   it)`, which is a one-process program's in-place compaction, and
-    ///   `ncool` (the trailing particles, cooling electrons in PHAD) drops by
-    ///   the removed numbers among the last `ncool`. No particle moves. When
-    ///   something was removed the store is as after `PSLOAD`: call
-    ///   `PSBUILD` before using the tree again (a first build: earlier
-    ///   neighbour lists start empty, as PHAD's restarted force cycle
-    ///   expects). When nothing was removed nothing changes.
-    /// - `PSTREEALL bx by bz count`: every particle's tree coordinates from
-    ///   the last `PSBUILD` (its position boosted into the rest frame,
-    ///   before scaling), in number order on the first rank, nothing
-    ///   elsewhere. They stay those of the build after `PSPUT` changes the
-    ///   positions.
-    /// - `PSTREESET bx by bz count`: tree coordinates for the first `count`
-    ///   particles this rank holds, in `PSGET` order. The next `PSBUILD`
-    ///   builds from them as given, instead of boosting those positions,
-    ///   and then forgets them.
-    /// - `PSSUMSEQ values count total`: the sum of one value per owned
-    ///   particle in particle-number order, from +0, exactly as a
-    ///   one-process loop adds, on every rank. Each rank adds one run of
-    ///   numbers onto the total passed on by the rank before.
-    /// - `PSFMMPROCS nprocs balance procs`: for each owned leaf, in
-    ///   `PSLISTS` order, the process (from 1) `fmmcpp` would deal it to
-    ///   among `nprocs`, with its load balancing if `balance` > 0. See
-    ///   [`fmmcpp_deal`].
-    /// - `PSWRITE unit lines count`: the first `count` strings of every
-    ///   rank's `lines`, lower ranks first, written as lines to file `unit`
-    ///   by the first rank (only it needs the file open), in one write.
-    ///   With `PSSLICE`, every rank formats its own run of particles and
-    ///   the file comes out in particle order.
-    pub fn ps_call(&mut self, name: &str, args: &mut [&mut dyn PsCell]) -> Result<()> {
+    /// Runs one statement's work and adds its time to the stats report
+    /// (`ROSY_MPI_STATS`), in its [`PS_INTRINSICS`] slot.
+    fn ps_timed(
+        &mut self,
+        name: &str,
+        work: impl FnOnce(&mut ParticleStore, &SimpleCommunicator) -> Result<()>,
+    ) -> Result<()> {
         let started = std::time::Instant::now();
-        let result = self.ps_call_timed(name, args);
+        let result = work(&mut self.pstore, &self.world);
         let slots = PS_INTRINSICS.len() + BUILD_PARTS.len();
         if self.pstore.call_seconds.len() != slots {
             self.pstore.call_seconds.resize(slots, 0.0);
@@ -1862,468 +1782,861 @@ impl crate::mpi::RosyMPIContext {
         result
     }
 
-    fn ps_call_timed(&mut self, name: &str, args: &mut [&mut dyn PsCell]) -> Result<()> {
+    /// `PSLOAD x y z px py pz f n e count`: hands the store the first
+    /// `count` entries of this process's arrays. Particle numbers continue
+    /// from the last load, lower processes first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn psload(
+        &mut self,
+        x: &dyn PsCell,
+        y: &dyn PsCell,
+        z: &dyn PsCell,
+        px: &dyn PsCell,
+        py: &dyn PsCell,
+        pz: &dyn PsCell,
+        f: &dyn PsCell,
+        n: &dyn PsCell,
+        e: &dyn PsCell,
+        count: &dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSLOAD", |store, world| {
+            let count = count.ps_scalar()? as usize;
+            let columns: Vec<Vec<f64>> =
+                [x, y, z, px, py, pz, f, n, e].iter().map(|a| a.ps_values()).collect::<Result<_>>()?;
+            let short = columns.iter().any(|c| c.len() < count);
+            let counts = gather_all(world, &[if short { u64::MAX } else { count as u64 }])?;
+            ensure!(
+                !counts.contains(&u64::MAX),
+                "PSLOAD: an array is shorter than the particle count"
+            );
+            let me = world.rank() as usize;
+            let base = store.loaded + counts[..me].iter().sum::<u64>();
+            store.loaded += counts.iter().sum::<u64>();
+            for i in 0..count {
+                let mut data = [0.0; FIELDS];
+                for (d, column) in data.iter_mut().zip(&columns) {
+                    *d = column[i];
+                }
+                store.push(base + i as u64, data);
+            }
+            Ok(())
+        })
+    }
+
+    /// `PSBUILD q wx wy wz relg`: recomputes keys from positions boosted
+    /// into the beam's rest frame exactly as PHAD's `SC_A` does it (`W =
+    /// gamma*beta` of the common velocity, `relg = gamma`, both as the
+    /// program computed them), moves particles to their owners, rebuilds
+    /// the leaves and fetches the halo. Stored positions stay in the lab
+    /// frame. `q` is the refinement threshold.
+    pub fn psbuild(
+        &mut self,
+        q: &dyn PsCell,
+        wx: &dyn PsCell,
+        wy: &dyn PsCell,
+        wz: &dyn PsCell,
+        relg: &dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSBUILD", |store, world| {
+            let q = q.ps_scalar()? as usize;
+            let frame = Frame {
+                w: [wx.ps_scalar()?, wy.ps_scalar()?, wz.ps_scalar()?],
+                relg: relg.ps_scalar()?,
+            };
+            // The first build has no work estimates yet, so it balances
+            // by count. Build once to get them, then again to use them.
+            let passes = if store.leaves.is_empty() { 2 } else { 1 };
+            store.apply_costs(world)?;
+            let mut parts = [0.0f64; 4];
+            let mut mark = std::time::Instant::now();
+            let mut lap = |part: usize| {
+                parts[part] += mark.elapsed().as_secs_f64();
+                mark = std::time::Instant::now();
+            };
+            for _ in 0..passes {
+                store.rebuild(world, q, frame)?;
+                lap(0);
+                store.build_plan(world)?;
+                lap(1);
+                store.exchange_halo(world)?;
+                lap(2);
+            }
+            store.fetch_previous(world)?;
+            lap(3);
+            // Coordinates handed in by PSTREESET serve one build only.
+            for d in &mut store.data {
+                d[GIVEN] = 0.0;
+            }
+            store.call_seconds.resize(PS_INTRINSICS.len() + BUILD_PARTS.len(), 0.0);
+            for (slot, part) in store.call_seconds[PS_INTRINSICS.len()..].iter_mut().zip(parts) {
+                *slot += part;
+            }
+            store.leaf_cost = vec![0.0; store.leaves.len()];
+            Ok(())
+        })
+    }
+
+    /// `PSCOST leaf seconds`: charges `seconds` of work to owned leaf
+    /// `leaf` (its position in `PSLISTS` order, from 1). The next
+    /// `PSBUILD` balances the processes by these costs plus the time each
+    /// spent between `PSUP`/`PSDOWN` and the following sync. A program that
+    /// never calls it is balanced by an estimate. Only the calling process
+    /// is involved: processes need not call it the same number of times.
+    pub fn pscost(&mut self, leaf: &dyn PsCell, seconds: &dyn PsCell) -> Result<()> {
+        self.ps_timed("PSCOST", |store, _| {
+            let leaf = leaf.ps_scalar()?;
+            let seconds = seconds.ps_scalar()?;
+            ensure!(
+                leaf >= 1.0 && leaf as usize <= store.leaf_cost.len(),
+                "PSCOST: leaf {leaf} is not one of this rank's {} leaves",
+                store.leaf_cost.len()
+            );
+            store.leaf_cost[leaf as usize - 1] += seconds.max(0.0);
+            Ok(())
+        })
+    }
+
+    /// `PSGET x y z px py pz f n e ids nown`: fills the arrays with this
+    /// process's particles, then its halo copies, then the copies of
+    /// earlier neighbours `PSPREV` names. `ids` are particle numbers from 1;
+    /// `nown` is how many entries are owned.
+    #[allow(clippy::too_many_arguments)]
+    pub fn psget(
+        &mut self,
+        x: &mut dyn PsCell,
+        y: &mut dyn PsCell,
+        z: &mut dyn PsCell,
+        px: &mut dyn PsCell,
+        py: &mut dyn PsCell,
+        pz: &mut dyn PsCell,
+        f: &mut dyn PsCell,
+        n: &mut dyn PsCell,
+        e: &mut dyn PsCell,
+        ids: &mut dyn PsCell,
+        nown: &mut dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSGET", |store, _| {
+            let all = || store.data.iter().chain(&store.halo_data).chain(&store.far_data);
+            let column = |field: usize, arg: &mut dyn PsCell| arg.ps_set_values(all().map(|d| d[field]).collect());
+            column(0, x)?;
+            column(1, y)?;
+            column(2, z)?;
+            column(3, px)?;
+            column(4, py)?;
+            column(5, pz)?;
+            column(6, f)?;
+            column(7, n)?;
+            column(8, e)?;
+            let id = store.id.iter().chain(&store.halo_id).chain(&store.far_id);
+            ids.ps_set_values(id.map(|&id| (id + 1) as f64).collect())?;
+            nown.ps_set_scalar(store.len() as f64)?;
+            Ok(())
+        })
+    }
+
+    /// `PSLISTS snumbs start_snumbs nnumbs start_nnumbs cx cy cz nleaves`:
+    /// per-leaf source and neighbour lists as positions (from 1) into the
+    /// `PSGET` arrays, with the offsets of each leaf's run and the leaf
+    /// centres in the unit cube. Sources are in particle-number order.
+    /// Neighbours come box by box, each box in particle-number order.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pslists(
+        &mut self,
+        snumbs: &mut dyn PsCell,
+        start_snumbs: &mut dyn PsCell,
+        nnumbs: &mut dyn PsCell,
+        start_nnumbs: &mut dyn PsCell,
+        cx: &mut dyn PsCell,
+        cy: &mut dyn PsCell,
+        cz: &mut dyn PsCell,
+        nleaves: &mut dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSLISTS", |store, _| {
+            let (mut own, mut own_start) = (Vec::new(), vec![1.0]);
+            let (mut near, mut near_start) = (Vec::new(), vec![1.0]);
+            let mut centre: [Vec<f64>; 3] = Default::default();
+            for leaf in &store.leaves {
+                let mine = store.box_positions(leaf.level, leaf.number);
+                own.extend(mine.iter().map(|&p| (p + 1) as f64));
+                own_start.push((own.len() + 1) as f64);
+                // Box by box, as `fmmcpp` writes them. PHAD sorts each
+                // leaf's list itself.
+                let around = store.neighbour_positions(leaf);
+                near.extend(around.iter().map(|&p| (p + 1) as f64));
+                near_start.push((near.len() + 1) as f64);
+                let c = crate::fmmtree::box_centre(leaf.level, leaf.number);
+                for a in 0..3 {
+                    centre[a].push(c[a]);
+                }
+            }
+            let [centre_x, centre_y, centre_z] = centre;
+            let leaves = store.leaves.len() as f64;
+            snumbs.ps_set_values(own)?;
+            start_snumbs.ps_set_values(own_start)?;
+            nnumbs.ps_set_values(near)?;
+            start_nnumbs.ps_set_values(near_start)?;
+            cx.ps_set_values(centre_x)?;
+            cy.ps_set_values(centre_y)?;
+            cz.ps_set_values(centre_z)?;
+            nleaves.ps_set_scalar(leaves)?;
+            Ok(())
+        })
+    }
+
+    /// `PSPUT x y z px py pz e`: stores the first `nown` entries back.
+    #[allow(clippy::too_many_arguments)]
+    pub fn psput(
+        &mut self,
+        x: &dyn PsCell,
+        y: &dyn PsCell,
+        z: &dyn PsCell,
+        px: &dyn PsCell,
+        py: &dyn PsCell,
+        pz: &dyn PsCell,
+        e: &dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSPUT", |store, _| {
+            for (&field, arg) in PUT_FIELDS.iter().zip([x, y, z, px, py, pz, e]) {
+                let values = arg.ps_values()?;
+                ensure!(values.len() >= store.len(), "PSPUT: array is shorter than the owned particles");
+                for (d, v) in store.data.iter_mut().zip(values) {
+                    d[field] = v;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// `PSSCALED sx sy sz`: positions in the unit cube the tree was built
+    /// in (boosted, then scaled), for the same entries as `PSGET`.
+    pub fn psscaled(&mut self, sx: &mut dyn PsCell, sy: &mut dyn PsCell, sz: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSSCALED", |store, _| {
+            let bounds = store.bounds.ok_or_else(|| anyhow::anyhow!("PSSCALED before PSBUILD"))?;
+            let all = || store.data.iter().chain(&store.halo_data).chain(&store.far_data);
+            let axis = |axis: usize, arg: &mut dyn PsCell| {
+                arg.ps_set_values(all().map(|d| bounds.scale(tree_of(d))[axis]).collect())
+            };
+            axis(0, sx)?;
+            axis(1, sy)?;
+            axis(2, sz)?;
+            Ok(())
+        })
+    }
+
+    /// `PSSIZES nmult nloc depth`: how many multipoles and local
+    /// expansions this process holds, copies included, and the level count.
+    pub fn pssizes(&mut self, nmult: &mut dyn PsCell, nloc: &mut dyn PsCell, depth: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSSIZES", |store, _| {
+            nmult.ps_set_scalar(store.plan.multipole_index.len() as f64)?;
+            nloc.ps_set_scalar(store.plan.local_index.len() as f64)?;
+            depth.ps_set_scalar(store.plan.depth as f64)?;
+            Ok(())
+        })
+    }
+
+    /// `PSLEAFLOC index`: for each leaf, in `PSLISTS` order, the position
+    /// of its local expansion.
+    pub fn psleafloc(&mut self, index: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSLEAFLOC", |store, _| {
+            let positions = store
+                .leaves
+                .iter()
+                .map(|leaf| (store.plan.local_index[&(leaf.level, leaf.number)] + 1) as f64)
+                .collect();
+            index.ps_set_values(positions)?;
+            Ok(())
+        })
+    }
+
+    /// `PSUP level list count`: the work list of
+    /// [`ParticleStore::upward_list`]. Starts the clock the next sync stops.
+    pub fn psup(&mut self, level: &dyn PsCell, list: &mut dyn PsCell, count: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSUP", |store, _| pass_list(store, level, list, count, ParticleStore::upward_list))
+    }
+
+    /// `PSDOWN level list count`: the work list of
+    /// [`ParticleStore::downward_list`]. Starts the clock the next sync stops.
+    pub fn psdown(&mut self, level: &dyn PsCell, list: &mut dyn PsCell, count: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSDOWN", |store, _| pass_list(store, level, list, count, ParticleStore::downward_list))
+    }
+
+    /// `PSMSYNC cells level`: exchanges this level's multipole expansions
+    /// between processes.
+    pub fn psmsync(&mut self, cells: &mut dyn PsCell, level: &dyn PsCell) -> Result<()> {
+        self.ps_timed("PSMSYNC", |store, world| {
+            if let Some(mark) = store.pass_mark.take() {
+                store.pass_seconds += mark.elapsed().as_secs_f64();
+            }
+            let level = level.ps_scalar()? as u32;
+            let plan = &store.plan;
+            let parts = store.sync_cells(world, cells.ps_cells()?, level, &plan.multipole_users, &plan.ghost_multipoles, &plan.multipole_index)?;
+            store.add_sync_parts(parts);
+            Ok(())
+        })
+    }
+
+    /// `PSLSYNC cells level`: exchanges this level's local expansions
+    /// between processes.
+    pub fn pslsync(&mut self, cells: &mut dyn PsCell, level: &dyn PsCell) -> Result<()> {
+        self.ps_timed("PSLSYNC", |store, world| {
+            if let Some(mark) = store.pass_mark.take() {
+                store.pass_seconds += mark.elapsed().as_secs_f64();
+            }
+            let level = level.ps_scalar()? as u32;
+            let plan = &store.plan;
+            let parts = store.sync_cells(world, cells.ps_cells()?, level, &plan.local_users, &plan.ghost_locals, &plan.local_index)?;
+            store.add_sync_parts(parts);
+            Ok(())
+        })
+    }
+
+    /// `PSHALO`: refreshes the halo copies after `PSPUT`.
+    pub fn pshalo(&mut self) -> Result<()> {
+        self.ps_timed("PSHALO", |store, world| store.exchange_halo(world))
+    }
+
+    /// `PSBOUNDS xmin ymin zmin dzero`: the cube of the last `PSBUILD`, in
+    /// the rest frame.
+    pub fn psbounds(
+        &mut self,
+        xmin: &mut dyn PsCell,
+        ymin: &mut dyn PsCell,
+        zmin: &mut dyn PsCell,
+        dzero: &mut dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSBOUNDS", |store, _| {
+            let bounds = store.bounds.ok_or_else(|| anyhow::anyhow!("PSBOUNDS before PSBUILD"))?;
+            xmin.ps_set_scalar(bounds.min[0])?;
+            ymin.ps_set_scalar(bounds.min[1])?;
+            zmin.ps_set_scalar(bounds.min[2])?;
+            dzero.ps_set_scalar(bounds.dzero)?;
+            Ok(())
+        })
+    }
+
+    /// `PSPREV ids start`: for each owned particle, the particle numbers
+    /// (from 1) around it before the last `PSBUILD`, with offsets.
+    pub fn psprev(&mut self, ids: &mut dyn PsCell, start: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSPREV", |store, _| {
+            let mut all = Vec::new();
+            let mut starts = vec![1.0];
+            for list in &store.prev {
+                all.extend(list.iter().map(|&id| (id + 1) as f64));
+                starts.push((all.len() + 1) as f64);
+            }
+            ids.ps_set_values(all)?;
+            start.ps_set_values(starts)?;
+            Ok(())
+        })
+    }
+
+    /// `PSPOS ids positions`: local position of each particle number, 0
+    /// when this process holds no copy.
+    pub fn pspos(&mut self, ids: &dyn PsCell, positions: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSPOS", |store, _| {
+            let found = ids
+                .ps_values()?
+                .iter()
+                .map(|&id| match store.position_of.get(&((id - 1.0) as u64)) {
+                    Some(&p) if id >= 1.0 => (p + 1) as f64,
+                    _ => 0.0,
+                })
+                .collect();
+            positions.ps_set_values(found)?;
+            Ok(())
+        })
+    }
+
+    /// `PSSUM values count total`: the sum over all processes of the first
+    /// `count` values, correctly rounded, so it does not depend on the
+    /// process count. With `ROSY_PS_ORDERED_SUM` set it instead adds one
+    /// value per owned particle in particle-number order, as a one-process
+    /// loop would; that gathers everything and is for comparisons only.
+    pub fn pssum(&mut self, values: &dyn PsCell, count: &dyn PsCell, total: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSSUM", |store, world| {
+            let count = count.ps_scalar()? as usize;
+            let values = values.ps_values()?;
+            ensure!(values.len() >= count, "PSSUM: array is shorter than the count");
+            let sum = if std::env::var_os("ROSY_PS_ORDERED_SUM").is_some() {
+                ensure!(count == store.len(), "PSSUM in ordered mode sums one value per owned particle");
+                let ids = gather_all(world, &store.id)?;
+                let all = gather_all(world, &values[..count])?;
+                let mut order: Vec<usize> = (0..ids.len()).collect();
+                order.sort_unstable_by_key(|&i| ids[i]);
+                order.iter().fold(0.0, |sum, &i| sum + all[i])
+            } else {
+                let partials = gather_all(world, &exact_partials(&values[..count]))?;
+                round_partials(exact_partials(&partials))
+            };
+            total.ps_set_scalar(sum)?;
+            Ok(())
+        })
+    }
+
+    /// `PSMAX values count max`: the largest of the first `count` values
+    /// over all processes, on every process. Exact, so it does not depend
+    /// on the process count. `count` must be at least 1 on every process.
+    pub fn psmax(&mut self, values: &dyn PsCell, count: &dyn PsCell, max: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSMAX", |_, world| {
+            let count = count.ps_scalar()? as usize;
+            let values = values.ps_values()?;
+            ensure!(count >= 1, "PSMAX: count must be at least 1");
+            ensure!(values.len() >= count, "PSMAX: array is shorter than the count");
+            let mine = values[..count].iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mut all = 0.0f64;
+            world.all_reduce_into(&mine, &mut all, SystemOperation::max());
+            max.ps_set_scalar(all)?;
+            Ok(())
+        })
+    }
+
+    /// `PSALL x y z px py pz f n e count`: every particle in number order
+    /// on the first process, nothing elsewhere. For output only.
+    #[allow(clippy::too_many_arguments)]
+    pub fn psall(
+        &mut self,
+        x: &mut dyn PsCell,
+        y: &mut dyn PsCell,
+        z: &mut dyn PsCell,
+        px: &mut dyn PsCell,
+        py: &mut dyn PsCell,
+        pz: &mut dyn PsCell,
+        f: &mut dyn PsCell,
+        n: &mut dyn PsCell,
+        e: &mut dyn PsCell,
+        count: &mut dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSALL", |store, world| {
+            let ranks = world.size() as usize;
+            let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+            let mut values: Vec<Vec<f64>> = vec![Vec::new(); ranks];
+            ids[0] = store.id.clone();
+            values[0] = store.data.iter().flatten().copied().collect();
+            let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
+            let values: Vec<f64> = exchange(world, &values)?.into_iter().flatten().collect();
+            let mut order: Vec<usize> = (0..ids.len()).collect();
+            order.sort_unstable_by_key(|&i| ids[i]);
+            let column = |field: usize, arg: &mut dyn PsCell| {
+                arg.ps_set_values(order.iter().map(|&i| values[FIELDS * i + field]).collect())
+            };
+            column(0, x)?;
+            column(1, y)?;
+            column(2, z)?;
+            column(3, px)?;
+            column(4, py)?;
+            column(5, pz)?;
+            column(6, f)?;
+            column(7, n)?;
+            column(8, e)?;
+            count.ps_set_scalar(ids.len() as f64)?;
+            Ok(())
+        })
+    }
+
+    /// `PSSLICE x y z px py pz f n e first count`: this process's share of
+    /// the particles in number order: particle numbers `first ..
+    /// first+count-1`, with process r getting the r-th of `ranks` equal
+    /// runs of the numbers loaded. Lets every process format and write its
+    /// own part of an output file.
+    #[allow(clippy::too_many_arguments)]
+    pub fn psslice(
+        &mut self,
+        x: &mut dyn PsCell,
+        y: &mut dyn PsCell,
+        z: &mut dyn PsCell,
+        px: &mut dyn PsCell,
+        py: &mut dyn PsCell,
+        pz: &mut dyn PsCell,
+        f: &mut dyn PsCell,
+        n: &mut dyn PsCell,
+        e: &mut dyn PsCell,
+        first: &mut dyn PsCell,
+        count: &mut dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSSLICE", |store, world| {
+            let ranks = world.size() as usize;
+            let total = store.loaded;
+            let start = |r: usize| (total as u128 * r as u128 / ranks as u128) as u64;
+            let starts: Vec<u64> = (0..=ranks).map(start).collect();
+            let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+            let mut values: Vec<Vec<f64>> = vec![Vec::new(); ranks];
+            for (&id, d) in store.id.iter().zip(&store.data) {
+                let to = starts.partition_point(|&s| s <= id) - 1;
+                ids[to].push(id);
+                values[to].extend_from_slice(d);
+            }
+            let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
+            let values: Vec<f64> = exchange(world, &values)?.into_iter().flatten().collect();
+            let mut order: Vec<usize> = (0..ids.len()).collect();
+            order.sort_unstable_by_key(|&i| ids[i]);
+            let me = world.rank() as usize;
+            // Particles are never dropped, so the run is complete.
+            ensure!(
+                ids.len() as u64 == starts[me + 1] - starts[me],
+                "PSSLICE: {} particles arrived for a run of {}",
+                ids.len(),
+                starts[me + 1] - starts[me]
+            );
+            let column = |field: usize, arg: &mut dyn PsCell| {
+                arg.ps_set_values(order.iter().map(|&i| values[FIELDS * i + field]).collect())
+            };
+            column(0, x)?;
+            column(1, y)?;
+            column(2, z)?;
+            column(3, px)?;
+            column(4, py)?;
+            column(5, pz)?;
+            column(6, f)?;
+            column(7, n)?;
+            column(8, e)?;
+            first.ps_set_scalar((starts[me] + 1) as f64)?;
+            count.ps_set_scalar(ids.len() as f64)?;
+            Ok(())
+        })
+    }
+
+    /// `PSREMOVE keep info k removed nremoved ncool`: drops the owned
+    /// particles whose `keep` flag (one per owned particle, in `PSGET`
+    /// order) is 0. `info` holds `k` reals per owned particle, particle
+    /// after particle (`k` may be 0). Every process then holds `removed`:
+    /// one row `old_number info(1..k)` per removed particle, all processes'
+    /// rows, sorted by old number, and `nremoved`, their count. Survivors
+    /// are renumbered `1..` keeping their order, `old - (removed numbers
+    /// below it)`, which is a one-process program's in-place compaction,
+    /// and `ncool` (the trailing particles, cooling electrons in PHAD) drops
+    /// by the removed numbers among the last `ncool`. No particle moves.
+    /// When something was removed the store is as after `PSLOAD`: call
+    /// `PSBUILD` before using the tree again. That is a first build, which
+    /// builds twice, so `PSPREV`'s lists afterwards hold the neighbourhoods
+    /// of its first pass. When nothing was removed nothing changes.
+    pub fn psremove(
+        &mut self,
+        keep: &dyn PsCell,
+        info: &dyn PsCell,
+        k: &dyn PsCell,
+        removed: &mut dyn PsCell,
+        nremoved: &mut dyn PsCell,
+        ncool: &mut dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSREMOVE", |store, world| {
+            let n = store.len();
+            let keep = keep.ps_values()?;
+            ensure!(keep.len() >= n, "PSREMOVE: keep is shorter than the owned particles");
+            let k = k.ps_scalar()?;
+            ensure!(k >= 0.0 && k.fract() == 0.0, "PSREMOVE: k must be a whole number, not {k}");
+            let k = k as usize;
+            let info = if k > 0 { info.ps_values()? } else { Vec::new() };
+            ensure!(info.len() >= n * k, "PSREMOVE: info is shorter than k values per owned particle");
+            let cool = ncool.ps_scalar()?;
+            let total = store.loaded;
+            // This rank's rows, then everyone's, by old number.
+            let mut mine = Vec::new();
+            for slot in 0..n {
+                if keep[slot] == 0.0 {
+                    mine.push((store.id[slot] + 1) as f64);
+                    mine.extend_from_slice(&info[slot * k..slot * k + k]);
+                }
+            }
+            let all = gather_all(world, &mine)?;
+            let mut rows: Vec<&[f64]> = all.chunks_exact(1 + k).collect();
+            rows.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
+            let gone: Vec<u64> = rows.iter().map(|r| r[0] as u64 - 1).collect();
+            let cool_from = total.saturating_sub(cool.max(0.0) as u64);
+            let cool_gone = gone.iter().filter(|&&id| id >= cool_from).count() as f64;
+            removed.ps_set_values(rows.concat())?;
+            nremoved.ps_set_scalar(gone.len() as f64)?;
+            ncool.ps_set_scalar(cool - cool_gone)?;
+            if gone.is_empty() {
+                return Ok(());
+            }
+            // Drop this rank's flagged particles, keeping the order.
+            let kept: Vec<bool> = keep[..n].iter().map(|&f| f != 0.0).collect();
+            store.id.retain_by(&kept);
+            store.key.retain_by(&kept);
+            store.data.retain_by(&kept);
+            store.leaf_level.retain_by(&kept);
+            store.weight.retain_by(&kept);
+            // Renumber as the serial compaction does.
+            for id in &mut store.id {
+                *id -= gone.partition_point(|&g| g < *id) as u64;
+            }
+            store.loaded = total - gone.len() as u64;
+            // As after PSLOAD: the tree and everything built on it is gone.
+            store.prev = vec![Vec::new(); store.id.len()];
+            store.leaves.clear();
+            store.leaf_cost.clear();
+            store.pass_seconds = 0.0;
+            store.pass_mark = None;
+            store.plan = Plan::default();
+            store.bounds = None;
+            store.halo_id.clear();
+            store.halo_key.clear();
+            store.halo_data.clear();
+            store.far_id.clear();
+            store.far_data.clear();
+            store.position_of.clear();
+            store.directory.clear();
+            Ok(())
+        })
+    }
+
+    /// `PSWRITE unit lines count`: the first `count` strings of every
+    /// process's `lines`, lower processes first, written as lines to file
+    /// `unit` by the first process (only it needs the file open), in one
+    /// write. With `PSSLICE`, every process formats its own run of
+    /// particles and the file comes out in particle order.
+    pub fn pswrite(&mut self, unit: &dyn PsCell, lines: &dyn PsCell, count: &dyn PsCell) -> Result<()> {
+        self.ps_timed("PSWRITE", |_, world| {
+            let unit = unit.ps_scalar()?;
+            let count = count.ps_scalar()? as usize;
+            let lines = lines.ps_strings(count)?;
+            let mut bytes = Vec::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+            for line in &lines {
+                bytes.extend_from_slice(line.as_bytes());
+                bytes.push(b'\n');
+            }
+            let ranks = world.size() as usize;
+            let mut outgoing: Vec<Vec<u8>> = vec![Vec::new(); ranks];
+            outgoing[0] = bytes;
+            let received = exchange(world, &outgoing)?;
+            if world.rank() == 0 {
+                let all: Vec<u8> = received.into_iter().flatten().collect();
+                crate::core::file_io::rosy_write_bytes_to_unit(unit as u64, &all)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// `PSTREEALL bx by bz count`: every particle's tree coordinates from
+    /// the last `PSBUILD` (its position boosted into the rest frame, before
+    /// scaling), in number order on the first process, nothing elsewhere.
+    /// They stay those of the build after `PSPUT` changes the positions.
+    pub fn pstreeall(
+        &mut self,
+        bx: &mut dyn PsCell,
+        by: &mut dyn PsCell,
+        bz: &mut dyn PsCell,
+        count: &mut dyn PsCell,
+    ) -> Result<()> {
+        self.ps_timed("PSTREEALL", |store, world| {
+            ensure!(store.bounds.is_some(), "PSTREEALL needs a tree: call PSBUILD first");
+            let ranks = world.size() as usize;
+            let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+            let mut values: Vec<Vec<f64>> = vec![Vec::new(); ranks];
+            ids[0] = store.id.clone();
+            values[0] = store.data.iter().flat_map(tree_of).collect();
+            let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
+            let values: Vec<f64> = exchange(world, &values)?.into_iter().flatten().collect();
+            let mut order: Vec<usize> = (0..ids.len()).collect();
+            order.sort_unstable_by_key(|&i| ids[i]);
+            let axis = |axis: usize, arg: &mut dyn PsCell| {
+                arg.ps_set_values(order.iter().map(|&i| values[3 * i + axis]).collect())
+            };
+            axis(0, bx)?;
+            axis(1, by)?;
+            axis(2, bz)?;
+            count.ps_set_scalar(ids.len() as f64)?;
+            Ok(())
+        })
+    }
+
+    /// `PSTREESET bx by bz count`: tree coordinates for the first `count`
+    /// particles this process holds, in `PSGET` order. The next `PSBUILD`
+    /// builds from them as given, instead of boosting those positions, and
+    /// then forgets them.
+    pub fn pstreeset(&mut self, bx: &dyn PsCell, by: &dyn PsCell, bz: &dyn PsCell, count: &dyn PsCell) -> Result<()> {
+        self.ps_timed("PSTREESET", |store, _| {
+            let count = count.ps_scalar()?;
+            ensure!(count >= 0.0 && count.fract() == 0.0, "PSTREESET: count must be a whole number, not {count}");
+            let count = count as usize;
+            ensure!(
+                count <= store.len(),
+                "PSTREESET: {count} coordinates for the {} particles this rank holds",
+                store.len()
+            );
+            let columns: Vec<Vec<f64>> = [bx, by, bz].iter().map(|a| a.ps_values()).collect::<Result<_>>()?;
+            ensure!(columns.iter().all(|c| c.len() >= count), "PSTREESET: an array is shorter than the count");
+            for (i, d) in store.data.iter_mut().take(count).enumerate() {
+                for axis in 0..3 {
+                    d[TREE + axis] = columns[axis][i];
+                }
+                d[GIVEN] = 1.0;
+            }
+            Ok(())
+        })
+    }
+
+    /// `PSSUMSEQ values count total`: the sum of one value per owned
+    /// particle in particle-number order, from +0, exactly as a one-process
+    /// loop adds, on every process. Each process adds one run of numbers
+    /// onto the total passed on by the process before.
+    pub fn pssumseq(&mut self, values: &dyn PsCell, count: &dyn PsCell, total: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSSUMSEQ", |store, world| {
+            let count = count.ps_scalar()? as usize;
+            let values = values.ps_values()?;
+            ensure!(count == store.len(), "PSSUMSEQ sums one value per owned particle");
+            ensure!(values.len() >= count, "PSSUMSEQ: array is shorter than the count");
+            // Each rank takes one run of particle numbers, as PSSLICE
+            // splits them, and adds it in order onto the total of the
+            // runs before it, which arrives from the rank before.
+            let ranks = world.size() as usize;
+            let me = world.rank() as usize;
+            let loaded = store.loaded;
+            let starts: Vec<u64> =
+                (0..=ranks).map(|r| (loaded as u128 * r as u128 / ranks as u128) as u64).collect();
+            let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+            let mut terms: Vec<Vec<f64>> = vec![Vec::new(); ranks];
+            for (slot, &id) in store.id.iter().enumerate() {
+                let to = starts.partition_point(|&s| s <= id) - 1;
+                ids[to].push(id);
+                terms[to].push(values[slot]);
+            }
+            let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
+            let terms: Vec<f64> = exchange(world, &terms)?.into_iter().flatten().collect();
+            ensure!(
+                ids.len() as u64 == starts[me + 1] - starts[me],
+                "PSSUMSEQ: {} values arrived for a run of {}",
+                ids.len(),
+                starts[me + 1] - starts[me]
+            );
+            let mut order: Vec<usize> = (0..ids.len()).collect();
+            order.sort_unstable_by_key(|&i| ids[i]);
+            let mut sum = 0.0f64;
+            if me > 0 {
+                world.process_at_rank(me as i32 - 1).receive_into(&mut sum);
+            }
+            for &i in &order {
+                sum += terms[i];
+            }
+            if me + 1 < ranks {
+                world.process_at_rank(me as i32 + 1).send(&sum);
+            }
+            world.process_at_rank(ranks as i32 - 1).broadcast_into(&mut sum);
+            total.ps_set_scalar(sum)?;
+            Ok(())
+        })
+    }
+
+    /// `PSFMMPROCS nprocs balance procs`: for each owned leaf, in
+    /// `PSLISTS` order, the process (from 1) `fmmcpp` would deal it to
+    /// among `nprocs`, with its load balancing if `balance` > 0. See
+    /// [`fmmcpp_deal`].
+    pub fn psfmmprocs(&mut self, nprocs: &dyn PsCell, balance: &dyn PsCell, procs: &mut dyn PsCell) -> Result<()> {
+        self.ps_timed("PSFMMPROCS", |store, world| {
+            let nprocs = nprocs.ps_scalar()?;
+            ensure!(nprocs >= 1.0 && nprocs.fract() == 0.0, "PSFMMPROCS: process count must be a whole number of at least 1");
+            let nprocs = nprocs as usize;
+            let balance = balance.ps_scalar()? > 0.0 && nprocs > 1;
+            // Every leaf's level, number and fmmcpp cost go to rank 0,
+            // which deals them as fmmcpp does and sends each rank the
+            // process of each of its leaves, in PSLISTS order.
+            let ranks = world.size() as usize;
+            let mut mine: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+            for leaf in &store.leaves {
+                let own = leaf.count as u64;
+                let around = store.neighbour_positions(leaf).len() as u64;
+                mine[0].extend([leaf.level as u64, leaf.number, (own + around) * own]);
+            }
+            let received = exchange(world, &mine)?;
+            let mut back: Vec<Vec<u64>> = vec![Vec::new(); ranks];
+            if world.rank() == 0 {
+                // (level, number, cost, rank, index on that rank)
+                let mut leaves: Vec<(u32, u64, u64, usize, usize)> = Vec::new();
+                for (rank, list) in received.iter().enumerate() {
+                    for (index, l) in list.chunks_exact(3).enumerate() {
+                        leaves.push((l[0] as u32, l[1], l[2], rank, index));
+                    }
+                }
+                leaves.sort_unstable_by_key(|l| (std::cmp::Reverse(l.0), l.1));
+                let costs: Vec<u64> = leaves.iter().map(|l| l.2).collect();
+                let dealt = fmmcpp_deal(&costs, nprocs, balance);
+                for (rank, list) in received.iter().enumerate() {
+                    back[rank] = vec![0; list.len() / 3];
+                }
+                for (l, &p) in leaves.iter().zip(&dealt) {
+                    back[l.3][l.4] = p as u64 + 1;
+                }
+            }
+            let dealt: Vec<u64> = exchange(world, &back)?.into_iter().flatten().collect();
+            ensure!(dealt.len() == store.leaves.len(), "PSFMMPROCS: lost leaves");
+            procs.ps_set_values(dealt.into_iter().map(|p| p as f64).collect())?;
+            Ok(())
+        })
+    }
+
+    /// Runs one `PS*` statement by name, its arguments in order. Programs
+    /// compiled by Rosy 1.19 and earlier call this; newer ones call each
+    /// statement's own method, such as [`Self::psload`].
+    #[deprecated(since = "1.20.0", note = "call the statement's own method, such as `psload`")]
+    pub fn ps_call(&mut self, name: &str, args: &mut [&mut dyn PsCell]) -> Result<()> {
         let expected = PS_INTRINSICS.iter().find(|(n, _)| *n == name).map(|(_, c)| *c);
         ensure!(expected == Some(args.len()), "{name}: wrong number of arguments");
-        let store = &mut self.pstore;
-        let world = &self.world;
-        match name {
-            "PSLOAD" => {
-                let count = args[USER_FIELDS].ps_scalar()? as usize;
-                let columns: Vec<Vec<f64>> =
-                    args[..USER_FIELDS].iter().map(|a| a.ps_values()).collect::<Result<_>>()?;
-                let short = columns.iter().any(|c| c.len() < count);
-                let counts = gather_all(world, &[if short { u64::MAX } else { count as u64 }])?;
-                ensure!(
-                    !counts.contains(&u64::MAX),
-                    "PSLOAD: an array is shorter than the particle count"
-                );
-                let me = world.rank() as usize;
-                let base = store.loaded + counts[..me].iter().sum::<u64>();
-                store.loaded += counts.iter().sum::<u64>();
-                for i in 0..count {
-                    let mut data = [0.0; FIELDS];
-                    for (d, column) in data.iter_mut().zip(&columns) {
-                        *d = column[i];
-                    }
-                    store.push(base + i as u64, data);
-                }
+        match (name, args) {
+            ("PSLOAD", [x, y, z, px, py, pz, f, n, e, count]) => {
+                self.psload(&**x, &**y, &**z, &**px, &**py, &**pz, &**f, &**n, &**e, &**count)
             }
-            "PSBUILD" => {
-                let q = args[0].ps_scalar()? as usize;
-                let frame = Frame {
-                    w: [args[1].ps_scalar()?, args[2].ps_scalar()?, args[3].ps_scalar()?],
-                    relg: args[4].ps_scalar()?,
-                };
-                // The first build has no work estimates yet, so it balances
-                // by count. Build once to get them, then again to use them.
-                let passes = if store.leaves.is_empty() { 2 } else { 1 };
-                store.apply_costs(world)?;
-                let mut parts = [0.0f64; 4];
-                let mut mark = std::time::Instant::now();
-                let mut lap = |part: usize| {
-                    parts[part] += mark.elapsed().as_secs_f64();
-                    mark = std::time::Instant::now();
-                };
-                for _ in 0..passes {
-                    store.rebuild(world, q, frame)?;
-                    lap(0);
-                    store.build_plan(world)?;
-                    lap(1);
-                    store.exchange_halo(world)?;
-                    lap(2);
-                }
-                store.fetch_previous(world)?;
-                lap(3);
-                // Coordinates handed in by PSTREESET serve one build only.
-                for d in &mut store.data {
-                    d[GIVEN] = 0.0;
-                }
-                store.call_seconds.resize(PS_INTRINSICS.len() + BUILD_PARTS.len(), 0.0);
-                for (slot, part) in store.call_seconds[PS_INTRINSICS.len()..].iter_mut().zip(parts) {
-                    *slot += part;
-                }
-                store.leaf_cost = vec![0.0; store.leaves.len()];
+            ("PSBUILD", [q, wx, wy, wz, relg]) => self.psbuild(&**q, &**wx, &**wy, &**wz, &**relg),
+            ("PSGET", [x, y, z, px, py, pz, f, n, e, ids, nown]) => self.psget(
+                &mut **x, &mut **y, &mut **z, &mut **px, &mut **py, &mut **pz, &mut **f, &mut **n, &mut **e,
+                &mut **ids, &mut **nown,
+            ),
+            ("PSLISTS", [snumbs, start_snumbs, nnumbs, start_nnumbs, cx, cy, cz, nleaves]) => self.pslists(
+                &mut **snumbs, &mut **start_snumbs, &mut **nnumbs, &mut **start_nnumbs, &mut **cx, &mut **cy,
+                &mut **cz, &mut **nleaves,
+            ),
+            ("PSPUT", [x, y, z, px, py, pz, e]) => self.psput(&**x, &**y, &**z, &**px, &**py, &**pz, &**e),
+            ("PSSCALED", [sx, sy, sz]) => self.psscaled(&mut **sx, &mut **sy, &mut **sz),
+            ("PSSIZES", [nmult, nloc, depth]) => self.pssizes(&mut **nmult, &mut **nloc, &mut **depth),
+            ("PSLEAFLOC", [index]) => self.psleafloc(&mut **index),
+            ("PSUP", [level, list, count]) => self.psup(&**level, &mut **list, &mut **count),
+            ("PSDOWN", [level, list, count]) => self.psdown(&**level, &mut **list, &mut **count),
+            ("PSMSYNC", [cells, level]) => self.psmsync(&mut **cells, &**level),
+            ("PSLSYNC", [cells, level]) => self.pslsync(&mut **cells, &**level),
+            ("PSHALO", []) => self.pshalo(),
+            ("PSCOST", [leaf, seconds]) => self.pscost(&**leaf, &**seconds),
+            ("PSBOUNDS", [xmin, ymin, zmin, dzero]) => {
+                self.psbounds(&mut **xmin, &mut **ymin, &mut **zmin, &mut **dzero)
             }
-            "PSCOST" => {
-                let leaf = args[0].ps_scalar()?;
-                let seconds = args[1].ps_scalar()?;
-                ensure!(
-                    leaf >= 1.0 && leaf as usize <= store.leaf_cost.len(),
-                    "PSCOST: leaf {leaf} is not one of this rank's {} leaves",
-                    store.leaf_cost.len()
-                );
-                store.leaf_cost[leaf as usize - 1] += seconds.max(0.0);
+            ("PSPREV", [ids, start]) => self.psprev(&mut **ids, &mut **start),
+            ("PSPOS", [ids, positions]) => self.pspos(&**ids, &mut **positions),
+            ("PSSUM", [values, count, total]) => self.pssum(&**values, &**count, &mut **total),
+            ("PSMAX", [values, count, max]) => self.psmax(&**values, &**count, &mut **max),
+            ("PSALL", [x, y, z, px, py, pz, f, n, e, count]) => self.psall(
+                &mut **x, &mut **y, &mut **z, &mut **px, &mut **py, &mut **pz, &mut **f, &mut **n, &mut **e,
+                &mut **count,
+            ),
+            ("PSSLICE", [x, y, z, px, py, pz, f, n, e, first, count]) => self.psslice(
+                &mut **x, &mut **y, &mut **z, &mut **px, &mut **py, &mut **pz, &mut **f, &mut **n, &mut **e,
+                &mut **first, &mut **count,
+            ),
+            ("PSWRITE", [unit, lines, count]) => self.pswrite(&**unit, &**lines, &**count),
+            ("PSREMOVE", [keep, info, k, removed, nremoved, ncool]) => {
+                self.psremove(&**keep, &**info, &**k, &mut **removed, &mut **nremoved, &mut **ncool)
             }
-            "PSGET" => {
-                let all = || store.data.iter().chain(&store.halo_data).chain(&store.far_data);
-                for (field, arg) in args[..USER_FIELDS].iter_mut().enumerate() {
-                    arg.ps_set_values(all().map(|d| d[field]).collect())?;
-                }
-                let ids = store.id.iter().chain(&store.halo_id).chain(&store.far_id);
-                args[USER_FIELDS].ps_set_values(ids.map(|&id| (id + 1) as f64).collect())?;
-                args[USER_FIELDS + 1].ps_set_scalar(store.len() as f64)?;
-            }
-            "PSLISTS" => {
-                let (mut own, mut own_start) = (Vec::new(), vec![1.0]);
-                let (mut near, mut near_start) = (Vec::new(), vec![1.0]);
-                let mut centre: [Vec<f64>; 3] = Default::default();
-                for leaf in &store.leaves {
-                    let mine = store.box_positions(leaf.level, leaf.number);
-                    own.extend(mine.iter().map(|&p| (p + 1) as f64));
-                    own_start.push((own.len() + 1) as f64);
-                    // Box by box, as `fmmcpp` writes them. PHAD sorts each
-                    // leaf's list itself.
-                    let around = store.neighbour_positions(leaf);
-                    near.extend(around.iter().map(|&p| (p + 1) as f64));
-                    near_start.push((near.len() + 1) as f64);
-                    let c = crate::fmmtree::box_centre(leaf.level, leaf.number);
-                    for a in 0..3 {
-                        centre[a].push(c[a]);
-                    }
-                }
-                let [cx, cy, cz] = centre;
-                let leaves = store.leaves.len() as f64;
-                for (arg, values) in args[..7].iter_mut().zip([own, own_start, near, near_start, cx, cy, cz]) {
-                    arg.ps_set_values(values)?;
-                }
-                args[7].ps_set_scalar(leaves)?;
-            }
-            "PSPUT" => {
-                for (&field, arg) in PUT_FIELDS.iter().zip(args.iter()) {
-                    let values = arg.ps_values()?;
-                    ensure!(values.len() >= store.len(), "PSPUT: array is shorter than the owned particles");
-                    for (d, v) in store.data.iter_mut().zip(values) {
-                        d[field] = v;
-                    }
-                }
-            }
-            "PSSCALED" => {
-                let bounds = store.bounds.ok_or_else(|| anyhow::anyhow!("PSSCALED before PSBUILD"))?;
-                let all = || store.data.iter().chain(&store.halo_data).chain(&store.far_data);
-                for (axis, arg) in args.iter_mut().enumerate() {
-                    arg.ps_set_values(all().map(|d| bounds.scale(tree_of(d))[axis]).collect())?;
-                }
-            }
-            "PSSIZES" => {
-                args[0].ps_set_scalar(store.plan.multipole_index.len() as f64)?;
-                args[1].ps_set_scalar(store.plan.local_index.len() as f64)?;
-                args[2].ps_set_scalar(store.plan.depth as f64)?;
-            }
-            "PSLEAFLOC" => {
-                let index = store
-                    .leaves
-                    .iter()
-                    .map(|leaf| (store.plan.local_index[&(leaf.level, leaf.number)] + 1) as f64)
-                    .collect();
-                args[0].ps_set_values(index)?;
-            }
-            "PSUP" | "PSDOWN" => {
-                let level = args[0].ps_scalar()? as u32;
-                let (list, count) = if name == "PSUP" {
-                    store.upward_list(level)
-                } else {
-                    store.downward_list(level)
-                };
-                args[1].ps_set_values(list)?;
-                args[2].ps_set_scalar(count as f64)?;
-                store.pass_mark = Some(std::time::Instant::now());
-            }
-            "PSMSYNC" => {
-                if let Some(mark) = store.pass_mark.take() {
-                    store.pass_seconds += mark.elapsed().as_secs_f64();
-                }
-                let level = args[1].ps_scalar()? as u32;
-                let plan = &store.plan;
-                let parts = store.sync_cells(world, args[0].ps_cells()?, level, &plan.multipole_users, &plan.ghost_multipoles, &plan.multipole_index)?;
-                store.add_sync_parts(parts);
-            }
-            "PSLSYNC" => {
-                if let Some(mark) = store.pass_mark.take() {
-                    store.pass_seconds += mark.elapsed().as_secs_f64();
-                }
-                let level = args[1].ps_scalar()? as u32;
-                let plan = &store.plan;
-                let parts = store.sync_cells(world, args[0].ps_cells()?, level, &plan.local_users, &plan.ghost_locals, &plan.local_index)?;
-                store.add_sync_parts(parts);
-            }
-            "PSHALO" => store.exchange_halo(world)?,
-            "PSBOUNDS" => {
-                let bounds = store.bounds.ok_or_else(|| anyhow::anyhow!("PSBOUNDS before PSBUILD"))?;
-                for (arg, value) in args.iter_mut().zip([bounds.min[0], bounds.min[1], bounds.min[2], bounds.dzero]) {
-                    arg.ps_set_scalar(value)?;
-                }
-            }
-            "PSPREV" => {
-                let mut ids = Vec::new();
-                let mut start = vec![1.0];
-                for list in &store.prev {
-                    ids.extend(list.iter().map(|&id| (id + 1) as f64));
-                    start.push((ids.len() + 1) as f64);
-                }
-                args[0].ps_set_values(ids)?;
-                args[1].ps_set_values(start)?;
-            }
-            "PSPOS" => {
-                let positions = args[0]
-                    .ps_values()?
-                    .iter()
-                    .map(|&id| match store.position_of.get(&((id - 1.0) as u64)) {
-                        Some(&p) if id >= 1.0 => (p + 1) as f64,
-                        _ => 0.0,
-                    })
-                    .collect();
-                args[1].ps_set_values(positions)?;
-            }
-            "PSSUM" => {
-                let count = args[1].ps_scalar()? as usize;
-                let values = args[0].ps_values()?;
-                ensure!(values.len() >= count, "PSSUM: array is shorter than the count");
-                let total = if std::env::var_os("ROSY_PS_ORDERED_SUM").is_some() {
-                    ensure!(count == store.len(), "PSSUM in ordered mode sums one value per owned particle");
-                    let ids = gather_all(world, &store.id)?;
-                    let all = gather_all(world, &values[..count])?;
-                    let mut order: Vec<usize> = (0..ids.len()).collect();
-                    order.sort_unstable_by_key(|&i| ids[i]);
-                    order.iter().fold(0.0, |sum, &i| sum + all[i])
-                } else {
-                    let partials = gather_all(world, &exact_partials(&values[..count]))?;
-                    round_partials(exact_partials(&partials))
-                };
-                args[2].ps_set_scalar(total)?;
-            }
-            "PSMAX" => {
-                let count = args[1].ps_scalar()? as usize;
-                let values = args[0].ps_values()?;
-                ensure!(count >= 1, "PSMAX: count must be at least 1");
-                ensure!(values.len() >= count, "PSMAX: array is shorter than the count");
-                let mine = values[..count].iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let mut all = 0.0f64;
-                world.all_reduce_into(&mine, &mut all, SystemOperation::max());
-                args[2].ps_set_scalar(all)?;
-            }
-            "PSALL" => {
-                let ranks = world.size() as usize;
-                let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
-                let mut values: Vec<Vec<f64>> = vec![Vec::new(); ranks];
-                ids[0] = store.id.clone();
-                values[0] = store.data.iter().flatten().copied().collect();
-                let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
-                let values: Vec<f64> = exchange(world, &values)?.into_iter().flatten().collect();
-                let mut order: Vec<usize> = (0..ids.len()).collect();
-                order.sort_unstable_by_key(|&i| ids[i]);
-                for (field, arg) in args[..USER_FIELDS].iter_mut().enumerate() {
-                    arg.ps_set_values(order.iter().map(|&i| values[FIELDS * i + field]).collect())?;
-                }
-                args[USER_FIELDS].ps_set_scalar(ids.len() as f64)?;
-            }
-            "PSSLICE" => {
-                let ranks = world.size() as usize;
-                let total = store.loaded;
-                let start = |r: usize| (total as u128 * r as u128 / ranks as u128) as u64;
-                let starts: Vec<u64> = (0..=ranks).map(start).collect();
-                let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
-                let mut values: Vec<Vec<f64>> = vec![Vec::new(); ranks];
-                for (&id, d) in store.id.iter().zip(&store.data) {
-                    let to = starts.partition_point(|&s| s <= id) - 1;
-                    ids[to].push(id);
-                    values[to].extend_from_slice(d);
-                }
-                let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
-                let values: Vec<f64> = exchange(world, &values)?.into_iter().flatten().collect();
-                let mut order: Vec<usize> = (0..ids.len()).collect();
-                order.sort_unstable_by_key(|&i| ids[i]);
-                let me = world.rank() as usize;
-                // Particles are never dropped, so the run is complete.
-                ensure!(
-                    ids.len() as u64 == starts[me + 1] - starts[me],
-                    "PSSLICE: {} particles arrived for a run of {}",
-                    ids.len(),
-                    starts[me + 1] - starts[me]
-                );
-                for (field, arg) in args[..USER_FIELDS].iter_mut().enumerate() {
-                    arg.ps_set_values(order.iter().map(|&i| values[FIELDS * i + field]).collect())?;
-                }
-                args[USER_FIELDS].ps_set_scalar((starts[me] + 1) as f64)?;
-                args[USER_FIELDS + 1].ps_set_scalar(ids.len() as f64)?;
-            }
-            "PSREMOVE" => {
-                let n = store.len();
-                let keep = args[0].ps_values()?;
-                ensure!(keep.len() >= n, "PSREMOVE: keep is shorter than the owned particles");
-                let k = args[2].ps_scalar()?;
-                ensure!(k >= 0.0 && k.fract() == 0.0, "PSREMOVE: k must be a whole number, not {k}");
-                let k = k as usize;
-                let info = if k > 0 { args[1].ps_values()? } else { Vec::new() };
-                ensure!(info.len() >= n * k, "PSREMOVE: info is shorter than k values per owned particle");
-                let ncool = args[5].ps_scalar()?;
-                let total = store.loaded;
-                // This rank's rows, then everyone's, by old number.
-                let mut mine = Vec::new();
-                for slot in 0..n {
-                    if keep[slot] == 0.0 {
-                        mine.push((store.id[slot] + 1) as f64);
-                        mine.extend_from_slice(&info[slot * k..slot * k + k]);
-                    }
-                }
-                let all = gather_all(world, &mine)?;
-                let mut rows: Vec<&[f64]> = all.chunks_exact(1 + k).collect();
-                rows.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]));
-                let gone: Vec<u64> = rows.iter().map(|r| r[0] as u64 - 1).collect();
-                let cool_from = total.saturating_sub(ncool.max(0.0) as u64);
-                let cool_gone = gone.iter().filter(|&&id| id >= cool_from).count() as f64;
-                args[3].ps_set_values(rows.concat())?;
-                args[4].ps_set_scalar(gone.len() as f64)?;
-                args[5].ps_set_scalar(ncool - cool_gone)?;
-                if gone.is_empty() {
-                    return Ok(());
-                }
-                // Drop this rank's flagged particles, keeping the order.
-                let kept: Vec<bool> = keep[..n].iter().map(|&f| f != 0.0).collect();
-                store.id.retain_by(&kept);
-                store.key.retain_by(&kept);
-                store.data.retain_by(&kept);
-                store.leaf_level.retain_by(&kept);
-                store.weight.retain_by(&kept);
-                // Renumber as the serial compaction does.
-                for id in &mut store.id {
-                    *id -= gone.partition_point(|&g| g < *id) as u64;
-                }
-                store.loaded = total - gone.len() as u64;
-                // As after PSLOAD: the tree and everything built on it is gone.
-                store.prev = vec![Vec::new(); store.id.len()];
-                store.leaves.clear();
-                store.leaf_cost.clear();
-                store.pass_seconds = 0.0;
-                store.pass_mark = None;
-                store.plan = Plan::default();
-                store.bounds = None;
-                store.halo_id.clear();
-                store.halo_key.clear();
-                store.halo_data.clear();
-                store.far_id.clear();
-                store.far_data.clear();
-                store.position_of.clear();
-                store.directory.clear();
-            }
-            "PSWRITE" => {
-                let unit = args[0].ps_scalar()?;
-                let count = args[2].ps_scalar()? as usize;
-                let lines = args[1].ps_strings(count)?;
-                let mut bytes = Vec::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
-                for line in &lines {
-                    bytes.extend_from_slice(line.as_bytes());
-                    bytes.push(b'\n');
-                }
-                let ranks = world.size() as usize;
-                let mut outgoing: Vec<Vec<u8>> = vec![Vec::new(); ranks];
-                outgoing[0] = bytes;
-                let received = exchange(world, &outgoing)?;
-                if world.rank() == 0 {
-                    let all: Vec<u8> = received.into_iter().flatten().collect();
-                    crate::core::file_io::rosy_write_bytes_to_unit(unit as u64, &all)?;
-                }
-            }
-            "PSTREEALL" => {
-                ensure!(store.bounds.is_some(), "PSTREEALL needs a tree: call PSBUILD first");
-                let ranks = world.size() as usize;
-                let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
-                let mut values: Vec<Vec<f64>> = vec![Vec::new(); ranks];
-                ids[0] = store.id.clone();
-                values[0] = store.data.iter().flat_map(tree_of).collect();
-                let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
-                let values: Vec<f64> = exchange(world, &values)?.into_iter().flatten().collect();
-                let mut order: Vec<usize> = (0..ids.len()).collect();
-                order.sort_unstable_by_key(|&i| ids[i]);
-                for (axis, arg) in args[..3].iter_mut().enumerate() {
-                    arg.ps_set_values(order.iter().map(|&i| values[3 * i + axis]).collect())?;
-                }
-                args[3].ps_set_scalar(ids.len() as f64)?;
-            }
-            "PSTREESET" => {
-                let count = args[3].ps_scalar()?;
-                ensure!(count >= 0.0 && count.fract() == 0.0, "PSTREESET: count must be a whole number, not {count}");
-                let count = count as usize;
-                ensure!(
-                    count <= store.len(),
-                    "PSTREESET: {count} coordinates for the {} particles this rank holds",
-                    store.len()
-                );
-                let columns: Vec<Vec<f64>> = args[..3].iter().map(|a| a.ps_values()).collect::<Result<_>>()?;
-                ensure!(columns.iter().all(|c| c.len() >= count), "PSTREESET: an array is shorter than the count");
-                for (i, d) in store.data.iter_mut().take(count).enumerate() {
-                    for axis in 0..3 {
-                        d[TREE + axis] = columns[axis][i];
-                    }
-                    d[GIVEN] = 1.0;
-                }
-            }
-            "PSSUMSEQ" => {
-                let count = args[1].ps_scalar()? as usize;
-                let values = args[0].ps_values()?;
-                ensure!(count == store.len(), "PSSUMSEQ sums one value per owned particle");
-                ensure!(values.len() >= count, "PSSUMSEQ: array is shorter than the count");
-                // Each rank takes one run of particle numbers, as PSSLICE
-                // splits them, and adds it in order onto the total of the
-                // runs before it, which arrives from the rank before.
-                let ranks = world.size() as usize;
-                let me = world.rank() as usize;
-                let total = store.loaded;
-                let starts: Vec<u64> =
-                    (0..=ranks).map(|r| (total as u128 * r as u128 / ranks as u128) as u64).collect();
-                let mut ids: Vec<Vec<u64>> = vec![Vec::new(); ranks];
-                let mut terms: Vec<Vec<f64>> = vec![Vec::new(); ranks];
-                for (slot, &id) in store.id.iter().enumerate() {
-                    let to = starts.partition_point(|&s| s <= id) - 1;
-                    ids[to].push(id);
-                    terms[to].push(values[slot]);
-                }
-                let ids: Vec<u64> = exchange(world, &ids)?.into_iter().flatten().collect();
-                let terms: Vec<f64> = exchange(world, &terms)?.into_iter().flatten().collect();
-                ensure!(
-                    ids.len() as u64 == starts[me + 1] - starts[me],
-                    "PSSUMSEQ: {} values arrived for a run of {}",
-                    ids.len(),
-                    starts[me + 1] - starts[me]
-                );
-                let mut order: Vec<usize> = (0..ids.len()).collect();
-                order.sort_unstable_by_key(|&i| ids[i]);
-                let mut sum = 0.0f64;
-                if me > 0 {
-                    world.process_at_rank(me as i32 - 1).receive_into(&mut sum);
-                }
-                for &i in &order {
-                    sum += terms[i];
-                }
-                if me + 1 < ranks {
-                    world.process_at_rank(me as i32 + 1).send(&sum);
-                }
-                world.process_at_rank(ranks as i32 - 1).broadcast_into(&mut sum);
-                args[2].ps_set_scalar(sum)?;
-            }
-            "PSFMMPROCS" => {
-                let nprocs = args[0].ps_scalar()?;
-                ensure!(nprocs >= 1.0 && nprocs.fract() == 0.0, "PSFMMPROCS: process count must be a whole number of at least 1");
-                let nprocs = nprocs as usize;
-                let balance = args[1].ps_scalar()? > 0.0 && nprocs > 1;
-                // Every leaf's level, number and fmmcpp cost go to rank 0,
-                // which deals them as fmmcpp does and sends each rank the
-                // process of each of its leaves, in PSLISTS order.
-                let ranks = world.size() as usize;
-                let mut mine: Vec<Vec<u64>> = vec![Vec::new(); ranks];
-                for leaf in &store.leaves {
-                    let own = leaf.count as u64;
-                    let around = store.neighbour_positions(leaf).len() as u64;
-                    mine[0].extend([leaf.level as u64, leaf.number, (own + around) * own]);
-                }
-                let received = exchange(world, &mine)?;
-                let mut back: Vec<Vec<u64>> = vec![Vec::new(); ranks];
-                if world.rank() == 0 {
-                    // (level, number, cost, rank, index on that rank)
-                    let mut leaves: Vec<(u32, u64, u64, usize, usize)> = Vec::new();
-                    for (rank, list) in received.iter().enumerate() {
-                        for (index, l) in list.chunks_exact(3).enumerate() {
-                            leaves.push((l[0] as u32, l[1], l[2], rank, index));
-                        }
-                    }
-                    leaves.sort_unstable_by_key(|l| (std::cmp::Reverse(l.0), l.1));
-                    let costs: Vec<u64> = leaves.iter().map(|l| l.2).collect();
-                    let procs = fmmcpp_deal(&costs, nprocs, balance);
-                    for (rank, list) in received.iter().enumerate() {
-                        back[rank] = vec![0; list.len() / 3];
-                    }
-                    for (l, &p) in leaves.iter().zip(&procs) {
-                        back[l.3][l.4] = p as u64 + 1;
-                    }
-                }
-                let procs: Vec<u64> = exchange(world, &back)?.into_iter().flatten().collect();
-                ensure!(procs.len() == store.leaves.len(), "PSFMMPROCS: lost leaves");
-                args[2].ps_set_values(procs.into_iter().map(|p| p as f64).collect())?;
-            }
-            other => bail!("unknown particle-store intrinsic {other}"),
+            ("PSTREEALL", [bx, by, bz, count]) => self.pstreeall(&mut **bx, &mut **by, &mut **bz, &mut **count),
+            ("PSTREESET", [bx, by, bz, count]) => self.pstreeset(&**bx, &**by, &**bz, &**count),
+            ("PSSUMSEQ", [values, count, total]) => self.pssumseq(&**values, &**count, &mut **total),
+            ("PSFMMPROCS", [nprocs, balance, procs]) => self.psfmmprocs(&**nprocs, &**balance, &mut **procs),
+            (other, _) => bail!("unknown particle-store intrinsic {other}"),
         }
-        Ok(())
     }
+}
+
+/// `PSUP` and `PSDOWN`: one level's work list, and the start of the clock
+/// the next sync stops.
+fn pass_list(
+    store: &mut ParticleStore,
+    level: &dyn PsCell,
+    list: &mut dyn PsCell,
+    count: &mut dyn PsCell,
+    make: fn(&ParticleStore, u32) -> (Vec<f64>, usize),
+) -> Result<()> {
+    let level = level.ps_scalar()? as u32;
+    let (records, n) = make(store, level);
+    list.ps_set_values(records)?;
+    count.ps_set_scalar(n as f64)?;
+    store.pass_mark = Some(std::time::Instant::now());
+    Ok(())
 }
 
 /// Keep the entries of a per-particle column whose flag is set.

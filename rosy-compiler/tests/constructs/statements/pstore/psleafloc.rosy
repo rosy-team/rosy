@@ -1,0 +1,25 @@
+{ Where each leaf's local expansion lives. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Expected: one local expansion per leaf, in order. Matches Rosy 1.19.2. }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) Q; VARIABLE (RE) WX; VARIABLE (RE) WY; VARIABLE (RE) WZ; VARIABLE (RE) G;
+    VARIABLE (VE) INDEX;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSLEAFLOC INDEX;
+    WRITE 6 'local expansion of each leaf: ' INDEX;
+END;
+
+======= expect
+local expansion of each leaf: 
+   1.000000       2.000000       3.000000       

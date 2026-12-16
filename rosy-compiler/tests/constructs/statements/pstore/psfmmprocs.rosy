@@ -1,0 +1,26 @@
+{ The process fmmcpp would give each leaf, for 2 processes, no balancing. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Expected: matches Rosy 1.19.2's output (not worked out by hand). }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) Q; VARIABLE (RE) WX; VARIABLE (RE) WY; VARIABLE (RE) WZ; VARIABLE (RE) G;
+    VARIABLE (RE) NPROCS; VARIABLE (RE) BAL; VARIABLE (VE) PROCS;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    NPROCS := 2; BAL := 0;
+    PSFMMPROCS NPROCS BAL PROCS;
+    WRITE 6 'process of each leaf: ' PROCS;
+END;
+
+======= expect
+process of each leaf: 
+   1.000000       1.000000       2.000000       

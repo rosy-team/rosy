@@ -1,0 +1,13 @@
+{ PSMAX over the first COUNT values.
+  Expected (by hand): the largest of 3 and 5; the 9 is past COUNT. }
+BEGIN;
+    VARIABLE (VE) V; VARIABLE (RE) K; VARIABLE (RE) M;
+    V := 3 & 5 & 9;
+    K := 2;
+    PSMAX V K M;
+    WRITE 6 'largest of the first two: ' M;
+END;
+
+======= expect
+largest of the first two: 
+  5.000000000000000     

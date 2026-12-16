@@ -1,0 +1,33 @@
+{ Positions scaled into the unit cube, in PSGET order. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Expected (by hand): (x - 0.1)/(0.8 + 1E-11): 0, 0.125, 0.875, just under 1. }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) Q; VARIABLE (RE) WX; VARIABLE (RE) WY; VARIABLE (RE) WZ; VARIABLE (RE) G;
+    VARIABLE (VE) IDS; VARIABLE (RE) NOWN;
+    VARIABLE (VE) SX; VARIABLE (VE) SY; VARIABLE (VE) SZ;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSGET X Y Z PX PY PZ F N E IDS NOWN;
+    PSSCALED SX SY SZ;
+    WRITE 6 'numbers: ' IDS;
+    WRITE 6 'scaled x: ' SX;
+    WRITE 6 'scaled z: ' SZ;
+END;
+
+======= expect
+numbers: 
+   1.000000       3.000000       4.000000       2.000000       
+scaled x: 
+   0.000000      0.1250000      0.8750000       1.000000       
+scaled z: 
+   0.000000      0.1250000      0.5000000       1.000000       

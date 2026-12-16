@@ -19,6 +19,12 @@
 //!
 //! READM is the inverse of WRITEM and round-trips correctly.
 //!
+//! ## Example
+//!
+//! ```text
+#![doc = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/constructs/statements/io/writem_readm_typed.rosy"))]
+//! ```
+//!
 //! ## Fixes applied (vs original implementation)
 //! - Bounds check before `var_info[1]` is no longer needed in transpiler code
 //!   since `readm()` impls now read `var_info[1]` internally with a bounds check.

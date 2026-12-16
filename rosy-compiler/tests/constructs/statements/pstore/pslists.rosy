@@ -1,0 +1,64 @@
+{ Each leaf's particles, neighbours and centre. Four particles on one process: 1 and 3 share a leaf, 2 and 4 have one each.
+  Expected (by hand): leaves in Morton order with level-2 centres
+  (i+0.5)/4; no leaf touches another, so no neighbours. Particle 4's
+  scaled z is 0.4/(0.8+1E-11), just under 0.5, so its box is z = 1. }
+BEGIN;
+    VARIABLE (VE) X; VARIABLE (VE) Y; VARIABLE (VE) Z;
+    VARIABLE (VE) PX; VARIABLE (VE) PY; VARIABLE (VE) PZ;
+    VARIABLE (VE) F; VARIABLE (VE) N; VARIABLE (VE) E;
+    VARIABLE (RE) COUNT;
+    VARIABLE (RE) Q; VARIABLE (RE) WX; VARIABLE (RE) WY; VARIABLE (RE) WZ; VARIABLE (RE) G;
+    VARIABLE (VE) IDS; VARIABLE (RE) NOWN;
+    VARIABLE (VE) SN; VARIABLE (VE) SSN; VARIABLE (VE) NN; VARIABLE (VE) SNN;
+    VARIABLE (VE) CX; VARIABLE (VE) CY; VARIABLE (VE) CZ; VARIABLE (RE) NLEAVES;
+    VARIABLE (RE) L; VARIABLE (RE) K;
+    X := 0.1 & 0.9 & 0.2 & 0.8;
+    Y := 0.1 & 0.9 & 0.2 & 0.2;
+    Z := 0.1 & 0.9 & 0.2 & 0.5;
+    PX := 1 & 2 & 3 & 4; PY := PX; PZ := PX;
+    F := 1 & 1 & 1 & 1; N := F; E := 10 & 20 & 30 & 40;
+    COUNT := 4;
+    PSLOAD X Y Z PX PY PZ F N E COUNT;
+    Q := 60; WX := 0; WY := 0; WZ := 0; G := 1;
+    PSBUILD Q WX WY WZ G;
+    PSGET X Y Z PX PY PZ F N E IDS NOWN;
+    PSLISTS SN SSN NN SNN CX CY CZ NLEAVES;
+    WRITE 6 'leaves: ' NLEAVES;
+    LOOP L 1 NLEAVES;
+        WRITE 6 'leaf '&ST(L)&', centre:' CX(L) CY(L) CZ(L);
+        LOOP K SSN(L) SSN(L+1)-1;
+            WRITE 6 '  particle ' IDS(SN(K));
+        ENDLOOP;
+        WRITE 6 '  neighbours: ' SNN(L+1)-SNN(L);
+    ENDLOOP;
+END;
+
+======= expect
+leaves: 
+  3.000000000000000     
+leaf  1.000000000000000, centre:
+ 0.1250000000000000     
+ 0.1250000000000000     
+ 0.1250000000000000     
+  particle 
+  1.000000000000000     
+  particle 
+  3.000000000000000     
+  neighbours: 
+  0.000000000000000     
+leaf  2.000000000000000, centre:
+ 0.8750000000000000     
+ 0.1250000000000000     
+ 0.3750000000000000     
+  particle 
+  4.000000000000000     
+  neighbours: 
+  0.000000000000000     
+leaf  3.000000000000000, centre:
+ 0.8750000000000000     
+ 0.8750000000000000     
+ 0.8750000000000000     
+  particle 
+  2.000000000000000     
+  neighbours: 
+  0.000000000000000     
