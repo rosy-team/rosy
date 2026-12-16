@@ -1,8 +1,10 @@
 # Rosy
 
-A modern transpiler for the Rosy scientific programming language, designed for beam physics and differential algebra applications.
+A modern transpiler for FOX/COSYScript and the Rosy scientific programming languages, designed for beam physics and differential algebra applications.
 
-Rosy transpiles source code into self-contained, native Rust executables — optimized native code with zero runtime dependencies.
+Rosy transpiles source code into self-contained, native Rust executables - optimized native code with zero runtime dependencies.
+
+This project was largely developed to be a drop-in replacement for the COSY interpreter with improved safety, memory limits, performance, scalability, documentation, and modern tooling.
 
 ## Language Documentation
 
